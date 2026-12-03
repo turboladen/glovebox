@@ -445,12 +445,16 @@ pub(crate) async fn unlink_from_service(
     Ok(())
 }
 
-/// The recalls a deleted service performed, by what became of them.
+/// The recalls a service stopped performing, by what became of them.
 #[derive(Debug, Default)]
 pub(crate) struct ReleasedRecalls {
     pub reopened: Vec<i32>,
     pub kept_done: Vec<i32>,
+    /// Recalls that still read `done` because another service performs them.
     pub still_done_elsewhere: Vec<i32>,
+    /// Recalls that still read `done` because a job filed from the recall is
+    /// done and none is planned.
+    pub still_done_by_job: Vec<i32>,
     /// Recalls the owner marked `not_applicable` that read so again.
     pub kept_not_applicable: Vec<i32>,
 }
@@ -459,7 +463,8 @@ pub(crate) struct ReleasedRecalls {
 /// because it was deleted or corrected, on the caller's transaction. Call it
 /// after [`unlink_from_service`] has removed the service's links to them (and
 /// after any relink): a reopened recall that still reads `done` is one
-/// another service, or this one again, performed.
+/// another service, or this one again, performed, or one a done job filed
+/// from it holds.
 ///
 /// `DidNotHappen` resets a stored `done` mark to open and leaves a stored
 /// `not_applicable` mark alone. `DoneAnotherWay` stores `done` over any mark.
@@ -501,6 +506,9 @@ pub(crate) async fn release_from_service(
         .await?;
     for recall in with_status(db, findings).await? {
         let bucket = match recall.status {
+            ShownRecallStatus::Done if recall.held == Some(Held::ByDoneJob) => {
+                &mut out.still_done_by_job
+            }
             ShownRecallStatus::Done => &mut out.still_done_elsewhere,
             ShownRecallStatus::NotApplicable => &mut out.kept_not_applicable,
             ShownRecallStatus::Open | ShownRecallStatus::Planned => &mut out.reopened,

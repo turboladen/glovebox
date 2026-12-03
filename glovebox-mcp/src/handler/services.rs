@@ -168,13 +168,15 @@ impl GloveboxMcp {
                        on your own: `did_not_happen` when the work was not done (jobs go back to \
                        planned, parts read `purchased` and a shop-supplied one leaves its need, \
                        recalls read open unless the owner marked one not applicable, which reads \
-                       so again and is listed in `recalls_kept_not_applicable`, incidents are \
-                       unresolved unless the owner marked them resolved by hand), or \
-                       `done_another_way` when it was done but not on this invoice (an incident \
-                       then stays resolved on the owner's word, `resolved_by_hand`). The reply \
-                       names any appointment that reopened (`reopened_appointment_ids`) and any \
-                       job that left a cancelled one (`unassigned_job_ids`). The schedule items \
-                       that stopped counting from this service are in \
+                       so again and is listed in `recalls_kept_not_applicable`, and a recall that \
+                       still reads done is listed in `recalls_still_done_elsewhere` when a \
+                       service performs it or `recalls_done_by_a_job` when a job filed from it is \
+                       done, incidents are unresolved unless the owner marked them resolved by \
+                       hand), or `done_another_way` when it was done but not on this invoice (an \
+                       incident then stays resolved on the owner's word, `resolved_by_hand`). The \
+                       reply names any appointment that reopened (`reopened_appointment_ids`) and \
+                       any job that left a cancelled one (`unassigned_job_ids`). The schedule \
+                       items that stopped counting from this service are in \
                        `released_schedule_item_ids`; when the invoice did cover one, \
                        `link_service_to_maintenance` names it on the service again. Use this when \
                        the invoice was already recorded and something on it is wrong; do not \
@@ -213,7 +215,10 @@ impl GloveboxMcp {
                        return to planned, the incidents go back to unresolved unless another \
                        service also fixed them or the owner marked them resolved by hand, the \
                        recalls read open (`recalls_reopened`, or `recalls_still_done_elsewhere` \
-                       when another service performed them too, or `recalls_kept_not_applicable` \
+                       when another service performed them too, `recalls_done_by_a_job` when a \
+                       job filed from the recall is done (tell the owner which job, and change \
+                       the job only on their answer: the recall stops reading done once the job \
+                       is planned again, dropped or deleted), or `recalls_kept_not_applicable` \
                        for one the owner marked not applicable, which reads not applicable \
                        again), and installed parts go back to purchased with their install \
                        details cleared; a part a later service replaced stays replaced. A \
@@ -250,6 +255,7 @@ impl GloveboxMcp {
                         "kept_part_ids": out.kept_part_ids,
                         "recalls_reopened": out.reopened_recall_ids,
                         "recalls_still_done_elsewhere": out.still_done_elsewhere_recall_ids,
+                        "recalls_done_by_a_job": out.done_by_job_recall_ids,
                         "recalls_kept_done": out.kept_done_recall_ids,
                         "recalls_kept_not_applicable": out.kept_not_applicable_recall_ids,
                         "appointments_reopened": out.reopened_appointment_ids,

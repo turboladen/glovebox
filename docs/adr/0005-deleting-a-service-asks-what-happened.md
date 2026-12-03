@@ -74,9 +74,12 @@ performed. A correction that removes none of that work needs no answer.
   Either answer removes the deleted service's schedule links.
 - After `did_not_happen`, a recall reads open again unless the owner marked it `not_applicable`.
   That mark records a decision about the car, not about the invoice, so the release leaves it
-  stored and the recall reads `not_applicable` again (`recalls_kept_not_applicable`, and
-  `recalls_still_done_elsewhere` when another service also performs it). A stored `done` mark is
-  still reset to open. After `done_another_way` the recall is stored `done` over any mark.
+  stored and the recall reads `not_applicable` again (`recalls_kept_not_applicable`). A stored
+  `done` mark is reset to open. A recall another service also performs reads `done` over any
+  mark (`recalls_still_done_elsewhere`), and a recall with no stored mark reads `done` while a
+  job filed from it is done and none is planned (`recalls_done_by_a_job`). Both `delete_service`
+  and `correct_service` name them. After `done_another_way` the recall is stored `done` over any
+  mark.
 - After `done_another_way`, a job is done with no completing service, the same state as a job set
   to done by hand. A recall it came from therefore reads done.
 - Jobs, parts and recalls each have one release function that takes the answer
