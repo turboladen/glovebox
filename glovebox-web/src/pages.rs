@@ -12,7 +12,7 @@ use glovebox_shared::{
     services::{
         appointment,
         checklist::{self, NeedView, VehicleHome},
-        history,
+        history, milestone,
         need::{self, Stage},
         part, parts_history, service_detail, shop, todo as todo_svc, vehicle, vehicle_detail,
         work_sheet,
@@ -24,10 +24,10 @@ use crate::{
     AppState, DeletedTodo,
     view::{
         Banner, CardContext, Count, Failure, HistoryPageView, HomeAppointmentRow, HomeOutlook,
-        JobCard, MilestoneView, PartsPageView, ServicePageView, SheetCar, SheetJobCard, ShopLink,
-        ShopPageView, ShopRow, Steps, Tag, Target, TodoCard, TodoForm, UnsettledRow, VehicleLink,
-        VehiclePageView, WaitingRows, WearRow, job_card, sheet_car, sheet_heading, sheet_jobs,
-        steps, unsettled_rows,
+        JobCard, MilestoneView, PartsPageView, RetrospectPageView, ServicePageView, SheetCar,
+        SheetJobCard, ShopLink, ShopPageView, ShopRow, Steps, Tag, Target, TodoCard, TodoForm,
+        UnsettledRow, VehicleLink, VehiclePageView, WaitingRows, WearRow, job_card, sheet_car,
+        sheet_heading, sheet_jobs, steps, unsettled_rows,
     },
 };
 
@@ -205,7 +205,7 @@ pub async fn home_response(state: &AppState, view: Page<'_>, status: StatusCode)
             .collect();
         vehicles.push(HomeVehicle {
             waiting: WaitingRows::from(&home.waiting),
-            milestone: home.milestone.as_ref().map(MilestoneView::of),
+            milestone: home.milestone.as_ref().map(|m| MilestoneView::of(vid, m)),
             wear: home.wear.iter().map(|o| WearRow::of(o, today)).collect(),
             outlook: HomeOutlook::of(&home),
             appointments: home.appointments.iter().map(Into::into).collect(),
@@ -421,6 +421,11 @@ pub fn shop_path(id: i32) -> String {
 /// The path of a service's page.
 pub fn service_path(vid: i32, id: i32) -> String {
     format!("/vehicles/{vid}/services/{id}")
+}
+
+/// The path of a vehicle's passed milestone at `mark_miles`.
+pub fn milestone_path(vid: i32, mark_miles: i32) -> String {
+    format!("/vehicles/{vid}/milestones/{mark_miles}")
 }
 
 /// The path of a job's page.
@@ -769,6 +774,31 @@ pub async fn get_parts(State(state): State<AppState>, Path(vid): Path<i32>) -> R
             };
             html(StatusCode::OK, page.render())
         }
+        Err(e) => load_failed(&state, &e),
+    }
+}
+
+#[derive(Template)]
+#[template(path = "milestone.html")]
+struct MilestonePage {
+    chrome: Chrome,
+    v: RetrospectPageView,
+}
+
+pub async fn get_milestone(
+    State(state): State<AppState>,
+    Path((vid, mark)): Path<(i32, i32)>,
+) -> Response {
+    match milestone::retrospect(&state.db, vid, mark, (state.today)()).await {
+        Ok(found) => {
+            let page = MilestonePage {
+                chrome: Chrome::of(&state),
+                v: RetrospectPageView::from(&found),
+            };
+            html(StatusCode::OK, page.render())
+        }
+        // A mark off the grid or not reached yet has no page.
+        Err(DomainError::Invalid { .. }) => not_found_page(&state),
         Err(e) => load_failed(&state, &e),
     }
 }

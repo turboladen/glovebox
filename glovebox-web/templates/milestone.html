@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ v.title }} - {{ v.vehicle.name }} - Glovebox{% endblock %}
+{% block content %}
+<section class="appt page" aria-labelledby="milestone-title">
+  <p><a href="/">Garage</a> <span class="l">·</span> <a href="{{ v.vehicle.href }}">{{ v.vehicle.name }}</a></p>
+  <h1 id="milestone-title">{{ v.title }}</h1>
+  <div class="summary">
+    <div><span class="l">Vehicle</span><a href="{{ v.vehicle.href }}">{{ v.vehicle.name }}</a></div>
+    <div><span class="l">Mark</span>{{ v.mark }}</div>
+    {% if let Some(p) = v.passed %}<div><span class="l">Passed</span>{{ p }}</div>{% endif %}
+    <div><span class="l">Items</span>{{ v.summary }}</div>
+    {% if let Some(r) = v.records %}<div><span class="l">Records</span>{{ r }}</div>{% endif %}
+  </div>
+  {% if let Some(n) = v.time_only_note %}<p>{{ n }}</p>{% endif %}
+  {% if let Some(n) = v.unplaced_note %}<p>{{ n }}</p>{% endif %}
+</section>
+
+<section class="section page">
+  {% for g in v.groups %}
+  <section class="sheet" aria-labelledby="{{ g.id }}">
+    <div class="sheet-head"><h2 id="{{ g.id }}">{{ g.heading }}</h2><span class="n">{{ g.rows.len() }}</span></div>
+    <div class="cols cols--wait" aria-hidden="true"><span>Item</span><span>Interval</span><span>Result</span><span>Service</span><span>From the mark</span><span>Others</span></div>
+    <ul class="needs">
+      {% for r in g.rows %}
+      <li class="row row--wait">
+        <span class="key">{{ r.name }}</span>
+        <span data-l="Interval"><span class="vh">Interval </span>{{ r.interval }}</span>
+        <span data-l="Result"><span class="vh">Result </span><span class="pill pill--{{ r.result.kind }}">{{ r.result.text }}</span></span>
+        <span data-l="Service">{% if let Some(s) = r.service %}<span class="vh">Service </span>{% if let Some(href) = r.service_href %}<a href="{{ href }}">{{ s }}</a>{% else %}{{ s }}{% endif %}{% endif %}</span>
+        <span data-l="From the mark">{% if let Some(d) = r.distance %}<span class="vh">From the mark </span>{{ d }}{% endif %}</span>
+        <span data-l="Others">{% if let Some(o) = r.others %}<span class="vh">Others </span>{{ o }}{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</section>
+{% endblock %}

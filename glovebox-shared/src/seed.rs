@@ -1235,6 +1235,59 @@ mod tests {
         assert_eq!(names(&m.done_recently), ["Oil & Filter Change"]);
     }
 
+    // The passed 60k service reads back as a mix: the oil change done just
+    // before the mark and the rest with no record. The records start at the
+    // purchase reading of 52,000 mi, after the lower edge of every other
+    // window, and the 5,000-mile tire rotation's window runs past the last
+    // recorded reading. The 50k service reads its two items with no record.
+    #[tokio::test]
+    async fn demo_seed_reads_the_passed_milestone_back_as_a_mix() {
+        use crate::services::milestone::{self, RetrospectItem, SlotResult};
+        let db = test_db().await;
+        let v = seeded_vehicle(&db).await;
+
+        let detail = vehicle_detail::get(&db, v, day()).await.unwrap();
+        assert_eq!(detail.passed_marks, [60_000, 50_000]);
+        let r = milestone::retrospect(&db, v, 60_000, day()).await.unwrap();
+
+        let rows = |items: &[RetrospectItem]| -> Vec<(String, SlotResult)> {
+            items.iter().map(|i| (i.name.clone(), i.result)).collect()
+        };
+        let row = |name: &str, result| (name.to_owned(), result);
+        assert_eq!(
+            rows(&r.factory_items),
+            [
+                row("Air Filter", SlotResult::NoRecord),
+                row("Cabin Air Filter", SlotResult::NoRecord),
+                row("Oil & Filter Change", SlotResult::Done),
+                row("Spark Plugs", SlotResult::NoRecord),
+                row("Tire Rotation", SlotResult::NoRecord),
+            ]
+        );
+        assert_eq!(
+            rows(&r.other_items),
+            [row("Manual Transmission Fluid", SlotResult::NoRecord)]
+        );
+        assert_eq!(r.summary(), "1 done, 5 with no record");
+        assert_eq!(
+            r.records_start_note().as_deref(),
+            Some("The records start at 52,000 mi.")
+        );
+        assert_eq!(
+            r.records_end_note().as_deref(),
+            Some("The last recorded reading is 59,900 mi.")
+        );
+        assert_eq!(r.time_only_items, ["Brake Fluid Flush", "Wiper Blades"]);
+
+        let at_50k = milestone::retrospect(&db, v, 50_000, day()).await.unwrap();
+        assert_eq!(at_50k.summary(), "2 with no record");
+        assert_eq!(
+            at_50k.records_start_note().as_deref(),
+            Some("The records start at 52,000 mi.")
+        );
+        assert_eq!(at_50k.records_end_note(), None);
+    }
+
     // The front pads are projected and due soon, and the front rotors, which
     // are not judged, come last with the note that says why.
     #[tokio::test]

@@ -1,11 +1,20 @@
 //! The next milestone service ("the 70k service"), derived from the
-//! reminders and never stored.
+//! reminders and never stored, and a passed milestone read back from the
+//! services and their schedule links, also never stored.
 
 use chrono::NaiveDate;
 use serde::Serialize;
 
 use crate::services::reminders::{
     self, DueStatus, LastServiceInfo, ReminderStatus, RemindersResponse,
+};
+
+mod retrospect;
+
+pub(crate) use retrospect::passed_marks_of;
+pub use retrospect::{
+    MilestoneRetrospect, PASSED_MARKS_SHOWN, PassedBy, RetrospectItem, SlotResult, SlotService,
+    passed_marks, retrospect,
 };
 
 /// The distance between two milestones.

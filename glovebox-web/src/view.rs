@@ -4,6 +4,10 @@
 
 use std::collections::HashMap;
 
+mod retrospect;
+
+pub use retrospect::{MilestoneLink, RetrospectPageView};
+
 use chrono::NaiveDate;
 use glovebox_shared::{
     entities::{
@@ -1664,6 +1668,8 @@ pub struct MilestoneView {
     pub rows: Vec<MilestoneRow>,
     /// How many items are due by the milestone.
     pub due: usize,
+    /// The page of the milestone, for a passed one.
+    pub href: Option<String>,
 }
 
 /// One item of the next milestone.
@@ -1677,7 +1683,9 @@ pub struct MilestoneRow {
 }
 
 impl MilestoneView {
-    pub fn of(m: &Milestone) -> Self {
+    /// The view of vehicle `vid`'s milestone `m`. Only a passed milestone
+    /// links to its page, because a coming one has nothing to read back.
+    pub fn of(vid: i32, m: &Milestone) -> Self {
         let row = |item: &milestone::MilestoneItem, package, status| MilestoneRow {
             name: item.name.clone(),
             status,
@@ -1713,6 +1721,9 @@ impl MilestoneView {
             when: milestone::when(m),
             rows,
             due: m.due_count(),
+            href: m
+                .passed
+                .then(|| crate::pages::milestone_path(vid, m.mark_miles)),
         }
     }
 }
@@ -1816,6 +1827,8 @@ pub struct VehiclePageView {
     /// Every appointment, whatever its status, in the order the shared
     /// history gives.
     pub appointments: Vec<VehicleAppointmentRow>,
+    /// The passed milestones the records can speak to, newest first.
+    pub milestones: Vec<MilestoneLink>,
 }
 
 fn cost_rows(d: &VehicleDetail) -> Vec<CostRow> {
@@ -1885,6 +1898,11 @@ impl From<&VehicleDetail> for VehiclePageView {
             costs: cost_rows(d),
             activity: d.recent_activity.iter().map(Into::into).collect(),
             wear: d.wear_readings.iter().map(Into::into).collect(),
+            milestones: d
+                .passed_marks
+                .iter()
+                .map(|mark| MilestoneLink::new(v.id, *mark))
+                .collect(),
         }
     }
 }
