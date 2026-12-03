@@ -37,6 +37,8 @@ just fmt                  # cargo +nightly fmt — rustfmt.toml uses nightly-onl
                           # through dtolnay/rust-toolchain@master with a `toolchain:` input, because that action has no dated ref
 just check-layering       # Layering gate only (scripts/check-layering.sh)
 just audit                # RustSec advisories for the locked dependencies; .cargo/audit.toml lists the accepted ones
+                          # it denies a yanked crate, on `main` too: `cargo update -p <crate>`, land that as its own PR first,
+                          # and cherry-pick it onto a branch that needs a green audit meanwhile
 just backup               # Copy the current environment's database to data/backups/ now (glovebox backup)
 just reset-env test       # Delete the named non-live environment's database files (glovebox reset --env test)
 just seed test            # Fill the named non-live environment with made-up demo data (glovebox seed --env test)
@@ -64,6 +66,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, t
 # A forked `/code-review` that answers `(none)` found nothing
 # Parallel agent branches: cherry-pick each onto a branch from main, merge one at a time, rebase the next and
 # rerun `just ci`; a struct that gained a field on one branch breaks a full struct literal on another
+# Tell a worktree agent to build with `--locked` and leave `Cargo.lock` alone; a lockfile bump rides into a feature commit otherwise
+# After review fixes that add a section or move a judgment into shared code, run a second, lighter `/code-review` round
 # Conflicts use diff3 markers (`merge.conflictstyle=diff3`): a scripted resolution must drop the `|||||||` base section too
 ```
 
@@ -689,6 +693,13 @@ role per control style, and `YYYY-MM-DD` dates.
   pin the keys with a committed test.
 - New domain logic gets service-level unit tests in `glovebox-shared` (via `test_support::test_db()`)
   and MCP coverage in `glovebox-mcp/tests`.
+- A test of a recall's stored mark sets the mark before a service names the recall:
+  `recall::set_status` stores nothing for a status the recall already reads, and a linked recall
+  reads `done`.
+- **A bead that proposes a check against an NHTSA API**: request the API for a Golf GTI and for
+  the case the bead names before writing code, and note on the bead what it returned.
+- **A page section that links to another page** needs that page to show the linked record (a
+  wear reading's service link needs the service page's wear section).
 - A test that compares an incident's date with a service's sets `occurred_at` explicitly; it
   defaults to the current time, which a fixed `service_date` may fall before.
 - **Columns that describe one fact** (a part's status and its install, replace and return
