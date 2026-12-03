@@ -345,7 +345,13 @@ second service to patch the first.
   refused until you pass `completed_work`. Ask the owner what happened and never choose for them:
   `did_not_happen` undoes that work, and `done_another_way` keeps it done and drops only the
   invoice. After `did_not_happen` a recall reads open again, except one Steve marked not applicable,
-  which reads not applicable again (`recalls_kept_not_applicable`). When the owner has the invoice that really did the work, delete with
+  which reads not applicable again (`recalls_kept_not_applicable`). A recall that still reads done
+  is listed in `recalls_still_done_elsewhere` when another service performed it and in
+  `recalls_done_by_a_job` when a job filed from it is done; a `correct_service` reply
+  carries each of the two keys only when it lists a recall. For one in `recalls_done_by_a_job`,
+  tell Steve which job holds it done and ask whether that job's work was done. The recall stops
+  reading done once the job is planned again (it then reads planned), dropped or deleted; when
+  another invoice completed the job, correct that invoice instead of changing the job. When the owner has the invoice that really did the work, delete with
   `did_not_happen` and then record that invoice with the same jobs, parts and schedule items. The
   parts are kept and listed in `kept_part_ids`: when you file the invoice again, attach the ones
   that read purchased with `part_ids`; otherwise delete them with `delete_part`.
@@ -366,7 +372,9 @@ second service to patch the first.
   `include_archived` is true, so do not plan work for it. `unarchive_vehicle` undoes a mistake.
 - `set_recall_status` marks a recall `done` when the work left no paperwork, `not_applicable` when
   it does not apply to this car, or `open` to undo either. After `open` the recall reads what its
-  jobs say, which can be `planned` or `done`.
+  jobs say, which can be `planned` or `done`. A job filed from a recall and set to done makes the
+  recall read done while no other job from it is planned, and `done` sent for such a recall
+  stores no mark.
 - A research finding is corrected with `update_research_finding` (title, description, category,
   severity, source URL) and read with `list_research_findings` or `get_research_finding`, which
   show its status, the job planned from it and the service that completed that job. Set its
@@ -383,7 +391,10 @@ second service to patch the first.
   carries the shop and date; otherwise name the shop in `quoted_by` and the date in `quoted_on`. Do not record it as a zero-cost line on the invoice.
 - When planned work was done and there is an invoice, file it with `record_service` and name the
   work in `work_item_ids`, so the service, the reminder, the incident and the recall are all
-  linked. Use `update_planned_work` with `status: "done"` only for work that left no paperwork.
+  linked. Use `update_planned_work` with `status: "done"` only for work that left no paperwork; a recall
+  or research finding the job was filed from then reads done only while it holds no mark of its
+  own and no other job from it is planned, and an incident stays unresolved until
+  `update_incident` resolves it.
 
 ## Looking things up
 

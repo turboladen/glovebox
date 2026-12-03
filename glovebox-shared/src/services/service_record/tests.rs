@@ -2163,10 +2163,97 @@ async fn reopen_leaves_a_recall_done_through_another_service() {
 
     crate::test_support::assert_empty(&out.reopened_recall_ids);
     assert_eq!(out.still_done_elsewhere_recall_ids, vec![finding_id]);
+    crate::test_support::assert_empty(&out.done_by_job_recall_ids);
     assert_eq!(
         recall_status(&db, v).await,
         vec![(recall::ShownRecallStatus::Done, Some(second))]
     );
+}
+
+#[tokio::test]
+async fn reopen_names_a_job_done_by_hand_as_what_holds_a_recall_done() {
+    use crate::{inputs::work_item::NewWorkItem, services::work_item as work_item_svc};
+
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let finding_id = seed_recall(&db, v, "24V999").await;
+    let job = work_item_svc::create(
+        &db,
+        v,
+        NewWorkItem {
+            title: "Fix recall".into(),
+            research_finding_id: Some(finding_id),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    crate::test_support::set_job_status(&db, v, job.id, JobStatus::Done).await;
+    // The service performs the recall without completing the job, so the job
+    // stays done by hand when the service is undone.
+    let svc = service_with_recall(&db, v, finding_id).await;
+
+    let out = delete(&db, v, svc, UNDO).await.unwrap();
+
+    assert_eq!(out.done_by_job_recall_ids, vec![finding_id]);
+    crate::test_support::assert_empty(&out.still_done_elsewhere_recall_ids);
+    crate::test_support::assert_empty(&out.reopened_recall_ids);
+    assert_eq!(
+        recall_status(&db, v).await,
+        vec![(recall::ShownRecallStatus::Done, None)]
+    );
+}
+
+#[tokio::test]
+async fn correcting_a_service_names_what_still_holds_a_dropped_recall_done() {
+    use crate::{inputs::work_item::NewWorkItem, services::work_item as work_item_svc};
+
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let by_job = seed_recall(&db, v, "24V999").await;
+    let by_service = seed_recall(&db, v, "24V111").await;
+    let job = work_item_svc::create(
+        &db,
+        v,
+        NewWorkItem {
+            title: "Fix recall".into(),
+            research_finding_id: Some(by_job),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    crate::test_support::set_job_status(&db, v, job.id, JobStatus::Done).await;
+    service_with_recall(&db, v, by_service).await;
+    let svc = service_with_recall(&db, v, by_job).await;
+    update(
+        &db,
+        v,
+        svc,
+        UpdateServiceRecord {
+            recall_finding_ids: Some(vec![by_job, by_service]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let out = update(
+        &db,
+        v,
+        svc,
+        UpdateServiceRecord {
+            recall_finding_ids: Some(vec![]),
+            completed_work: UNDO,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(out.recalls_done_by_a_job, vec![by_job]);
+    assert_eq!(out.recalls_still_done_elsewhere, vec![by_service]);
+    crate::test_support::assert_empty(&out.recalls_kept_not_applicable);
 }
 
 #[tokio::test]

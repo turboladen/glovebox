@@ -38,11 +38,14 @@ row cannot hold a tool call for the sum of their timeouts. One client serves eve
 
 - **Storing the model line on the vehicle.** The owner would have to know NHTSA's naming, and
   the VIN decoder returns the fuller name.
-- **Checking the shorter name against NHTSA's model list for the make and year.** It would catch
-  a shorter name that is another vehicle ("Transit" for a "Transit Connect") at the cost of a
-  second API and a second request per lookup. It is the right next step if a second make is
-  added whose names shorten that way; storing the line makes a wrong fallback visible on every
-  read meanwhile.
+- **Checking the shorter name against NHTSA's model list for the make and year.** The check
+  cannot tell a right fallback from a wrong one. vPIC `GetModelsForMakeYear` lists "Golf" and
+  "Golf GTI" as separate 2017 Volkswagen models, exactly as it lists "Transit" and "Transit
+  Connect" as separate 2017 Ford models (checked 2026-12-02), so "the shorter name is a listed
+  model" holds for both. Refusing a shorter name that is a different listed model would also
+  refuse the Golf fallback the owner's cars depend on. Telling the two apart needs something
+  other than the model list, such as a hand-kept list of lines or the owner confirming the
+  line. The stored line and the note printed under such a recall are the safeguard meanwhile.
 - **Looking recalls up by VIN.** NHTSA's public API has no VIN lookup for recalls.
 
 ## Consequences

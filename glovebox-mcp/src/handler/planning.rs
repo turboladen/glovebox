@@ -161,21 +161,25 @@ impl GloveboxMcp {
                        from that service. When the work was done and there is an invoice, record \
                        it with `record_service` and `work_item_ids` instead, so the service, \
                        reminder, incident and recall are linked; set `done` here only for work \
-                       that left no paperwork. Setting `done` here does not close a recall or \
+                       that left no paperwork. Setting `done` here makes a recall or a research \
+                       finding the item was filed from read done while the owner has marked \
+                       neither and no other job from it is planned, but it does not resolve an \
                        incident the item is linked to, and taking a job a service completed off \
                        `done` does not reopen its incident (giving a job a service completed an \
                        incident does resolve it). When that service stops resolving the incident, \
                        the result names it in `released_incident_id`; ask the owner whether it is \
-                       still fixed. Also call `set_recall_status` or `update_incident` for it. \
-                       Use `delete_planned_work` only for an item added by mistake. Setting \
-                       `planned` on an item whose appointment was closed by hand opens that \
-                       appointment again, and the result names it in `reopened_appointment_id`. \
-                       On a cancelled appointment the item comes off it and is unscheduled, and \
-                       the result names the appointment in `left_cancelled_appointment_id`. When \
-                       the schedule item stopped counting from the service, the result names both \
-                       in `released_schedule_item_id` and `released_from_service_id`; when the \
-                       invoice did cover it, `link_service_to_maintenance` names it on the \
-                       service again. Tell the owner when any of these happens."
+                       still fixed. Call `update_incident` to resolve an incident. A recall the \
+                       done job holds done takes no `done` mark from `set_recall_status`, which \
+                       there only marks it `not_applicable`. Use `delete_planned_work` only for \
+                       an item added by mistake. Setting `planned` on an item whose appointment \
+                       was closed by hand opens that appointment again, and the result names it \
+                       in `reopened_appointment_id`. On a cancelled appointment the item comes \
+                       off it and is unscheduled, and the result names the appointment in \
+                       `left_cancelled_appointment_id`. When the schedule item stopped counting \
+                       from the service, the result names both in `released_schedule_item_id` and \
+                       `released_from_service_id`; when the invoice did cover it, \
+                       `link_service_to_maintenance` names it on the service again. Tell the \
+                       owner when any of these happens."
     )]
     async fn update_planned_work(
         &self,

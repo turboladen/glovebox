@@ -1435,6 +1435,89 @@ async fn delete_service_asks_what_happened_to_the_recalls_it_performed() {
 }
 
 #[tokio::test]
+async fn delete_service_names_a_job_done_by_hand_as_what_holds_a_recall_done() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let recall = common::seed_recall(&t.db, v.id, "24V110000").await;
+    let job = t
+        .call(
+            "plan_work",
+            json!({ "vehicle_id": v.id, "title": "Recall", "research_finding_id": recall }),
+        )
+        .await;
+    t.call(
+        "update_planned_work",
+        json!({ "vehicle_id": v.id, "work_item_id": job["id"], "status": "done" }),
+    )
+    .await;
+    let service = t
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": v.id,
+                "service_date": "2025-03-25",
+                "recall_finding_ids": [recall]
+            }),
+        )
+        .await;
+
+    let deleted = t
+        .call(
+            "delete_service",
+            json!({ "vehicle_id": v.id, "service_id": service["id"], "completed_work": "did_not_happen" }),
+        )
+        .await;
+
+    assert_eq!(deleted["recalls_done_by_a_job"], json!([recall]));
+    assert_eq!(deleted["recalls_still_done_elsewhere"], json!([]));
+    assert_eq!(deleted["recalls_reopened"], json!([]));
+}
+
+#[tokio::test]
+async fn correct_service_names_a_done_job_that_holds_a_dropped_recall_done() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let recall = common::seed_recall(&t.db, v.id, "24V110000").await;
+    let job = t
+        .call(
+            "plan_work",
+            json!({ "vehicle_id": v.id, "title": "Recall", "research_finding_id": recall }),
+        )
+        .await;
+    t.call(
+        "update_planned_work",
+        json!({ "vehicle_id": v.id, "work_item_id": job["id"], "status": "done" }),
+    )
+    .await;
+    let service = t
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": v.id,
+                "service_date": "2025-03-25",
+                "recall_finding_ids": [recall]
+            }),
+        )
+        .await;
+
+    let corrected = t
+        .call(
+            "correct_service",
+            json!({
+                "vehicle_id": v.id,
+                "service_id": service["id"],
+                "recall_finding_ids": [],
+                "completed_work": "did_not_happen"
+            }),
+        )
+        .await;
+
+    assert_eq!(corrected["recalls_done_by_a_job"], json!([recall]));
+    // A list with no recall in it is left out of a correction's reply.
+    assert!(corrected.get("recalls_still_done_elsewhere").is_none());
+}
+
+#[tokio::test]
 async fn delete_and_correct_service_keep_a_recall_the_owner_marked_not_applicable() {
     let t = connect().await;
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();

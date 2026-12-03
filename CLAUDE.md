@@ -493,6 +493,9 @@ a done job with none planned. A status sent back as read stores no mark, and `op
 mark; `recall::set_status` follows both rules, and refuses every change to a recall a service
 link holds at `done`. Releasing a service's recall after `did_not_happen` resets a stored `done`
 mark to open and leaves `not_applicable` stored (`recall::ReleasedRecalls::kept_not_applicable`).
+A released recall that still reads `done` is listed by what holds it: `still_done_elsewhere` for
+a service, `still_done_by_job` for a done job filed from it with none planned; `delete_service`
+and `correct_service` both report them (`recalls_still_done_elsewhere`, `recalls_done_by_a_job`).
 A search hit on a recall has the kind `recall`
 and one on a finding `research_finding`. Every read shows the job filed from it and the service that
 completed that job. `finding::delete` keeps the jobs, clears their link and names them, and

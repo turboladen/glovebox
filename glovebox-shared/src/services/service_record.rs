@@ -149,6 +149,18 @@ pub struct ServiceRecordWithLinks {
     /// from JSON when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recalls_kept_not_applicable: Vec<i32>,
+    /// Ids of the recalls a correction left off this service as work that
+    /// did not happen that still read `done` because a service performs
+    /// them, in ascending order. Filled only by `update`; omitted from JSON
+    /// when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recalls_still_done_elsewhere: Vec<i32>,
+    /// Ids of the recalls a correction left off this service as work that
+    /// did not happen that still read `done` because a job filed from each
+    /// one is done, in ascending order. Filled only by `update`; omitted
+    /// from JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recalls_done_by_a_job: Vec<i32>,
     /// Ids of the incidents that stay resolved by this service although a
     /// correction took the job filed from each one off it, because the
     /// invoice names them, in ascending order. Filled only by `update`;
@@ -446,6 +458,8 @@ impl ServiceRecordWithLinks {
             unassigned_job_ids: Vec::new(),
             released_schedule_item_ids: Vec::new(),
             recalls_kept_not_applicable: Vec::new(),
+            recalls_still_done_elsewhere: Vec::new(),
+            recalls_done_by_a_job: Vec::new(),
             incidents_kept_resolved: Vec::new(),
             incident_names_ignored: Vec::new(),
             open_incidents: None,
@@ -1395,7 +1409,7 @@ async fn refit_parts(
 
 /// Brings the recalls a service performs in line with a correction: `sent`
 /// is the call's replacement list and `added` the jobs the call completed. Returns
-/// the released recalls that read `not_applicable` again, in ascending order.
+/// the recalls the correction took off the service, by what became of them.
 async fn relink_recalls(
     txn: &impl ConnectionTrait,
     vehicle_id: i32,
@@ -1403,7 +1417,7 @@ async fn relink_recalls(
     plan: &Correction,
     added: &[job::Model],
     sent: Option<Vec<i32>>,
-) -> DomainResult<Vec<i32>> {
+) -> DomainResult<recall::ReleasedRecalls> {
     // A sent list replaces every recall link, and the service still performs
     // the recall of each job it gains and of each job it keeps whose recall
     // it performed before the call, whether or not the list names it. A kept
@@ -1429,8 +1443,7 @@ async fn relink_recalls(
         None => recall::unlink_from_service(txn, record_id, Some(&removed_recalls)).await?,
     }
     recall::link_service(txn, vehicle_id, &relink, record_id).await?;
-    let released = recall::release_from_service(txn, removed_recalls, plan.choice).await?;
-    Ok(released.kept_not_applicable)
+    recall::release_from_service(txn, removed_recalls, plan.choice).await
 }
 
 pub async fn update<C: ConnectionTrait + TransactionTrait>(
@@ -1481,7 +1494,7 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     )
     .await?;
 
-    let kept_not_applicable = relink_recalls(
+    let released_recalls = relink_recalls(
         &txn,
         vehicle_id,
         record.id,
@@ -1512,7 +1525,9 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         .collect();
     released.sort_unstable();
     updated.released_schedule_item_ids = released;
-    updated.recalls_kept_not_applicable = kept_not_applicable;
+    updated.recalls_kept_not_applicable = released_recalls.kept_not_applicable;
+    updated.recalls_still_done_elsewhere = released_recalls.still_done_elsewhere;
+    updated.recalls_done_by_a_job = released_recalls.still_done_by_job;
     updated.incident_names_ignored = jobs.names_ignored;
     if changes_resolved_work {
         updated.open_incidents = Some(open_incidents(&txn, &updated).await?);
@@ -1797,6 +1812,9 @@ pub struct DeletedService {
     /// Ids of the recalls `did_not_happen` left `done` because another
     /// service also performed them.
     pub still_done_elsewhere_recall_ids: Vec<i32>,
+    /// Ids of the recalls `did_not_happen` left `done` because a job filed
+    /// from the recall is done and none is planned.
+    pub done_by_job_recall_ids: Vec<i32>,
     /// Ids of the recalls stored as `done` after `done_another_way`.
     pub kept_done_recall_ids: Vec<i32>,
     /// Ids of the recalls the owner marked `not_applicable` that read so
@@ -1825,7 +1843,8 @@ pub struct DeletedService {
 /// installed, incidents only it resolves or recalls it performed) needs
 /// `completed`: with `None` nothing is written and the call returns
 /// `BadRequest` naming each item. `did_not_happen` undoes that work unless
-/// another service also covers it, and `done_another_way` keeps it and
+/// another service also covers it or, for a recall, a job filed from it is
+/// done, and `done_another_way` keeps it and
 /// unlinks it from the service. A part a later service replaced stays
 /// replaced either way. The parts are kept and listed in `kept_part_ids`.
 pub async fn delete<C: ConnectionTrait + TransactionTrait>(
@@ -1923,6 +1942,7 @@ pub async fn delete<C: ConnectionTrait + TransactionTrait>(
     outcome.kept_done_recall_ids = released.kept_done;
     outcome.kept_not_applicable_recall_ids = released.kept_not_applicable;
     outcome.still_done_elsewhere_recall_ids = released.still_done_elsewhere;
+    outcome.done_by_job_recall_ids = released.still_done_by_job;
 
     txn.commit().await?;
 
