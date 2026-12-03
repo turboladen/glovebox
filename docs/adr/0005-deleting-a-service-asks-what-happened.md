@@ -71,6 +71,11 @@ performed. A correction that removes none of that work needs no answer.
   exists, the delete answers `did_not_happen` and that invoice is recorded, because only a
   recorded service can complete the jobs again and give the schedule items their baseline.
   Either answer removes the deleted service's schedule links.
+- After `did_not_happen`, a recall reads open again unless the owner marked it `not_applicable`.
+  That mark records a decision about the car, not about the invoice, so the release leaves it
+  stored and the recall reads `not_applicable` again (`recalls_kept_not_applicable`, and
+  `recalls_still_done_elsewhere` when another service also performs it). A stored `done` mark is
+  still reset to open. After `done_another_way` the recall is stored `done` over any mark.
 - After `done_another_way`, a job is done with no completing service, the same state as a job set
   to done by hand. A recall it came from therefore reads done.
 - Jobs, parts and recalls each have one release function that takes the answer

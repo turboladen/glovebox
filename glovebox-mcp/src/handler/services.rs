@@ -167,15 +167,17 @@ impl GloveboxMcp {
                        each item until you pass `completed_work`. Ask the owner and never choose \
                        on your own: `did_not_happen` when the work was not done (jobs go back to \
                        planned, parts read `purchased` and a shop-supplied one leaves its need, \
-                       recalls read open, incidents are unresolved unless the owner marked them \
-                       resolved by hand), or `done_another_way` when it was done but not on this \
-                       invoice (an incident then stays resolved on the owner's word, \
-                       `resolved_by_hand`). The reply names any appointment that reopened \
-                       (`reopened_appointment_ids`) and any job that left a cancelled one \
-                       (`unassigned_job_ids`). The schedule items that stopped counting from this \
-                       service are in `released_schedule_item_ids`; when the invoice did cover \
-                       one, `link_service_to_maintenance` names it on the service again. Use this \
-                       when the invoice was already recorded and something on it is wrong; do not \
+                       recalls read open unless the owner marked one not applicable, which reads \
+                       so again and is listed in `recalls_kept_not_applicable`, incidents are \
+                       unresolved unless the owner marked them resolved by hand), or \
+                       `done_another_way` when it was done but not on this invoice (an incident \
+                       then stays resolved on the owner's word, `resolved_by_hand`). The reply \
+                       names any appointment that reopened (`reopened_appointment_ids`) and any \
+                       job that left a cancelled one (`unassigned_job_ids`). The schedule items \
+                       that stopped counting from this service are in \
+                       `released_schedule_item_ids`; when the invoice did cover one, \
+                       `link_service_to_maintenance` names it on the service again. Use this when \
+                       the invoice was already recorded and something on it is wrong; do not \
                        record the work a second time with `record_service`, which creates a \
                        duplicate. A call that sends `work_item_ids` or `resolved_incident_ids` \
                        returns `open_incidents` as `record_service` does (the key is absent from \
@@ -211,10 +213,12 @@ impl GloveboxMcp {
                        return to planned, the incidents go back to unresolved unless another \
                        service also fixed them or the owner marked them resolved by hand, the \
                        recalls read open (`recalls_reopened`, or `recalls_still_done_elsewhere` \
-                       when another service performed them too), and installed parts go back to \
-                       purchased with their install details cleared; a part a later service \
-                       replaced stays replaced. A hand-closed appointment of a reopened job opens \
-                       again (`appointments_reopened`; re-filing does not close it, so offer \
+                       when another service performed them too, or `recalls_kept_not_applicable` \
+                       for one the owner marked not applicable, which reads not applicable \
+                       again), and installed parts go back to purchased with their install \
+                       details cleared; a part a later service replaced stays replaced. A \
+                       hand-closed appointment of a reopened job opens again \
+                       (`appointments_reopened`; re-filing does not close it, so offer \
                        `update_appointment` with `status: \"done\"` afterwards), and a job on a \
                        cancelled appointment goes back to the unscheduled jobs \
                        (`jobs_unassigned`). After `done_another_way` that work stays done \
@@ -247,6 +251,7 @@ impl GloveboxMcp {
                         "recalls_reopened": out.reopened_recall_ids,
                         "recalls_still_done_elsewhere": out.still_done_elsewhere_recall_ids,
                         "recalls_kept_done": out.kept_done_recall_ids,
+                        "recalls_kept_not_applicable": out.kept_not_applicable_recall_ids,
                         "appointments_reopened": out.reopened_appointment_ids,
                         "jobs_unassigned": out.unassigned_job_ids,
                         "quotes_unlinked": out.unlinked_quote_ids,

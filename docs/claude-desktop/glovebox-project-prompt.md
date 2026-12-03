@@ -344,7 +344,8 @@ second service to patch the first.
   A service that recorded work as done (jobs, installed parts, resolved incidents, recalls) is
   refused until you pass `completed_work`. Ask the owner what happened and never choose for them:
   `did_not_happen` undoes that work, and `done_another_way` keeps it done and drops only the
-  invoice. When the owner has the invoice that really did the work, delete with
+  invoice. After `did_not_happen` a recall reads open again, except one Steve marked not applicable,
+  which reads not applicable again (`recalls_kept_not_applicable`). When the owner has the invoice that really did the work, delete with
   `did_not_happen` and then record that invoice with the same jobs, parts and schedule items. The
   parts are kept and listed in `kept_part_ids`: when you file the invoice again, attach the ones
   that read purchased with `part_ids`; otherwise delete them with `delete_part`.

@@ -1435,6 +1435,52 @@ async fn delete_service_asks_what_happened_to_the_recalls_it_performed() {
 }
 
 #[tokio::test]
+async fn delete_and_correct_service_keep_a_recall_the_owner_marked_not_applicable() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let recall = common::seed_recall(&t.db, v.id, "24V110000").await;
+    t.call(
+        "set_recall_status",
+        json!({ "vehicle_id": v.id, "finding_id": recall, "status": "not_applicable" }),
+    )
+    .await;
+    let first = t
+        .call(
+            "record_service",
+            json!({ "vehicle_id": v.id, "service_date": "2025-03-25", "recall_finding_ids": [recall] }),
+        )
+        .await;
+    let corrected = t
+        .call(
+            "correct_service",
+            json!({
+                "vehicle_id": v.id, "service_id": first["id"],
+                "recall_finding_ids": [], "completed_work": "did_not_happen"
+            }),
+        )
+        .await;
+    assert_eq!(corrected["recalls_kept_not_applicable"], json!([recall]));
+
+    let second = t
+        .call(
+            "record_service",
+            json!({ "vehicle_id": v.id, "service_date": "2025-04-25", "recall_finding_ids": [recall] }),
+        )
+        .await;
+    let deleted = t
+        .call(
+            "delete_service",
+            json!({ "vehicle_id": v.id, "service_id": second["id"], "completed_work": "did_not_happen" }),
+        )
+        .await;
+    assert_eq!(deleted["recalls_kept_not_applicable"], json!([recall]));
+    assert_eq!(deleted["recalls_reopened"], json!([]));
+    assert_eq!(deleted["recalls_still_done_elsewhere"], json!([]));
+    let read = t.call("list_recalls", json!({ "vehicle_id": v.id })).await;
+    assert!(read.to_string().contains("not_applicable"), "got: {read}");
+}
+
+#[tokio::test]
 async fn recall_and_fee_lines_and_a_manufacturer_payer_are_accepted() {
     let c = connect().await;
     let v = vehicle::create(&c.db, new_vehicle("Daily"))
