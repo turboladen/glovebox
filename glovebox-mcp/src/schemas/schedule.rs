@@ -1,6 +1,10 @@
 //! Inputs for the maintenance schedule tools.
 
-use glovebox_shared::inputs::schedule::{NewScheduleItem, UpdateScheduleItem};
+use glovebox_shared::{
+    dates,
+    error::DomainResult,
+    inputs::schedule::{NewScheduleItem, UpdateScheduleItem},
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -62,11 +66,28 @@ pub struct AddScheduleItemInput {
     pub notes: Option<String>,
     /// Estimated cost per occurrence, integer cents.
     pub est_cost_cents: Option<i32>,
+    /// The day the item is next due, `YYYY-MM-DD`, such as the expiry on a
+    /// registration card. It is the item's due date until a service that satisfies the item (one naming it, or completing a job filed for it)
+    /// is dated after today, or one dated today when the date falls within
+    /// half an `interval_months` of it (`warning_days` with no time interval);
+    /// after that the due date counts from the latest such service by
+    /// `interval_months`.
+    pub next_due_on: Option<String>,
+    /// True for paperwork that recurs, not work on the car: registration,
+    /// an inspection sticker or insurance. A renewal shows in `whats_coming`
+    /// and the forecast, but never in a shop-trip bundle or a milestone
+    /// service. Defaults to false.
+    pub renewal: Option<bool>,
+    /// Why the interval this car tracks under the name changes, when the item
+    /// replaces an inherited one with different intervals. Kept with the
+    /// change, which `list_schedule` shows in `interval_changes`. Refused when
+    /// the call changes no interval the car tracks.
+    pub reason: Option<String>,
 }
 
 impl AddScheduleItemInput {
-    pub fn into_domain(self) -> (i32, NewScheduleItem) {
-        (
+    pub fn into_domain(self) -> DomainResult<(i32, NewScheduleItem)> {
+        Ok((
             self.vehicle_id,
             NewScheduleItem {
                 name: self.name,
@@ -79,9 +100,12 @@ impl AddScheduleItemInput {
                 source: self.source,
                 notes: self.notes,
                 est_cost_cents: self.est_cost_cents,
+                next_due_on: dates::parse_optional_date("next_due_on", self.next_due_on)?,
+                is_renewal: self.renewal.unwrap_or(false),
+                reason: self.reason,
                 ..Default::default()
             },
-        )
+        ))
     }
 }
 
@@ -152,11 +176,33 @@ pub struct UpdateScheduleItemInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<i32>")]
     pub est_cost_cents: Option<Option<i32>>,
+    /// The day the item is next due, `YYYY-MM-DD`, such as the new expiry
+    /// after a recorded renewal. Sending it states it as of today: it is the
+    /// item's due date until a service that satisfies the item (one naming it, or completing a job filed for it)
+    /// is dated after today, or one dated today when the date falls within
+    /// half an `interval_months` of it (`warning_days` with no time interval).
+    /// Send it only to state a date, never to echo one back from a read.
+    ///
+    /// Send `null` to clear it, so the item counts from its latest service;
+    /// omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<String>")]
+    pub next_due_on: Option<Option<String>>,
+    /// True for paperwork that recurs, not work on the car: registration,
+    /// an inspection sticker or insurance. A renewal shows in `whats_coming`
+    /// and the forecast, but never in a shop-trip bundle or a milestone
+    /// service.
+    pub renewal: Option<bool>,
+    /// Why `interval_miles` or `interval_months` changed, e.g. 'Stage 1 tune:
+    /// shorter oil interval'. Kept with the change, which `list_schedule`
+    /// shows in `interval_changes`. Refused when the call changes neither
+    /// interval.
+    pub reason: Option<String>,
 }
 
 impl UpdateScheduleItemInput {
-    pub fn into_domain(self) -> (i32, i32, UpdateScheduleItem) {
-        (
+    pub fn into_domain(self) -> DomainResult<(i32, i32, UpdateScheduleItem)> {
+        Ok((
             self.vehicle_id,
             self.schedule_item_id,
             UpdateScheduleItem {
@@ -171,8 +217,11 @@ impl UpdateScheduleItemInput {
                 source: self.source,
                 notes: self.notes,
                 est_cost_cents: self.est_cost_cents,
+                next_due_on: dates::parse_date_change("next_due_on", self.next_due_on)?,
+                is_renewal: self.renewal,
+                reason: self.reason,
                 ..Default::default()
             },
-        )
+        ))
     }
 }

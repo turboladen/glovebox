@@ -128,6 +128,9 @@ read when a conversation needs it.
 - The milestone lists an item whether or not a job is planned for it or that job is on an
   appointment, since it shows what the shop's package covers. The waiting lists and
   `planned_work` say what is already planned.
+- A renewal (`is_renewal`: registration, an inspection sticker, insurance) is paperwork, so it is
+  in none of the milestone's lists, never keeps a passed mark as the milestone, and is left off a
+  passed milestone's page (ADR-0032).
 - An item whose interval does not divide the mark (a 20,000-mile air filter at 70k) is never in
   `done_recently`, even when the shop's 70k package happens to include it.
 - The home panel and a passed mark's page can disagree, because the panel counts each item

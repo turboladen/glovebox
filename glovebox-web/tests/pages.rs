@@ -3398,3 +3398,77 @@ async fn a_mark_off_the_grid_not_reached_or_of_a_missing_vehicle_is_not_found() 
         assert!(body.contains("Page not found"), "{path}: {body}");
     }
 }
+
+#[tokio::test]
+async fn a_vehicle_page_lists_its_schedule_changes_newest_first() {
+    use glovebox_shared::{
+        inputs::schedule::{NewScheduleItem, UpdateScheduleItem},
+        services::schedule,
+    };
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let oil = schedule::create_for_vehicle(
+        &db,
+        v,
+        NewScheduleItem {
+            name: "Oil change".into(),
+            interval_miles: Some(10_000),
+            interval_months: Some(12),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let change = |miles: Option<Option<i32>>, months, reason: Option<&str>, on| {
+        schedule::update_for_vehicle_on(
+            &db,
+            v,
+            oil,
+            UpdateScheduleItem {
+                interval_miles: miles,
+                interval_months: months,
+                reason: reason.map(Into::into),
+                ..Default::default()
+            },
+            on,
+        )
+    };
+    change(
+        Some(Some(5000)),
+        None,
+        Some("Stage 1 tune"),
+        days_before_today(30),
+    )
+    .await
+    .unwrap();
+    change(None, Some(Some(6)), None, common::today())
+        .await
+        .unwrap();
+
+    let (status, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        section_rows(&body, "Schedule changes"),
+        [
+            format!(
+                "Oil change every 5,000 mi or 12 months every 5,000 mi or 6 months {}",
+                day_label(0)
+            ),
+            format!(
+                "Oil change every 10,000 mi or 12 months every 5,000 mi or 12 months {} Stage 1 \
+                 tune",
+                day_label(30)
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_vehicle_page_with_no_schedule_changes_leaves_the_section_out() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    log_reading(&db, v, 60_000, 10).await;
+    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+    assert!(!body.contains("Schedule changes"), "{body}");
+}

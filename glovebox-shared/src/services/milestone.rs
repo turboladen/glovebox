@@ -112,7 +112,8 @@ pub fn last_done(l: &LastServiceInfo) -> String {
 
 /// The milestone the vehicle the reminders describe is due for, or `None` when
 /// no tracked item is due by it and none was done recently, or the mileage is
-/// too large for a mark.
+/// too large for a mark. A renewal is paperwork, so it is in none of the
+/// milestone's lists and never keeps a passed mark as the milestone.
 ///
 /// An owner often has a milestone's service done after the car passes the
 /// mark, so the last mark passed stays the milestone while a factory item due
@@ -121,7 +122,8 @@ pub fn last_done(l: &LastServiceInfo) -> String {
 pub fn from_reminders(rems: &RemindersResponse, today: NaiveDate) -> Option<Milestone> {
     let passed_mark = last_mark(rems.estimated_mileage).filter(|mark| {
         rems.reminders.iter().any(|r| {
-            r.item.is_factory_recommended == Some(true)
+            !r.item.is_renewal
+                && r.item.is_factory_recommended == Some(true)
                 && r.due_at_miles.is_some_and(|due| due <= *mark)
         })
     });
@@ -136,7 +138,7 @@ pub fn from_reminders(rems: &RemindersResponse, today: NaiveDate) -> Option<Mile
     let mut factory_items = Vec::new();
     let mut other_items = Vec::new();
     let mut done_recently = Vec::new();
-    for r in &rems.reminders {
+    for r in rems.reminders.iter().filter(|r| !r.item.is_renewal) {
         let factory = r.item.is_factory_recommended == Some(true);
         let by_miles = r.due_at_miles.is_some_and(|m| m <= mark_miles);
         let by_date = matches!((r.due_at_date, reached_around), (Some(d), Some(on)) if d <= on);
@@ -201,6 +203,7 @@ mod tests {
         due_at_miles: Option<i32>,
         due_at_date: Option<&'static str>,
         last_odometer: Option<i32>,
+        renewal: bool,
     }
 
     impl Item {
@@ -212,7 +215,13 @@ mod tests {
                 due_at_miles: Some(due_at_miles),
                 due_at_date: None,
                 last_odometer: None,
+                renewal: false,
             }
+        }
+
+        fn renewal(mut self) -> Self {
+            self.renewal = true;
+            self
         }
 
         fn done_at(mut self, odometer: i32) -> Self {
@@ -228,6 +237,7 @@ mod tests {
                 due_at_miles: None,
                 due_at_date: Some(due_at_date),
                 last_odometer: None,
+                renewal: false,
             }
         }
 
@@ -237,8 +247,10 @@ mod tests {
                 schedule_item: ScheduleItemSummary {
                     id: self.id,
                     name: format!("Item {}", self.id),
+                    is_renewal: self.renewal,
                 },
                 status: DueStatus::NotDue,
+                stated_due_on: None,
                 baseline: if self.last_odometer.is_some() {
                     Baseline::LastService
                 } else {
@@ -274,6 +286,9 @@ mod tests {
                     notes: None,
                     is_factory_recommended: self.factory,
                     est_cost_cents: None,
+                    next_due_on: None,
+                    next_due_stated_on: None,
+                    is_renewal: self.renewal,
                 },
             }
         }
@@ -327,6 +342,44 @@ mod tests {
         assert_eq!(ids(&m.factory_items), [1, 2]);
         assert_eq!(ids(&m.other_items), [3, 4]);
         assert_eq!(m.due_count(), 4);
+    }
+
+    #[test]
+    fn a_renewal_is_in_none_of_the_milestones_lists() {
+        let r = rems(
+            60_060,
+            10.0,
+            vec![
+                Item::due(1, 10_000, Some(true), 61_000),
+                Item::due(2, 60_000, None, 65_000).renewal(),
+                Item::by_date(3, "2026-12-01").renewal(),
+                Item::due(4, 10_000, Some(true), 79_900)
+                    .done_at(69_900)
+                    .renewal(),
+            ],
+        );
+        let m = from_reminders(&r, today()).expect("item 1 is due by 70k");
+        assert_eq!(ids(&m.factory_items), [1]);
+        crate::test_support::assert_empty(&m.other_items);
+        crate::test_support::assert_empty(&m.done_recently);
+    }
+
+    // A factory renewal due below the last mark is paperwork, so the
+    // milestone is the next mark and item 1 is listed as due by it.
+    #[test]
+    fn a_renewal_does_not_keep_a_passed_mark_as_the_milestone() {
+        let r = rems(
+            60_060,
+            10.0,
+            vec![
+                Item::due(1, 10_000, Some(true), 65_000),
+                Item::due(2, 10_000, Some(true), 55_000).renewal(),
+            ],
+        );
+        let m = from_reminders(&r, today()).expect("item 1 is due by 70k");
+        assert_eq!(m.mark_miles, 70_000);
+        assert!(!m.passed);
+        assert_eq!(ids(&m.factory_items), [1]);
     }
 
     #[test]

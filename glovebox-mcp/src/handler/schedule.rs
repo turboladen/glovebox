@@ -41,9 +41,13 @@ impl GloveboxMcp {
                        each with its intervals and where it came from (`inherited_from` names the \
                        platform or model template, null for items specific to this car). An item \
                        specific to this car that replaces an inherited one also carries \
-                       `overrides`, the replaced item's `id` and `inherited_from`. Items the \
-                       owner dismissed are left out unless `include_dismissed` is true. Use this \
-                       to find a `schedule_item_id` for `update_schedule_item`, \
+                       `overrides`, the replaced item's `id` and `inherited_from`. An item shows \
+                       `next_due_on` when the owner stated a due date, with `next_due_stated_on`, \
+                       the day it was stated, `is_renewal` (true for paperwork such as \
+                       registration), and `interval_changes` (newest first: `changed_on`, the old \
+                       and new intervals and `reason`) when its interval was ever changed. Items \
+                       the owner dismissed are left out unless `include_dismissed` is true. Use \
+                       this to find a `schedule_item_id` for `update_schedule_item`, \
                        `dismiss_schedule_item` or `record_service`; use `whats_coming` instead \
                        for what is due or overdue."
     )]
@@ -53,7 +57,7 @@ impl GloveboxMcp {
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "list_schedule");
         domain_result(
-            schedule::resolve_for_listing(
+            schedule::list_for_vehicle(
                 &*self.db,
                 p.vehicle_id,
                 p.include_dismissed.unwrap_or(false),
@@ -85,8 +89,18 @@ impl GloveboxMcp {
         description = "Add a maintenance item that applies to this car only, e.g. \"Smog check\" \
                        every 24 months, with `interval_miles` and/or `interval_months`, an \
                        optional `est_cost_cents` for the budget forecast, a `source` and `notes`. \
-                       It appears in `whats_coming` and clears when a service is linked to it. To \
-                       change an item the car already has, inherited or not, use \
+                       Registration, a state inspection sticker and insurance are items like this \
+                       with `renewal: true` (paperwork, never bundled into a shop trip or a \
+                       milestone): give `interval_months` and, when the next date is known, \
+                       `next_due_on`. Any item of this car may hold `next_due_on`; it is the due \
+                       date until a service that satisfies the item (one naming it, or completing \
+                       a job filed for it) is dated after today, and from then on the item counts \
+                       from its latest service by `interval_months`; a service dated today counts \
+                       only when the date falls within half an `interval_months` of it, as the \
+                       expiry it renewed. An item that replaces an inherited one with different \
+                       intervals keeps that change in `interval_changes`; send `reason` to say \
+                       why. It appears in `whats_coming` and clears when a service is linked to \
+                       it. To change an item the car already has, inherited or not, use \
                        `update_schedule_item` instead. Names are compared ignoring case and \
                        surrounding spaces: an item named like one the car inherits (\"Cabin air \
                        filter\" for \"Cabin Air Filter\") becomes this car's version of it, with \
@@ -100,15 +114,25 @@ impl GloveboxMcp {
         params: Parameters<AddScheduleItemInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "add_schedule_item");
-        let (vehicle_id, input) = p.into_domain();
+        let (vehicle_id, input) = domain_input!(p.into_domain());
         domain_result(schedule::create_for_vehicle(&*self.db, vehicle_id, input).await)
     }
 
     #[tool(
         name = "update_schedule_item",
         description = "Change a maintenance item as this car sees it: its intervals, warning \
-                       thresholds, estimated cost, source, notes, `enabled`, or (for an item \
-                       added with `add_schedule_item`) its name. Works on any item \
+                       thresholds, estimated cost, source, notes, `next_due_on`, `renewal`, \
+                       `enabled`, or (for an item added with `add_schedule_item`) its name. A \
+                       sent `next_due_on` is stated as of today and is the due date until a \
+                       service that satisfies the item (one naming it, or completing a job filed \
+                       for it) is dated after today, or one dated today when the date falls \
+                       within half an `interval_months` of it; send it only to state a date, \
+                       never to echo one back from a read. After recording the item's newest \
+                       renewal, send the new expiry the paperwork gives, or null when it is not \
+                       known yet so the item counts from the renewal; a renewal recorded for an \
+                       earlier period changes neither. A change to either interval is kept, dated \
+                       today, with the old and new intervals; send `reason` with it to say why (a \
+                       `reason` with no interval change is an error). Works on any item \
                        `list_schedule` shows. An item inherited from the platform or model \
                        template is shared with other cars, so the first change gives this car its \
                        own copy (the result has a new `id` and `overrides_item_id` set to the \
@@ -123,7 +147,7 @@ impl GloveboxMcp {
         params: Parameters<UpdateScheduleItemInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "update_schedule_item");
-        let (vehicle_id, item_id, input) = p.into_domain();
+        let (vehicle_id, item_id, input) = domain_input!(p.into_domain());
         domain_result(schedule::update_for_vehicle(&*self.db, vehicle_id, item_id, input).await)
     }
 }

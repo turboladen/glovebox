@@ -109,8 +109,13 @@ pub struct ReminderStatus {
     /// How close the item is to due, by the more urgent of its mileage and
     /// time readings. An item with neither reading is ok.
     pub status: DueStatus,
-    /// What `due_at_miles` and `due_at_date` count from.
+    /// What `due_at_miles` counts from, and `due_at_date` too unless
+    /// `stated_due_on` is present.
     pub baseline: Baseline,
+    /// The due date the owner stated for the item, while it is in force; it
+    /// is then also `due_at_date`. Left out of the JSON otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stated_due_on: Option<NaiveDate>,
     pub last_service: Option<LastServiceInfo>,
     pub due_at_miles: Option<i32>,
     pub due_at_date: Option<NaiveDate>,
@@ -129,6 +134,10 @@ pub struct ReminderStatus {
 pub struct ScheduleItemSummary {
     pub id: i32,
     pub name: String,
+    /// The item is a renewal, paperwork such as registration. Left out of
+    /// the JSON when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_renewal: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -441,7 +450,8 @@ struct ReminderContext<'a> {
 }
 
 /// The reminder for one schedule item, counted from its latest linked service
-/// or else from the vehicle's purchase.
+/// or else from the vehicle's purchase. A stated due date in force (see
+/// `stated_due_on`) is the time due date instead.
 fn reminder_for(
     ctx: &ReminderContext<'_>,
     item: &maintenance_schedule_item::Model,
@@ -455,11 +465,13 @@ fn reminder_for(
         .map(|(service_id, _)| *service_id)
         .collect();
 
-    let last_service = ctx
+    let item_services: Vec<&service_record::Model> = ctx
         .services
         .iter()
         .filter(|s| item_service_ids.contains(&s.id))
-        .max_by_key(|s| s.service_date);
+        .collect();
+    let last_service = item_services.iter().copied().max_by_key(|s| s.service_date);
+    let stated = stated_due_on(item, item_services.iter().map(|s| s.service_date));
 
     // Baseline: last service or vehicle purchase
     let (baseline_miles, baseline_date) = match &last_service {
@@ -479,10 +491,11 @@ fn reminder_for(
 
     // Calculate due mileage and date
     let due_at_miles = item.interval_miles.map(|i| baseline_miles + i);
-    let due_at_date = item
-        .interval_months
-        .zip(baseline_date)
-        .map(|(months, from)| add_months(from, months));
+    let due_at_date = stated.or_else(|| {
+        item.interval_months
+            .zip(baseline_date)
+            .map(|(months, from)| add_months(from, months))
+    });
 
     let miles_remaining = due_at_miles.map(|due| due - ctx.estimated_mileage);
     let days_remaining = due_at_date.map(|due| (due - ctx.today).num_days());
@@ -504,6 +517,7 @@ fn reminder_for(
         schedule_item: ScheduleItemSummary {
             id: item.id,
             name: item.name.clone(),
+            is_renewal: item.is_renewal,
         },
         status,
         baseline: if last_service.is_some() {
@@ -513,6 +527,7 @@ fn reminder_for(
         } else {
             Baseline::None
         },
+        stated_due_on: stated,
         last_service: last_service.map(|s| LastServiceInfo {
             id: s.id,
             date: s.service_date,
@@ -525,6 +540,44 @@ fn reminder_for(
         trigger,
         item: item.clone(),
     }
+}
+
+/// The days that stand for half a month in half of an odd `interval_months`.
+const HALF_MONTH_DAYS: i64 = 15;
+
+/// The item's stated due date while none of `service_dates` cancels it. A
+/// service dated before the day it was stated never cancels it, and one dated
+/// after always does. One dated on that day cancels it only when the date
+/// falls no later than half the item's `interval_months` after the service
+/// (its `warning_days` with no time interval). Once cancelled, the due date
+/// counts from the latest service as any other item's does.
+// A date that near the same-day service is the expiry that service renewed,
+// so the owner stated the old card's date and then recorded the renewal; a
+// later date is the new expiry stated beside the renewal. Half an interval
+// sits midway between the two.
+fn stated_due_on(
+    item: &maintenance_schedule_item::Model,
+    mut service_dates: impl Iterator<Item = NaiveDate>,
+) -> Option<NaiveDate> {
+    let stated = super::schedule::StatedDue::of(item)?;
+    let renews = |d: NaiveDate| {
+        // Half of an odd number of months is the whole months and 15 days.
+        let (months, days) = match item.interval_months {
+            Some(months) => (months / 2, i64::from(months % 2) * HALF_MONTH_DAYS),
+            None => (
+                0,
+                i64::from(item.warning_days.unwrap_or(DEFAULT_WARNING_DAYS)),
+            ),
+        };
+        // A horizon past the last day a date can hold is later than any
+        // stated date.
+        add_months(d, months)
+            .checked_add_signed(chrono::Duration::days(days))
+            .is_none_or(|horizon| stated.due_on <= horizon)
+    };
+    let cancelled =
+        service_dates.any(|d| d > stated.stated_on || (d == stated.stated_on && renews(d)));
+    (!cancelled).then_some(stated.due_on)
 }
 
 /// Whether the purchase record holds the date and the mileage `item` counts
@@ -679,12 +732,12 @@ pub fn judged_at(miles: i32, is_estimate: bool) -> String {
     }
 }
 
-/// One shop-trip suggestion listing every overdue or due-soon item, or none
-/// when fewer than two items are due.
+/// One shop-trip suggestion listing every overdue or due-soon item that is
+/// not a renewal, or none when fewer than two such items are due.
 fn calculate_bundles(reminders: &[ReminderStatus]) -> Vec<BundleSuggestion> {
     let items: Vec<BundleItem> = reminders
         .iter()
-        .filter(|r| r.status.is_due())
+        .filter(|r| r.status.is_due() && !r.item.is_renewal)
         .map(|r| BundleItem {
             id: r.schedule_item.id,
             name: r.schedule_item.name.clone(),
@@ -1515,6 +1568,58 @@ mod tests {
         assert!(bundle.reason.contains('3'), "{}", bundle.reason);
     }
 
+    // An overdue registration renewal is paperwork: it is not a shop trip,
+    // but the waiting list and the forecast still hold it.
+    #[tokio::test]
+    async fn a_renewal_stays_out_of_the_shop_trip_and_in_the_waiting_list_and_forecast() {
+        let db = test_db().await;
+        let vid = VehicleFixture::new()
+            .purchase_date(&days_ago(3_000))
+            .insert_id(&db)
+            .await;
+        seed_monthly_item(&db, vid, "Brake fluid").await;
+        let registration = seed_monthly_item(&db, vid, "Registration").await;
+        maintenance_schedule_item::ActiveModel {
+            id: Set(registration),
+            is_renewal: Set(true),
+            est_cost_cents: Set(Some(18_500)),
+            ..Default::default()
+        }
+        .update(&db)
+        .await
+        .unwrap();
+
+        let today = crate::services::today();
+        let resp = calculate_reminders_on(&db, vid, today).await.unwrap();
+        crate::test_support::assert_empty(&resp.bundle_suggestions);
+        assert_eq!(resp.reminders.len(), 2);
+
+        let waiting = crate::services::waiting::waiting(&db, vid, today)
+            .await
+            .unwrap();
+        assert!(
+            waiting.maintenance.iter().any(|m| m.name == "Registration"),
+            "{:?}",
+            waiting
+                .maintenance
+                .iter()
+                .map(|m| &m.name)
+                .collect::<Vec<_>>()
+        );
+        let backlog = crate::services::upcoming::planned_work(&db, vid, today)
+            .await
+            .unwrap();
+        let forecast = crate::services::budget::forecast_from(&resp, &backlog, today);
+        assert!(
+            forecast
+                .lines
+                .iter()
+                .any(|l| l.label.contains("Registration")),
+            "{:?}",
+            forecast.lines
+        );
+    }
+
     #[tokio::test]
     async fn one_due_item_is_not_a_bundle() {
         let db = test_db().await;
@@ -1666,5 +1771,297 @@ mod tests {
             dated_readings(&db, &v, today).await.unwrap(),
             vec![(today, 54_000)]
         );
+    }
+
+    // A renewal the owner gave a due date on `stated_on`, on a car bought in
+    // 2017.
+    async fn renewal(
+        db: &DatabaseConnection,
+        vid: i32,
+        (months, miles): (Option<i32>, Option<i32>),
+        due_on: &str,
+        stated_on: &str,
+    ) -> i32 {
+        maintenance_schedule_item::ActiveModel {
+            vehicle_id: Set(Some(vid)),
+            name: Set("Registration".into()),
+            interval_months: Set(months),
+            interval_miles: Set(miles),
+            next_due_on: Set(Some(day(due_on))),
+            next_due_stated_on: Set(Some(day(stated_on))),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap()
+        .id
+    }
+
+    async fn renewed_on(db: &DatabaseConnection, vid: i32, item: i32, on: &str, miles: i32) {
+        let svc = service_record::ActiveModel {
+            vehicle_id: Set(vid),
+            service_date: Set(day(on)),
+            mileage: Set(Some(miles)),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        service_schedule_link::ActiveModel {
+            service_record_id: Set(svc.id),
+            schedule_item_id: Set(item),
+        }
+        .insert(db)
+        .await
+        .unwrap();
+    }
+
+    // The owner states `due_on` for the item on `on`.
+    async fn restate(db: &DatabaseConnection, vid: i32, item: i32, due_on: &str, on: &str) {
+        crate::services::schedule::update_for_vehicle_on(
+            db,
+            vid,
+            item,
+            crate::inputs::schedule::UpdateScheduleItem {
+                next_due_on: Some(Some(day(due_on))),
+                ..Default::default()
+            },
+            day(on),
+        )
+        .await
+        .unwrap();
+    }
+
+    const RENEWAL_TODAY: &str = "2026-12-02";
+    const YEARLY: (Option<i32>, Option<i32>) = (Some(12), None);
+
+    async fn renewal_reminder(db: &DatabaseConnection, vid: i32) -> ReminderStatus {
+        calculate_reminders_on(db, vid, day(RENEWAL_TODAY))
+            .await
+            .unwrap()
+            .reminders
+            .remove(0)
+    }
+
+    #[tokio::test]
+    async fn a_stated_date_ahead_with_no_service_is_the_due_date() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        renewal(&db, vid, YEARLY, "2027-03-31", "2026-12-01").await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2027-03-31")));
+        assert_eq!(r.stated_due_on, Some(day("2027-03-31")));
+        assert_eq!(r.baseline, Baseline::Purchase);
+        assert_eq!(r.status, DueStatus::NotDue);
+        assert_eq!(r.days_remaining, Some(119));
+    }
+
+    #[tokio::test]
+    async fn a_stated_date_passed_with_no_service_is_overdue() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        renewal(&db, vid, YEARLY, "2026-11-15", "2026-06-01").await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2026-11-15")));
+        assert_eq!(r.stated_due_on, Some(day("2026-11-15")));
+        assert_eq!(r.status, DueStatus::Overdue);
+        assert_eq!(r.trigger, Some(Trigger::Time));
+    }
+
+    #[tokio::test]
+    async fn a_service_dated_before_the_stated_day_keeps_the_stated_date() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        let item = renewal(&db, vid, YEARLY, "2027-03-31", "2026-12-01").await;
+        // A backfilled invoice from a cycle before the date was stated.
+        renewed_on(&db, vid, item, "2026-11-30", 59_000).await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2027-03-31")));
+        assert_eq!(r.stated_due_on, Some(day("2027-03-31")));
+        assert_eq!(r.baseline, Baseline::LastService);
+        assert_eq!(
+            r.last_service.as_ref().map(|s| s.date),
+            Some(day("2026-11-30"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_service_dated_the_stated_day_keeps_next_years_expiry() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        // The owner renews and states the new expiry on the same day.
+        let item = renewal(&db, vid, YEARLY, "2027-11-30", "2026-11-20").await;
+        renewed_on(&db, vid, item, "2026-11-20", 60_000).await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2027-11-30")));
+        assert_eq!(r.stated_due_on, Some(day("2027-11-30")));
+    }
+
+    // The owner adds the item with the current card's expiry and records
+    // today's renewal in the same session.
+    #[tokio::test]
+    async fn a_service_dated_the_stated_day_renews_a_near_expiry() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        let item = renewal(&db, vid, YEARLY, "2026-12-15", "2026-11-20").await;
+        renewed_on(&db, vid, item, "2026-11-20", 60_000).await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2027-11-20")));
+        assert_eq!(r.stated_due_on, None);
+    }
+
+    // Half of twelve months after the service is the last date it renews.
+    #[tokio::test]
+    async fn a_same_day_service_renews_a_date_up_to_half_an_interval_out() {
+        let db = test_db().await;
+        for (due, holds) in [("2027-05-20", false), ("2027-05-21", true)] {
+            let vid = vehicle_bought_2017(&db).await;
+            let item = renewal(&db, vid, YEARLY, due, "2026-11-20").await;
+            renewed_on(&db, vid, item, "2026-11-20", 60_000).await;
+            let r = renewal_reminder(&db, vid).await;
+            assert_eq!(r.stated_due_on.is_some(), holds, "{due}");
+        }
+    }
+
+    // Half of one month is 15 days.
+    #[tokio::test]
+    async fn half_of_an_odd_interval_keeps_its_half_month() {
+        let db = test_db().await;
+        for (due, holds) in [("2026-12-05", false), ("2026-12-06", true)] {
+            let vid = vehicle_bought_2017(&db).await;
+            let item = renewal(&db, vid, (Some(1), None), due, "2026-11-20").await;
+            renewed_on(&db, vid, item, "2026-11-20", 60_000).await;
+            let r = renewal_reminder(&db, vid).await;
+            assert_eq!(r.stated_due_on.is_some(), holds, "{due}");
+        }
+    }
+
+    // The warning window reaches past the last day a date can hold, so the
+    // same-day service renews any stated date.
+    #[tokio::test]
+    async fn a_warning_window_too_long_for_a_date_renews_every_stated_date() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        let item = renewal(&db, vid, (None, None), "2027-11-20", "2026-11-20").await;
+        maintenance_schedule_item::Entity::update_many()
+            .col_expr(
+                maintenance_schedule_item::Column::WarningDays,
+                sea_orm::sea_query::Expr::value(i32::MAX),
+            )
+            .exec(&db)
+            .await
+            .unwrap();
+        renewed_on(&db, vid, item, "2026-11-20", 60_000).await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.stated_due_on, None);
+    }
+
+    #[tokio::test]
+    async fn with_no_interval_a_same_day_service_renews_a_date_within_the_warning() {
+        let db = test_db().await;
+        for (due, holds) in [("2026-12-20", false), ("2026-12-21", true)] {
+            let vid = vehicle_bought_2017(&db).await;
+            let item = renewal(&db, vid, (None, None), due, "2026-11-20").await;
+            renewed_on(&db, vid, item, "2026-11-20", 60_000).await;
+            let r = renewal_reminder(&db, vid).await;
+            assert_eq!(r.stated_due_on.is_some(), holds, "{due}");
+            assert_eq!(r.due_at_date.is_some(), holds, "{due}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_after_the_stated_day_counts_from_the_service() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        let item = renewal(&db, vid, YEARLY, "2027-01-15", "2026-10-01").await;
+        renewed_on(&db, vid, item, "2026-11-20", 60_000).await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2027-11-20")));
+        assert_eq!(r.baseline, Baseline::LastService);
+        assert_eq!(r.stated_due_on, None);
+        assert_eq!(r.status, DueStatus::NotDue);
+    }
+
+    #[tokio::test]
+    async fn a_date_stated_after_a_late_renewal_is_the_due_date() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        let item = renewal(&db, vid, YEARLY, "2026-03-31", "2026-01-10").await;
+        renewed_on(&db, vid, item, "2026-04-05", 55_000).await;
+        assert_eq!(
+            renewal_reminder(&db, vid).await.due_at_date,
+            Some(day("2027-04-05"))
+        );
+
+        restate(&db, vid, item, "2027-03-31", "2026-04-06").await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2027-03-31")));
+        assert_eq!(r.stated_due_on, Some(day("2027-03-31")));
+    }
+
+    #[tokio::test]
+    async fn a_date_restated_after_an_early_renewal_applies_again() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        let item = renewal(&db, vid, YEARLY, "2027-01-15", "2026-10-01").await;
+        renewed_on(&db, vid, item, "2026-11-20", 60_000).await;
+        restate(&db, vid, item, "2028-01-15", "2026-11-21").await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2028-01-15")));
+        assert_eq!(r.stated_due_on, Some(day("2028-01-15")));
+    }
+
+    #[tokio::test]
+    async fn a_stated_date_with_no_interval_reads_no_due_date_once_satisfied() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        let item = renewal(&db, vid, (None, None), "2026-12-20", "2026-11-01").await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2026-12-20")));
+        assert_eq!(r.status, DueStatus::DueSoon);
+
+        renewed_on(&db, vid, item, "2026-11-25", 60_000).await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, None);
+        assert_eq!(r.baseline, Baseline::LastService);
+        assert_eq!(r.status, DueStatus::NotDue);
+    }
+
+    #[tokio::test]
+    async fn a_stated_date_leaves_the_mileage_judgment_alone() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        let item = renewal(&db, vid, (Some(12), Some(5000)), "2027-03-31", "2026-02-01").await;
+        renewed_on(&db, vid, item, "2026-01-10", 60_000).await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.due_at_date, Some(day("2027-03-31")));
+        assert_eq!(r.due_at_miles, Some(65_000));
+        assert_eq!(r.stated_due_on, Some(day("2027-03-31")));
+        assert_eq!(r.baseline, Baseline::LastService);
+    }
+
+    #[tokio::test]
+    async fn a_stated_date_with_no_history_reads_the_baseline_as_before() {
+        let db = test_db().await;
+        let vid = VehicleFixture::new().insert_id(&db).await;
+        renewal(&db, vid, (Some(12), Some(5000)), "2027-03-31", "2026-12-01").await;
+        let r = renewal_reminder(&db, vid).await;
+        assert_eq!(r.baseline, Baseline::None);
+        assert_eq!(r.stated_due_on, Some(day("2027-03-31")));
+        assert_eq!(r.due_at_date, r.stated_due_on);
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["stated_due_on"], "2027-03-31");
+        assert_eq!(json["baseline"], "none");
+    }
+
+    #[tokio::test]
+    async fn a_reminder_with_no_stated_date_leaves_the_key_out() {
+        let db = test_db().await;
+        let vid = vehicle_bought_2017(&db).await;
+        let item = renewal(&db, vid, YEARLY, "2027-01-15", "2026-10-01").await;
+        renewed_on(&db, vid, item, "2026-11-20", 60_000).await;
+        let json = serde_json::to_value(renewal_reminder(&db, vid).await).unwrap();
+        assert!(json.get("stated_due_on").is_none(), "{json}");
     }
 }

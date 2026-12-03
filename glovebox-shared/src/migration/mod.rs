@@ -24,6 +24,7 @@ mod m20261124_000001_drop_unused_columns;
 mod m20261124_000002_finding_vocabularies;
 mod m20261125_000001_recall_model_line;
 mod m20261126_000001_wear_readings;
+mod m20261202_000001_schedule_interval_changes;
 mod schema;
 
 pub struct Migrator;
@@ -56,6 +57,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261124_000002_finding_vocabularies::Migration),
             Box::new(m20261125_000001_recall_model_line::Migration),
             Box::new(m20261126_000001_wear_readings::Migration),
+            Box::new(m20261202_000001_schedule_interval_changes::Migration),
         ]
     }
 }

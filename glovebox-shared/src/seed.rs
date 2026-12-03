@@ -29,7 +29,7 @@ use crate::{
             Fitting, Install, InstallPatch, NewFitting, NewPart, NewPartContent, ReplacePatch,
             UpdatePart,
         },
-        schedule::NewScheduleItem,
+        schedule::{NewScheduleItem, UpdateScheduleItem},
         service_record::{NewLineItem, NewServiceRecord},
         shop::{NewShop, ShopChoice},
         todo::NewTodo,
@@ -291,6 +291,8 @@ async fn build(
         today,
     };
     price_schedule(db, v).await?;
+    shorten_wiper_interval(db, &at).await?;
+    registration(db, &at).await?;
     readings(db, &at).await?;
     gauged_by_hand(db, &at).await?;
     shop_service(db, &at, shop).await?;
@@ -349,6 +351,51 @@ async fn price_schedule(
         )
         .await?;
     }
+    Ok(())
+}
+
+// The owner halves the wiper blades' interval, so the vehicle page lists one
+// schedule change. The blades are overdue at either interval.
+async fn shorten_wiper_interval(
+    db: &(impl ConnectionTrait + TransactionTrait),
+    at: &Visit,
+) -> DomainResult<()> {
+    let wipers = schedule_item(db, at.vehicle, "Wiper Blades").await?;
+    schedule::update_for_vehicle_on(
+        db,
+        at.vehicle,
+        wipers,
+        UpdateScheduleItem {
+            interval_months: Some(Some(6)),
+            reason: Some("The blades streak by spring".into()),
+            ..Default::default()
+        },
+        at.today - chrono::Duration::days(60),
+    )
+    .await?;
+    Ok(())
+}
+
+// A yearly registration renewal whose next date the owner stated from the
+// card, so the forecast holds a renewal and `list_schedule` a stated date.
+async fn registration(
+    db: &(impl ConnectionTrait + TransactionTrait),
+    at: &Visit,
+) -> DomainResult<()> {
+    schedule::create_for_vehicle_on(
+        db,
+        at.vehicle,
+        NewScheduleItem {
+            name: "Registration renewal".into(),
+            interval_months: Some(12),
+            est_cost_cents: Some(18_500),
+            next_due_on: Some(at.today + chrono::Duration::days(120)),
+            is_renewal: true,
+            ..Default::default()
+        },
+        at.today,
+    )
+    .await?;
     Ok(())
 }
 
@@ -1203,6 +1250,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn demo_seed_states_a_registration_date_the_reminder_reads() {
+        let db = test_db().await;
+        let v = seeded_vehicle(&db).await;
+        let rems = crate::services::reminders::calculate_reminders_on(&db, v, day())
+            .await
+            .unwrap();
+        let r = rems
+            .reminders
+            .iter()
+            .find(|r| r.schedule_item.name == "Registration renewal")
+            .unwrap();
+        let due = day() + chrono::Duration::days(120);
+        assert_eq!(r.stated_due_on, Some(due));
+        assert_eq!(r.due_at_date, Some(due));
+        assert!(r.item.is_renewal);
+        assert_eq!(r.status, DueStatus::NotDue);
+    }
+
+    #[tokio::test]
     async fn demo_seed_names_the_next_milestone() {
         let db = test_db().await;
         let v = seeded_vehicle(&db).await;
@@ -1364,6 +1430,19 @@ mod tests {
             .map(|a| a.kind.as_str())
             .collect();
         assert_eq!(kinds.len(), 3, "{kinds:?}");
+        let changes: Vec<(&str, String, String)> = detail
+            .interval_changes
+            .iter()
+            .map(|c| (c.schedule_item_name.as_str(), c.old_text(), c.new_text()))
+            .collect();
+        assert_eq!(
+            changes,
+            [(
+                "Wiper Blades",
+                "every 12 months".to_owned(),
+                "every 6 months".to_owned()
+            )]
+        );
     }
 
     #[tokio::test]

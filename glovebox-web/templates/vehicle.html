@@ -85,6 +85,24 @@
   </section>
   {% endif %}
 
+  {% if !v.interval_changes.is_empty() %}
+  <section class="sheet" aria-labelledby="vehicle-schedule-changes">
+    <div class="sheet-head"><h2 id="vehicle-schedule-changes">Schedule changes</h2><span class="n">{{ v.interval_changes.len() }}</span></div>
+    <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Item</span><span class="at-wide">Was</span><span>Now</span><span class="at-date">Changed</span></div>
+    <ul class="needs">
+      {% for c in v.interval_changes %}
+      <li class="row row--wait">
+        <span class="key at-key">{{ c.name }}</span>
+        <span class="at-wide" data-l="Was"><span class="vh">Was </span>{{ c.old }}</span>
+        <span data-l="Now"><span class="vh">Now </span>{{ c.new }}</span>
+        <span class="at-date" data-l="Changed"><span class="vh">Changed </span>{{ c.date }}</span>
+        {% if let Some(r) = c.reason %}<span class="memo"><span class="line">{{ r }}</span></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
   {% if !v.appointments.is_empty() %}
   <section class="sheet" aria-labelledby="vehicle-appointments">
     <div class="sheet-head"><h2 id="vehicle-appointments">Appointments</h2><span class="n">{{ v.appointments.len() }}</span></div>

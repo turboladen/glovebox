@@ -18,6 +18,16 @@ pub struct NewScheduleItem {
     /// Estimated cost per occurrence, integer cents. Feeds the budget
     /// forecast.
     pub est_cost_cents: Option<i32>,
+    /// A due date the owner states for a vehicle's own item. Only a vehicle's
+    /// own item holds one.
+    pub next_due_on: Option<chrono::NaiveDate>,
+    /// Paperwork such as registration, an inspection sticker or insurance,
+    /// not work on the car. Only a vehicle's own item is one.
+    pub is_renewal: bool,
+    /// Why the interval the vehicle tracks under the name changed, when the
+    /// new item replaces an inherited one with different intervals. A blank
+    /// reason is stored as absent.
+    pub reason: Option<String>,
 }
 
 #[derive(Default)]
@@ -34,4 +44,9 @@ pub struct UpdateScheduleItem {
     pub is_factory_recommended: Option<Option<bool>>,
     pub labor_categories: Option<Option<String>>,
     pub est_cost_cents: Option<Option<i32>>,
+    pub next_due_on: Option<Option<chrono::NaiveDate>>,
+    pub is_renewal: Option<bool>,
+    /// Why the interval changed, kept with the change. A blank reason is
+    /// stored as absent.
+    pub reason: Option<String>,
 }

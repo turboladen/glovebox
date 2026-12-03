@@ -430,6 +430,8 @@ pub async fn retrospect(
         .await?
         .into_iter()
         .map(|r| r.effective_item)
+        // A renewal is paperwork, so it is no part of a milestone's package.
+        .filter(|item| !item.is_renewal)
     {
         match item.interval_miles.filter(|i| *i > 0) {
             Some(i) if mark_miles % i == 0 => package.push((item, i)),
