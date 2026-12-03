@@ -69,6 +69,13 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, t
 # Tell a worktree agent to build with `--locked` and leave `Cargo.lock` alone; a lockfile bump rides into a feature commit otherwise
 # After review fixes that add a section or move a judgment into shared code, run a second, lighter `/code-review` round
 # Conflicts use diff3 markers (`merge.conflictstyle=diff3`): a scripted resolution must drop the `|||||||` base section too
+# PRs from one session that share files (`vehicle.html`, `view.rs`, `vehicle_detail.rs`, CLAUDE.md) go up as a stack, not as
+# independent PRs: build each branch on the one below, then `gh stack init <lower> <upper>`, `gh stack link <lower-pr> <upper-pr>`
+# and `gh stack merge <top-pr> --yes --squash`; the merge leaves the remote branches, so `git push origin --delete` them after
+# After rebasing one branch onto another, a read one adds meets the data the other adds (a renewal on the milestone page):
+# `just ci` runs the seed tests that catch it, so read a failure there as a rule to decide and not as a count to update
+# A conflict inside a tool `description` is a rewrapped string: take one side, add the other side's sentence, and run `just fmt`
+# A new key on a serialized read fails the tests that pin the whole reply (`serde_json::json!({...})`); update them with the key
 ```
 
 ## Environment
