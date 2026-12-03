@@ -55,7 +55,12 @@ Correcting a service's date or mileage moves its readings that took them. A late
 with the schedule's default 1,000-mile and 30-day warnings.
 
 **The outlook is derived on every read.** `wear::outlook` builds `whats_coming`'s `wear` from the
-reminders it already computes, and nothing about a projection is stored.
+vehicle's readings and tagged installs, taking only the estimated mileage and the daily rate from
+the reminders the caller already computed, and nothing about a projection is stored. The web
+home page prints the same outlook in a read-only panel, which is left out whenever the outlook
+has no series, including for a car whose only readings predate a tagged install. The vehicle's
+page lists every reading and a service's page lists the readings it took
+(`docs/adr/0002-home-page-shows-waiting-work.md`).
 
 **A reading belongs to its service's record.** Readings on an invoice go in `record_service`'s
 `wear_readings` and take its date and mileage. Deleting the service deletes them, except after

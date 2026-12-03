@@ -720,6 +720,12 @@ pub struct VehicleHome {
     pub budget: BudgetForecast,
     /// The next mileage milestone, judged from the same reminders.
     pub milestone: Option<super::milestone::Milestone>,
+    /// The outlook of each series of wear readings, most urgent first and
+    /// the series that are not judged last, with
+    /// the estimated mileage and daily rate of the same reminders. Empty when
+    /// the outlook has no series, which includes a car whose only readings
+    /// predate the install of a part tagged for them.
+    pub wear: Vec<super::wear::WearOutlook>,
     /// The latest [`HOME_ACTIVITY_LIMIT`] services, incidents and odometer
     /// readings, newest first.
     pub recent_activity: Vec<ActivityItem>,
@@ -753,7 +759,8 @@ pub struct HomeAppointment {
 
 /// What the home page shows for every vehicle that is not archived: what is
 /// waiting for an appointment, its open appointments, its to-dos that are
-/// on no appointment, its 12-month forecast and its latest records. An
+/// on no appointment, its next milestone, its wear outlook, its 12-month
+/// forecast and its latest records. An
 /// appointment whose jobs are all done stays listed while it has an open
 /// to-do.
 ///
@@ -783,6 +790,7 @@ pub async fn home(
             waiting: waiting::from_parts(db, vehicle.id, &reminders, &planned).await?,
             budget: budget::forecast_from(&reminders, &planned, today),
             milestone: super::milestone::from_reminders(&reminders, today),
+            wear: super::wear::outlook(db, vehicle.id, &reminders, today).await?,
             recent_activity: activity::recent_of(db, &vehicle, HOME_ACTIVITY_LIMIT).await?,
             appointments: appointments
                 .remove(&vehicle.id)

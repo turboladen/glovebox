@@ -273,6 +273,167 @@ fn the_most_urgent_series_comes_first() {
     assert_eq!(out[0].status, DueStatus::Overdue);
 }
 
+#[test]
+fn a_series_that_is_not_judged_follows_every_judged_one() {
+    // The rotors have one reading and no limit; the rear pads are projected
+    // far from theirs.
+    let out = judge(
+        vec![
+            row(
+                1,
+                WearComponent::BrakeRotors,
+                Axle::Front,
+                25.0,
+                MM,
+                "2026-01-01",
+                45_000,
+            ),
+            pads(2, Axle::Rear, 10.0, "2025-01-01", 40_000),
+            pads(3, Axle::Rear, 9.5, "2026-01-01", 45_000),
+        ],
+        &BTreeMap::new(),
+    );
+    assert_eq!(out[0].component, WearComponent::BrakePads);
+    assert!(out[0].is_judged());
+    assert_eq!(out[1].component, WearComponent::BrakeRotors);
+    assert!(!out[1].is_judged());
+}
+
+#[test]
+fn a_due_day_before_today_is_not_shown() {
+    let today = date("2026-11-26");
+    // 6 mm at 30,000 and 4 mm at 40,000 reach the 3 mm default at 45,000,
+    // 5,000 miles behind the estimate.
+    let passed = judge(
+        vec![
+            pads(1, Axle::Front, 6.0, "2025-01-01", 30_000),
+            pads(2, Axle::Front, 4.0, "2026-01-01", 40_000),
+        ],
+        &BTreeMap::new(),
+    );
+    assert!(passed[0].due_on.is_some_and(|d| d < today));
+    assert_eq!(passed[0].due_on_from(today), None);
+
+    let ahead = judge(
+        vec![
+            pads(1, Axle::Front, 10.0, "2025-01-01", 40_000),
+            pads(2, Axle::Front, 8.0, "2026-01-01", 50_000),
+        ],
+        &BTreeMap::new(),
+    );
+    assert!(ahead[0].due_on.is_some_and(|d| d > today));
+    assert_eq!(ahead[0].due_on_from(today), ahead[0].due_on);
+}
+
+#[test]
+fn a_series_and_a_reading_are_named_by_part_and_axle() {
+    assert_eq!(
+        name(WearComponent::BrakePads, Some(Axle::Front)),
+        "Front brake pads"
+    );
+    assert_eq!(
+        name(WearComponent::BrakeRotors, Some(Axle::Rear)),
+        "Rear brake rotors"
+    );
+    assert_eq!(name(WearComponent::TireTread, None), "Tires");
+    let reading: WearReading = tread(1, Axle::Rear, 7.0, "2026-01-01", 45_000).into();
+    assert_eq!(reading.name(), "Rear tires");
+}
+
+#[test]
+fn an_outlook_reads_its_latest_reading_limit_and_miles_left() {
+    // 10 mm at 40,000 and 8 mm at 50,000 against the default 3 mm.
+    let projected = judge(
+        vec![
+            pads(1, Axle::Front, 10.0, "2025-01-01", 40_000),
+            pads(2, Axle::Front, 8.0, "2026-01-01", 50_000),
+        ],
+        &BTreeMap::new(),
+    );
+    let o = &projected[0];
+    assert_eq!(o.name(), "Front brake pads");
+    assert_eq!(o.latest_text(), "8 mm on 2026-01-01");
+    assert_eq!(o.limit_text().as_deref(), Some("3 mm (default)"));
+    assert_eq!(o.miles_left_text().as_deref(), Some("in 25,000 mi"));
+
+    // A limit a shop stated prints as written, and a limit passed reads as
+    // the miles over it.
+    let passed = judge(
+        vec![
+            with_limit(tread(1, Axle::Front, 6.0, "2025-01-01", 40_000), 3.0, IN32),
+            with_limit(tread(2, Axle::Rear, 4.0, "2026-01-01", 45_000), 3.0, IN32),
+        ],
+        &BTreeMap::new(),
+    );
+    let o = &passed[0];
+    assert_eq!(o.name(), "Tires");
+    assert_eq!(o.limit_text().as_deref(), Some("3/32 in"));
+    assert_eq!(o.miles_left_text().as_deref(), Some("2,500 mi over"));
+}
+
+#[test]
+fn an_outlook_with_no_limit_reads_no_limit_and_no_miles_left() {
+    let out = judge(
+        vec![row(
+            1,
+            WearComponent::BrakeRotors,
+            Axle::Front,
+            25.0,
+            MM,
+            "2026-01-01",
+            50_000,
+        )],
+        &BTreeMap::new(),
+    );
+    assert_eq!(out[0].limit_text(), None);
+    assert_eq!(out[0].miles_left_text(), None);
+}
+
+#[test]
+fn a_series_is_judged_when_projected_or_at_its_limit() {
+    let projected = judge(
+        vec![
+            pads(1, Axle::Front, 10.0, "2025-01-01", 40_000),
+            pads(2, Axle::Front, 8.0, "2026-01-01", 45_000),
+        ],
+        &BTreeMap::new(),
+    );
+    assert!(projected[0].is_judged());
+
+    // One reading at the limit has no projection but has reached it.
+    let at_limit = judge(
+        vec![pads(1, Axle::Front, 3.0, "2026-01-01", 45_000)],
+        &BTreeMap::new(),
+    );
+    assert!(at_limit[0].miles_left.is_none());
+    assert!(at_limit[0].is_judged());
+
+    let one = judge(
+        vec![pads(1, Axle::Front, 8.0, "2026-01-01", 45_000)],
+        &BTreeMap::new(),
+    );
+    assert!(!one[0].is_judged());
+    assert!(one[0].note.is_some());
+}
+
+#[test]
+fn a_rate_too_slow_to_project_is_not_judged_and_says_why() {
+    // A billionth of a millimeter over 9,000 miles puts the limit further
+    // than any odometer can read.
+    let out = judge(
+        vec![
+            pads(1, Axle::Front, 10.0, "2025-01-01", 40_000),
+            pads(2, Axle::Front, 10.0 - 1e-9, "2026-01-01", 49_000),
+        ],
+        &BTreeMap::new(),
+    );
+    assert!(!out[0].is_judged());
+    assert_eq!(
+        out[0].note.as_deref(),
+        Some("The readings show too little wear to project when the limit is reached")
+    );
+}
+
 fn new_reading(service_id: Option<i32>) -> NewWearReading {
     NewWearReading {
         component: WearComponent::BrakePads,

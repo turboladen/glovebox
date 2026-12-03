@@ -8,10 +8,12 @@ use serde::Serialize;
 use crate::{
     entities::vehicle,
     error::DomainResult,
+    inputs::wear::WearFilter,
     services::{
         activity::{self, ActivityItem},
         costs::{self, CostSummary},
         reminders, vehicle as vehicle_svc,
+        wear::{self, WearReading},
     },
 };
 
@@ -36,6 +38,9 @@ pub struct VehicleDetail {
     /// The latest [`activity::DEFAULT_LIMIT`] services, incidents and
     /// odometer readings, newest first.
     pub recent_activity: Vec<ActivityItem>,
+    /// Every wear reading of the vehicle, newest day first, and the
+    /// readings of one day in the order they were recorded.
+    pub wear_readings: Vec<WearReading>,
 }
 
 impl VehicleDetail {
@@ -70,7 +75,7 @@ impl VehicleDetail {
 }
 
 /// Reads vehicle `vehicle_id` with its odometer as of `today`, its cost
-/// summary and its recent activity. An archived vehicle reads like any other.
+/// summary, its recent activity and its wear readings. An archived vehicle reads like any other.
 ///
 /// # Errors
 /// `NotFound` for a vehicle that does not exist.
@@ -93,6 +98,10 @@ pub async fn get(
         }
         _ => None,
     };
+    // `wear::list` puts a day's readings newest first; the page reads a visit
+    // in the order the shop wrote it.
+    let mut wear_readings = wear::list(db, vehicle_id, WearFilter::default()).await?;
+    wear_readings.sort_by_key(|r| (std::cmp::Reverse(r.measured_on), r.id));
     Ok(VehicleDetail {
         description: vehicle_svc::description(&vehicle),
         odometer: reading.map(|(miles, _)| miles),
@@ -100,6 +109,7 @@ pub async fn get(
         estimated_mileage,
         costs: costs::summary(db, vehicle_id).await?,
         recent_activity: activity::recent(db, vehicle_id, activity::DEFAULT_LIMIT).await?,
+        wear_readings,
         vehicle,
     })
 }
@@ -185,6 +195,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wear_readings_read_newest_day_first_and_a_day_in_recorded_order() {
+        use crate::{
+            entities::wear_reading::{Axle, LengthUnit, WearComponent},
+            inputs::wear::NewWearReading,
+            services::wear,
+            units::Measure,
+        };
+        let db = test_db().await;
+        let v = VehicleFixture::new().insert_id(&db).await;
+        let pads = |axle, on| NewWearReading {
+            component: WearComponent::BrakePads,
+            axle,
+            reading: Measure::new(6.0, LengthUnit::Millimeter),
+            limit: None,
+            measured_on: Some(date(on)),
+            odometer: Some(50_000),
+            service_id: None,
+            notes: None,
+        };
+        let mut ids = Vec::new();
+        for reading in [
+            pads(Axle::Front, "2026-09-01"),
+            pads(Axle::Front, "2026-10-01"),
+            pads(Axle::Rear, "2026-10-01"),
+        ] {
+            ids.push(wear::create(&db, v, reading).await.unwrap().id);
+        }
+
+        let got = get(&db, v, today()).await.unwrap();
+        let order: Vec<i32> = got.wear_readings.iter().map(|r| r.id).collect();
+        assert_eq!(order, [ids[1], ids[2], ids[0]]);
+    }
+
+    #[tokio::test]
     async fn a_vehicle_with_no_records_has_no_odometer_and_no_estimate() {
         let db = test_db().await;
         let v = VehicleFixture::new()
@@ -197,6 +241,7 @@ mod tests {
         assert_eq!(got.estimate_text(), None);
         assert_eq!(got.records_cover(), None);
         assert_empty(&got.recent_activity);
+        assert_empty(&got.wear_readings);
     }
 
     #[tokio::test]

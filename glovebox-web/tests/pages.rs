@@ -2639,3 +2639,219 @@ async fn a_recall_found_under_a_model_line_says_so_on_the_home_and_service_pages
     assert_eq!(home.matches(note).count(), 1, "{home}");
     assert!(sheet.contains(note), "{sheet}");
 }
+
+// A reading with no day, odometer, limit, service or notes, which a test
+// fills in.
+fn wear_reading(
+    component: glovebox_shared::entities::wear_reading::WearComponent,
+    axle: glovebox_shared::entities::wear_reading::Axle,
+    reading: glovebox_shared::units::Measure,
+) -> glovebox_shared::inputs::wear::NewWearReading {
+    glovebox_shared::inputs::wear::NewWearReading {
+        component,
+        axle,
+        reading,
+        limit: None,
+        measured_on: None,
+        odometer: None,
+        service_id: None,
+        notes: None,
+    }
+}
+
+#[tokio::test]
+async fn home_shows_each_wear_series_with_its_projection_or_its_note() {
+    use glovebox_shared::{
+        entities::wear_reading::{Axle, WearComponent},
+        inputs::wear::NewWearReading,
+        services::wear,
+        units::{LengthUnit, Measure},
+    };
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    log_reading(&db, v, 58_000, 200).await;
+    log_reading(&db, v, 60_000, 10).await;
+    let mm = |value| Measure::new(value, LengthUnit::Millimeter);
+    let front = |component, value, days_ago, odometer| NewWearReading {
+        measured_on: Some(days_before_today(days_ago)),
+        odometer: Some(odometer),
+        ..wear_reading(component, Axle::Front, mm(value))
+    };
+    // The front pads lose 4 mm over 2,000 miles, so the 2 mm left above the
+    // shop's 3 mm last 1,000 miles from the reading at 60,000. The car has
+    // driven about 105 miles since, which leaves about 895, inside the
+    // warning. The rotors have one reading and no known limit.
+    for reading in [
+        front(WearComponent::BrakePads, 9.0, 200, 58_000),
+        NewWearReading {
+            limit: Some(mm(3.0)),
+            ..front(WearComponent::BrakePads, 5.0, 10, 60_000)
+        },
+        front(WearComponent::BrakeRotors, 25.0, 10, 60_000),
+    ] {
+        wear::create(&db, v, reading).await.unwrap();
+    }
+
+    let (status, body) = page(app(db, "test"), get("/")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let latest = format!("5 mm on {}", day_label(10));
+    for detail in [
+        "<h3>Brake and tire wear</h3>",
+        r#"<span class="key">Front brake pads</span>"#,
+        r#"<span class="pill pill--todo">Due soon</span>"#,
+        latest.as_str(),
+        "<span class=\"vh\">Limit </span>3 mm</span>",
+        "<span class=\"vh\">How far </span>in ",
+        "<span class=\"vh\">Due on </span>",
+        r#"<span class="key">Front brake rotors</span>"#,
+        r#"<span class="pill pill--plain">Not judged</span>"#,
+        r#"<span class="empty">Not known</span>"#,
+        r#"<span class="memo"><span class="line">No limit is known: record the minimum thickness stamped on the rotor with a reading</span></span>"#,
+    ] {
+        assert!(body.contains(detail), "missing {detail}: {body}");
+    }
+    let panel = body
+        .split("<h3>Brake and tire wear</h3>")
+        .nth(1)
+        .and_then(|rest| rest.split("</section>").next())
+        .unwrap_or_default();
+    assert!(!panel.contains("<form"), "{panel}");
+    let at = |text: &str| {
+        body.find(text)
+            .unwrap_or_else(|| panic!("no {text}: {body}"))
+    };
+    // The series due soon comes first, and the panel sits after the waiting
+    // lists and before the budget.
+    assert!(at("Front brake pads") < at("Front brake rotors"));
+    assert!(at("<h3>Open incidents</h3>") < at("<h3>Brake and tire wear</h3>"));
+    assert!(at("<h3>Brake and tire wear</h3>") < at("<h3>Budget and latest activity</h3>"));
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one service's readings, then both pages that list them"
+)]
+async fn a_vehicle_page_lists_its_wear_readings_and_a_service_page_its_own() {
+    use glovebox_shared::{
+        entities::{
+            service_record::Performer,
+            wear_reading::{Axle, WearComponent},
+        },
+        inputs::{service_record::NewServiceRecord, wear::NewWearReading},
+        services::{service_record, wear},
+        units::{LengthUnit, Measure},
+    };
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let service = service_record::create(
+        &db,
+        v,
+        NewServiceRecord {
+            service_date: days_before_today(10),
+            performed_by: Some(Performer::Owner),
+            description: Some("Tire check".into()),
+            mileage: Some(60_000),
+            wear_readings: Some(vec![
+                NewWearReading {
+                    limit: Some(Measure::new(3.0, LengthUnit::ThirtySecondInch)),
+                    ..wear_reading(
+                        WearComponent::TireTread,
+                        Axle::Front,
+                        Measure::new(7.0, LengthUnit::ThirtySecondInch),
+                    )
+                },
+                wear_reading(
+                    WearComponent::TireTread,
+                    Axle::Rear,
+                    Measure::new(8.0, LengthUnit::ThirtySecondInch),
+                ),
+                // The shop gauged the pads at the drop-off, two days before.
+                NewWearReading {
+                    measured_on: Some(days_before_today(12)),
+                    odometer: Some(59_950),
+                    ..wear_reading(
+                        WearComponent::BrakePads,
+                        Axle::Front,
+                        Measure::new(5.0, LengthUnit::Millimeter),
+                    )
+                },
+            ]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .record
+    .id;
+    let by_hand = NewWearReading {
+        measured_on: Some(days_before_today(40)),
+        notes: Some("Gauged in the driveway".into()),
+        ..wear_reading(
+            WearComponent::BrakePads,
+            Axle::Rear,
+            Measure::new(6.5, LengthUnit::Millimeter),
+        )
+    };
+    wear::create(&db, v, by_hand).await.unwrap();
+
+    let app = app(db, "test");
+
+    let (status, body) = page(app.clone(), get(&format!("/vehicles/{v}"))).await;
+    let (service_status, service_page) =
+        page(app, get(&format!("/vehicles/{v}/services/{service}"))).await;
+
+    // A visit's readings keep the order they were recorded in.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        section_rows(&body, "Wear readings"),
+        [
+            format!(
+                "Front tires 7/32 in 3/32 in Taken at a service 60,000 mi {}",
+                day_label(10)
+            ),
+            format!(
+                "Rear tires 8/32 in Taken at a service 60,000 mi {}",
+                day_label(10)
+            ),
+            format!(
+                "Front brake pads 5 mm Taken at a service 59,950 mi {}",
+                day_label(12)
+            ),
+            format!(
+                "Rear brake pads 6.5 mm {} Gauged in the driveway",
+                day_label(40)
+            ),
+        ]
+    );
+    assert!(
+        body.contains(&format!(
+            r#"<a href="/vehicles/{v}/services/{service}">Taken at a service</a>"#
+        )),
+        "{body}"
+    );
+    assert_eq!(service_status, StatusCode::OK);
+    assert_eq!(
+        section_rows(&service_page, "Wear readings"),
+        [
+            format!("Front tires 7/32 in 3/32 in 60,000 mi {}", day_label(10)),
+            format!("Rear tires 8/32 in 60,000 mi {}", day_label(10)),
+            format!("Front brake pads 5 mm 59,950 mi {}", day_label(12)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_car_with_no_wear_readings_shows_no_wear_on_either_page() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    log_reading(&db, v, 60_000, 10).await;
+    let app = app(db, "test");
+
+    let (_, home) = page(app.clone(), get("/")).await;
+    let (_, vehicle) = page(app, get(&format!("/vehicles/{v}"))).await;
+
+    assert!(!home.contains("Brake and tire wear"), "{home}");
+    assert!(!vehicle.contains("Wear readings"), "{vehicle}");
+}

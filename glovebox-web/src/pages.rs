@@ -25,8 +25,8 @@ use crate::{
         Banner, CardContext, Count, Failure, HistoryPageView, HomeAppointmentRow, HomeOutlook,
         JobCard, MilestoneView, ServicePageView, SheetCar, SheetJobCard, ShopLink, ShopPageView,
         ShopRow, Steps, Tag, Target, TodoCard, TodoForm, UnsettledRow, VehicleLink,
-        VehiclePageView, WaitingRows, job_card, sheet_car, sheet_heading, sheet_jobs, steps,
-        unsettled_rows,
+        VehiclePageView, WaitingRows, WearRow, job_card, sheet_car, sheet_heading, sheet_jobs,
+        steps, unsettled_rows,
     },
 };
 
@@ -68,6 +68,8 @@ struct HomeVehicle {
     home: VehicleHome,
     waiting: WaitingRows,
     milestone: Option<MilestoneView>,
+    /// Empty when the vehicle's wear outlook has no series.
+    wear: Vec<WearRow>,
     outlook: Option<HomeOutlook>,
     appointments: Vec<HomeAppointmentRow>,
     todos: Vec<TodoCard>,
@@ -176,7 +178,8 @@ pub async fn get_home(State(state): State<AppState>, Query(query): Query<PageQue
 /// Renders the home page with `status`. A failed to-do add is shown in its
 /// vehicle's form, and any other failure at the top of the page.
 pub async fn home_response(state: &AppState, view: Page<'_>, status: StatusCode) -> Response {
-    let homes = match checklist::home(&state.db, (state.today)()).await {
+    let today = (state.today)();
+    let homes = match checklist::home(&state.db, today).await {
         Ok(homes) => homes,
         Err(e) => return internal(&e),
     };
@@ -202,6 +205,7 @@ pub async fn home_response(state: &AppState, view: Page<'_>, status: StatusCode)
         vehicles.push(HomeVehicle {
             waiting: WaitingRows::from(&home.waiting),
             milestone: home.milestone.as_ref().map(MilestoneView::of),
+            wear: home.wear.iter().map(|o| WearRow::of(o, today)).collect(),
             outlook: HomeOutlook::of(&home),
             appointments: home.appointments.iter().map(Into::into).collect(),
             todo_form: TodoForm::after(vid, None, "/", failure.filter(|f| f.vid == vid)),
