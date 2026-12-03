@@ -2004,10 +2004,12 @@ async fn reopen_makes_a_performed_recall_open_even_if_the_owner_marked_it_done()
     let db = test_db().await;
     let v = seed_vehicle(&db).await;
     let finding_id = seed_recall(&db, v, "24V999").await;
-    let svc = service_with_recall(&db, v, finding_id).await;
+    // The mark is set before the service names the recall: a recall a
+    // service holds at done stores nothing for a status it already reads.
     recall::set_status(&db, v, finding_id, recall::RecallStatus::Done)
         .await
         .unwrap();
+    let svc = service_with_recall(&db, v, finding_id).await;
 
     let out = delete(&db, v, svc, UNDO).await.unwrap();
 

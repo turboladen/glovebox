@@ -29,7 +29,8 @@ left out of the refusal, because neither answer changes it.
 
 **`did_not_happen` undoes the work.** Jobs return to planned, which reopens a hand-closed
 appointment or takes the job off a cancelled one. Incidents go back to unresolved and recalls to
-open, unless another service also resolved or performed them. An installed part goes back to
+open, unless another service also resolved or performed them. A recall the owner marked not
+applicable reads not applicable again. An installed part goes back to
 purchased with its install details cleared, and a shop-supplied one leaves its need.
 
 **`done_another_way` keeps the work and drops only the invoice.** Jobs stay done and incidents stay

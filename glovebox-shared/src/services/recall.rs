@@ -462,9 +462,7 @@ pub(crate) struct ReleasedRecalls {
 /// another service, or this one again, performed.
 ///
 /// `DidNotHappen` resets a stored `done` mark to open and leaves a stored
-/// `not_applicable` mark alone, because the owner's ruling that the recall
-/// does not apply to the car does not depend on the invoice. `DoneAnotherWay`
-/// stores `done` over any mark.
+/// `not_applicable` mark alone. `DoneAnotherWay` stores `done` over any mark.
 pub(crate) async fn release_from_service(
     db: &impl ConnectionTrait,
     finding_ids: Vec<i32>,
@@ -474,11 +472,9 @@ pub(crate) async fn release_from_service(
     if finding_ids.is_empty() {
         return Ok(out);
     }
-    let did_not_happen = choice == super::service_record::CompletedWork::DidNotHappen;
-    let shown = if did_not_happen {
-        RecallStatus::Open
-    } else {
-        RecallStatus::Done
+    let (shown, keeps_not_applicable) = match choice {
+        super::service_record::CompletedWork::DidNotHappen => (RecallStatus::Open, true),
+        super::service_record::CompletedWork::DoneAnotherWay => (RecallStatus::Done, false),
     };
     let mut rewrite = research_finding::Entity::update_many()
         .set(research_finding::ActiveModel {
@@ -487,12 +483,14 @@ pub(crate) async fn release_from_service(
             ..Default::default()
         })
         .filter(research_finding::Column::Id.is_in(finding_ids.clone()));
-    if did_not_happen {
+    if keeps_not_applicable {
+        // The owner's ruling that a recall does not apply to the car does
+        // not depend on the invoice, so undoing the invoice leaves it.
         rewrite = rewrite
             .filter(research_finding::Column::Status.ne(RecallStatus::NotApplicable.stored()));
     }
     rewrite.exec(db).await?;
-    if !did_not_happen {
+    if shown == RecallStatus::Done {
         out.kept_done = finding_ids;
         return Ok(out);
     }
