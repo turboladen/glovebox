@@ -17,21 +17,25 @@ use crate::{
             Axle, LengthUnit, WearComponent,
             WearComponent::{BrakePads, BrakeRotors, TireTread},
         },
+        work_item::JobStatus,
     },
     error::{DomainError, DomainResult},
     inputs::{
-        appointment::NewAppointment,
+        appointment::{NewAppointment, StatusChange, UpdateAppointment},
         incident::NewIncident,
         mileage::NewMileageEntry,
         need::{NewNeed, NewOption, OrderDetails, ReturnInput, UpdateOption},
-        part::{NewPartContent, UpdatePart},
+        part::{
+            Fitting, Install, InstallPatch, NewFitting, NewPart, NewPartContent, ReplacePatch,
+            UpdatePart,
+        },
         schedule::NewScheduleItem,
         service_record::{NewLineItem, NewServiceRecord},
         shop::{NewShop, ShopChoice},
         todo::NewTodo,
         vehicle::NewVehicle,
         wear::NewWearReading,
-        work_item::NewWorkItem,
+        work_item::{NewWorkItem, UpdateWorkItem},
     },
     services::{
         appointment, incident, mileage, model_template, need, nhtsa::RecallInfo, part, research,
@@ -60,8 +64,9 @@ pub struct SeedSummary {
 }
 
 /// Fills an empty non-live database with made-up data: one vehicle with a
-/// year of odometer readings, one appointment with four jobs, two
-/// unscheduled jobs, needs in all six stages, two services, incidents that
+/// year of odometer readings, one open appointment with four jobs, a past
+/// appointment closed by hand and a cancelled one, two unscheduled jobs,
+/// needs in all six stages, a replaced part, two services, incidents that
 /// are open and resolved, a note, an open recall and a year of brake and
 /// tire wear readings. Every date is counted from `today`, so two runs given
 /// the same day write the same records. Everything is written in one
@@ -295,6 +300,8 @@ async fn build(
     incidents(db, &at).await?;
     recall(db, v).await?;
     todos(db, &at).await?;
+    battery_visit(db, &at, shop).await?;
+    tint_visit(db, &at, shop).await?;
     unscheduled(db, v).await
 }
 
@@ -911,6 +918,187 @@ async fn todos(db: &(impl ConnectionTrait + TransactionTrait), at: &Visit) -> Do
     Ok(())
 }
 
+// Records a past appointment that was closed by hand. The owner bought a
+// battery for its job and fitted it, so the battery the car came with reads
+// replaced.
+async fn battery_visit(
+    db: &(impl ConnectionTrait + TransactionTrait),
+    at: &Visit,
+    shop: i32,
+) -> DomainResult<()> {
+    let v = at.vehicle;
+    let visit = appointment::create(
+        db,
+        v,
+        NewAppointment {
+            purpose: "Battery replacement".into(),
+            shop: Some(ShopChoice::Id(shop)),
+            planned_date: Some(at.days_ago(100)),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let swap = job(
+        db,
+        v,
+        NewWorkItem {
+            title: "Replace the battery".into(),
+            appointment_id: Some(visit.id),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let battery = self_need(db, v, swap, "Battery").await?;
+    let fitted = order_and_receive(
+        db,
+        v,
+        battery,
+        option("AGM battery, 68 Ah", "Varta", "570 901 076", 21_999),
+        "FCP-10233",
+        Vec::new(),
+        Bought {
+            decided: at.days_ago(110),
+            ordered: at.days_ago(108),
+            received: at.days_ago(104),
+        },
+    )
+    .await?;
+    let on_car = InstallPatch {
+        service_id: None,
+        date: Some(Some(at.days_ago(100))),
+        odometer: Some(Some(57_900)),
+    };
+    part::update(
+        db,
+        v,
+        fitted,
+        UpdatePart {
+            fitting: Fitting::Installed(on_car, ReplacePatch::default()),
+            warranty_expires_on: Some(Some(at.days_ago(108) + chrono::Duration::days(3 * 365))),
+            ..Default::default()
+        },
+    )
+    .await?;
+    original_battery(db, at).await?;
+    work_item::update(
+        db,
+        v,
+        swap,
+        UpdateWorkItem {
+            status: Some(JobStatus::Done),
+            ..Default::default()
+        },
+    )
+    .await?;
+    appointment::update_with_status(
+        db,
+        v,
+        visit.id,
+        UpdateAppointment::default(),
+        Some(StatusChange::Close),
+        at.days_ago(99),
+    )
+    .await?;
+    Ok(())
+}
+
+// Records the battery the car came with, which stayed on the car from the day
+// it was bought until the battery visit.
+async fn original_battery(
+    db: &(impl ConnectionTrait + TransactionTrait),
+    at: &Visit,
+) -> DomainResult<()> {
+    let v = at.vehicle;
+    let bought = at.days_ago(710);
+    let original = part::create(
+        db,
+        v,
+        NewPart {
+            name: "Battery the car came with".into(),
+            manufacturer: Some("Varta".into()),
+            part_number: Some("5K0 915 105".into()),
+            purchase_date: Some(bought),
+            fitting: NewFitting::Replaced(Install {
+                service_id: None,
+                date: Some(bought),
+                odometer: Some(52_000),
+            }),
+            ..Default::default()
+        },
+    )
+    .await?;
+    part::update(
+        db,
+        v,
+        original.id,
+        UpdatePart {
+            received_on: Some(Some(bought)),
+            fitting: Fitting::Keep(
+                InstallPatch::default(),
+                ReplacePatch {
+                    date: Some(Some(at.days_ago(100))),
+                    odometer: Some(Some(57_900)),
+                },
+            ),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+// Records an appointment that was cancelled. The owner dropped its one job
+// first, so the job stays on it.
+async fn tint_visit(
+    db: &(impl ConnectionTrait + TransactionTrait),
+    at: &Visit,
+    shop: i32,
+) -> DomainResult<()> {
+    let v = at.vehicle;
+    let visit = appointment::create(
+        db,
+        v,
+        NewAppointment {
+            purpose: "Window tint".into(),
+            shop: Some(ShopChoice::Id(shop)),
+            planned_date: Some(at.days_ago(40)),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let tint = job(
+        db,
+        v,
+        NewWorkItem {
+            title: "Tint the side windows".into(),
+            appointment_id: Some(visit.id),
+            est_cost_cents: Some(30_000),
+            ..Default::default()
+        },
+    )
+    .await?;
+    work_item::update(
+        db,
+        v,
+        tint,
+        UpdateWorkItem {
+            status: Some(JobStatus::Dropped),
+            ..Default::default()
+        },
+    )
+    .await?;
+    appointment::update_with_status(
+        db,
+        v,
+        visit.id,
+        UpdateAppointment::default(),
+        Some(StatusChange::Cancel),
+        at.days_ago(45),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn unscheduled(db: &(impl ConnectionTrait + TransactionTrait), v: i32) -> DomainResult<()> {
     job(
         db,
@@ -1186,7 +1374,11 @@ mod tests {
             .iter()
             .filter(|p| p.status == entities::part::PartStatus::Installed)
             .collect();
-        assert_eq!(installed.len(), 1, "{parts:?}");
+        assert_eq!(installed.len(), 2, "{parts:?}");
+        let replaced = parts
+            .iter()
+            .filter(|p| p.status == entities::part::PartStatus::Replaced);
+        assert_eq!(replaced.count(), 1, "{parts:?}");
         for p in &parts {
             let bought = p
                 .purchase_date
@@ -1290,13 +1482,37 @@ mod tests {
         assert_eq!(summary.todos, 4);
     }
 
+    // The vehicle's page lists a hand-closed and a cancelled appointment
+    // after the open one.
+    #[tokio::test]
+    async fn demo_seed_puts_away_two_past_appointments() {
+        let db = test_db().await;
+        let v = seeded_vehicle(&db).await;
+        let every = appointment::history(&db, v, day()).await.unwrap();
+        let phases: Vec<(&str, appointment::AppointmentPhase)> = every
+            .iter()
+            .map(|a| (a.appointment.purpose.as_str(), a.phase))
+            .collect();
+        assert_eq!(
+            phases,
+            [
+                (
+                    "60k service + loose ends",
+                    appointment::AppointmentPhase::Booked
+                ),
+                ("Window tint", appointment::AppointmentPhase::Cancelled),
+                ("Battery replacement", appointment::AppointmentPhase::Done),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn demo_seed_covers_every_stage() {
         let db = test_db().await;
         let summary = demo(&db, day()).await.unwrap();
         assert_eq!(summary.vehicles, 1);
-        assert_eq!(summary.appointments, 1);
-        assert_eq!(summary.jobs, 6);
+        assert_eq!(summary.appointments, 3);
+        assert_eq!(summary.jobs, 8);
 
         let vehicle = crate::entities::vehicle::Entity::find()
             .one(&db)
@@ -1305,7 +1521,8 @@ mod tests {
             .unwrap();
         assert_eq!(vehicle.name, "Demo GTI");
         assert!(vehicle.vin.is_none() && vehicle.license_plate.is_none());
-        let appointments = appointment::list(&db, vehicle.id, true, day())
+        // The home page lists only the open appointment.
+        let appointments = appointment::list(&db, vehicle.id, false, day())
             .await
             .unwrap();
         assert_eq!(appointments.len(), 1);

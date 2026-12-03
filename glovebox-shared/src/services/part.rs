@@ -368,7 +368,9 @@ pub struct ListedPart {
     #[serde(flatten)]
     pub view: PartView,
     /// The part's warranty bounds as of the list's day and the vehicle's
-    /// estimated mileage. The key is left out for a part with no warranty
+    /// estimated mileage on it, or for a sold car the highest of its sale
+    /// reading, its newest logged reading and its purchase mileage. The
+    /// reading names that odometer in `judged_at_miles`. The key is left out for a part with no warranty
     /// expiry date and no expiry reading. It reads the bounds alone, so a
     /// part that is off the car can still show `in_force`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -396,8 +398,10 @@ pub async fn list(
 
 /// The vehicle's parts, most recently recorded first, each with its kit
 /// contents and its warranty as of `today`. `filter.limit` keeps that many
-/// from the top of the filtered list, and a limit of zero is `Invalid`. A mileage bound is compared with the vehicle's
-/// estimated mileage on that day.
+/// from the top of the filtered list, and a limit of zero is `Invalid`. A
+/// mileage bound is compared with the vehicle's estimated mileage on that
+/// day, or for a sold car with the highest of its sale reading, its newest
+/// logged reading and its purchase mileage.
 pub async fn list_on(
     db: &impl ConnectionTrait,
     vehicle_id: i32,
@@ -419,9 +423,7 @@ pub async fn list_on(
         .all(db)
         .await?;
     let mileage = if parts.iter().any(|p| p.warranty_expires_miles.is_some()) {
-        super::reminders::estimate_mileage(db, vehicle_id, &vehicle, today)
-            .await?
-            .0
+        super::warranty::odometer_on(db, &vehicle, today).await?
     } else {
         0
     };

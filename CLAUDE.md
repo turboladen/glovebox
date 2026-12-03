@@ -95,7 +95,7 @@ MCP server, and its `--open` flag opens the browser.
   `reset --env <name>` and `seed --env <name>`, with `run` callable in process from tests. The
   last two refuse `live` and build the file name themselves.
 - **`glovebox-web/`** (lib crate `glovebox_web` plus the `glovebox-web` binary) — an axum and askama
-  server that renders the checklist. `src/pages.rs` holds the nine page handlers (home, a vehicle's page, its printable service history, appointment, job, work sheet, a service's page, the shops list and a shop's page), `src/actions.rs`
+  server that renders the checklist. `src/pages.rs` holds the ten page handlers (home, a vehicle's page, its printable service history, its parts page, appointment, job, work sheet, a service's page, the shops list and a shop's page), `src/actions.rs`
   the form posts, `src/view.rs` the view structs, `src/guard.rs` the request guard and the content
   security policy, and `templates/` the askama templates.
 - `scripts/check-layering.sh` (run by CI and `just ci`) keeps axum and rmcp out of `glovebox-shared`
@@ -138,14 +138,15 @@ functions.
 `work_item`, `appointment`, `need`, `todo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
 ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcoming` (the
 `whats_coming` answer: reminders, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
-`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary, its recent activity and its wear readings, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), and `checklist` (the checklist for an appointment, an
+`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary, its recent activity, its wear readings and every appointment in `appointment::history` order, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
 unscheduled job or one job, the past decisions across vehicles, and the home page's rows; the MCP
 tools and the web page both render it), and `waiting` (what is not yet on an appointment: due
 maintenance, planned jobs, open recalls and open incidents, for the home page). `whats_coming` lists each open appointment.
 `seed::demo` fills an empty database with made-up data that exercises every need stage and every
 section of the pages: a purchase date and a year of odometer readings (so reminders are a mix and
 the mileage is an estimate), a shop invoice with a covered line, open and resolved incidents, a
-note, an open recall and a year of brake and tire wear readings. `seed::demo(db, today)` counts
+note, an open recall, a year of brake and tire wear readings, a hand-closed appointment with a
+done job, a cancelled one and a replaced battery. `seed::demo(db, today)` counts
 every date from the day it is given (`need::decide_on` and `need::return_part_on` take the day
 too), so the CLI passes `services::today()` and a web test passes `common::today()`. A write
 whose day, counted from `today`, falls after the machine's day is refused, as it is for any
@@ -434,10 +435,12 @@ A warranty ends at whichever bound comes first (`warranty::read` judges an expir
 expiry odometer reading against `today` and `reminders::estimate_mileage`; the date and the
 reading themselves are still inside it). `list_parts` goes through `part::list_on`, which takes
 `today` and returns each `part::ListedPart`: the `PartView` plus a derived `warranty` when the part
-has a bound. No other reply that returns a part carries it. `under_warranty: true` keeps the
+has a bound, judged at `warranty::odometer_on` (the estimate, or for a sold car, an archived
+vehicle that records a sale, the highest of its sale reading, its newest logged reading and its
+purchase mileage; a reading with a mileage bound names that odometer in `judged_at_miles`). No other reply that returns a part carries it. `under_warranty: true` keeps the
 purchased and installed parts whose warranty is in force (`part::is_under_warranty`).
-The vehicle's `warranty` in `whats_coming` (`reminders::WarrantyStatus`) carries the same reading
-flat beside `possibly_covered`, which stays true while either bound holds; a client reports
+The vehicle's `warranty` in `whats_coming` (`reminders::WarrantyStatus`) carries the same reading,
+judged at the same odometer, flat beside `possibly_covered`, which stays true while either bound holds; a client reports
 `in_force`. `docs/adr/0026-a-warranty-ends-at-its-first-bound.md` records why.
 
 **Wear readings** (`services::wear`, `docs/adr/0030-wear-is-read-from-typed-readings.md`): a
@@ -609,7 +612,7 @@ A page is a view of the shared library, and a future page follows the same rules
   labeled as an estimate. Then come the cost summary (`costs::summary`) and the latest 20 records
   (`activity::recent`), each service linking to its page; a section with nothing in it is left
   out. An odometer reading's row prints its notes (`ActivityItem::reading_notes`, which is not
-  serialized) or a gray "No note". Its last section lists every wear reading, newest day first and a day's readings in the order recorded. An archived vehicle's page says so, shows its sale and projects no mileage. The home page
+  serialized) or a gray "No note". Then it lists every wear reading, newest day first and a day's readings in the order recorded. Its last section lists every appointment whatever its status (`appointment::history`: undated ones that still take work first, whether or not their jobs are done, then newest first by `AppointmentSummary::history_day`, which for a put-away one is the earlier of its planned date and the day it was put away, and its Date cell prints `history_when`, such as `Cancelled 2026-11-05` when the put-away day is the one used) in the shop page's appointment ledger (`row--appts`) with the shop in place of the vehicle, so a closed or cancelled appointment is reachable from here. An archived vehicle's page says so, shows its sale and projects no mileage. The home page
   links each vehicle's name to it, as does the name on a service, job or appointment page
   (`view::VehicleLink`).
 - **A vehicle's service history prints plain** (`/vehicles/{vid}/history` from
@@ -619,6 +622,21 @@ A page is a view of the shared library, and a future page follows the same rules
   the span of the services. It reuses the work sheet's `ws` classes and print rules; the links
   out sit in the `noprint` strip, and a link inside the history prints as plain text.
   `docs/adr/0025-a-vehicle-has-a-printable-history.md` records what it includes and why.
+- **A vehicle's parts page is read-only** (`/vehicles/{vid}/parts` from
+  `parts_history::for_vehicle`, linked as "Parts" beside "Service history"). It groups every part
+  by status in the order purchased, installed, replaced and returned, newest first by the day
+  that status records (else the install day, else the purchase day), and leaves out an empty
+  group. A part installed at a service with no install day of its own takes that service's date
+  (`HistoryPart::installed_on`, one batched query). A row prints the name, `part::label`, the
+  seller, the cost, the days the part records (the install entry links to its service, and reads
+  `at a service` only when the service's date cannot be read), the `warranty::text` reading on a
+  purchased or installed part only, and beneath it the return reason, the job it was bought for
+  (unlinked on a returned part, since the job page lists only the parts its needs hold), a kit's items and its notes. Its head counts the parts and sums the ones bought outside an invoice
+  by `costs::is_spend_beyond_invoices`, the rule the cost summary counts them by. Its rows use the one parts grid (`row--parts`), and a vehicle with no part
+  gets a sentence. `docs/adr/0033-the-web-page-shows-past-appointments-and-parts.md` records why.
+- **A closed or cancelled appointment's page keeps its forms.** No need write looks at the
+  appointment, so every need form a stage shows posts and leaves it put away, and un-ticking a
+  to-do reopens a hand-closed one by design (`tests/actions.rs` pins both).
 - **Marking a need ordered has no undo**, because it creates a purchase record. A to-do tick, a
   received date and a deleted to-do show a banner with an undo form. The undo of a delete puts
   the row back through `todo::restore` and lasts until the next delete or a restart of the server.

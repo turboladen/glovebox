@@ -259,6 +259,9 @@ need has a decision, every decision has a reason, and every part ordered has arr
    coverage before he pays. When it is false, say the warranty has ended and which bound passed
    (`date_passed`, `mileage_passed`), and do not tell him to check coverage. Never report
    `possibly_covered` as coverage: it stays true while either bound still holds.
+   `warranty.judged_at_miles` is the mileage the bound was compared with. For a sold car it is
+   the highest mileage on record at the sale and not `estimated_mileage`, so when the two differ,
+   say which mileage the warranty was judged at.
    An overdue item whose `baseline` is `purchase` has no service on record, so say its history is
    missing rather than that the work is late. An item whose `baseline` is `none` has no service and
    no purchase date or mileage to count from, so a missing date counts from the start of the

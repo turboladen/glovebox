@@ -46,10 +46,10 @@
     <ul class="needs">
       {% for a in v.appointments %}
       <li class="row row--appts">
-        <span class="key"><a href="{{ a.href }}">{{ a.purpose }}</a></span>
+        <span class="key"><a href="{{ a.row.href }}">{{ a.row.purpose }}</a></span>
         <span data-l="Vehicle"><span class="vh">Vehicle </span>{{ a.vehicle }}</span>
-        <span data-l="Date"><span class="vh">Date </span>{% if a.dated %}{{ a.when }}{% else %}<span class="empty cap">{{ a.when }}</span>{% endif %}</span>
-        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ a.status.kind }}">{{ a.status.text }}</span></span>
+        <span data-l="Date"><span class="vh">Date </span>{% if a.row.dated %}{{ a.row.when }}{% else %}<span class="empty cap">{{ a.row.when }}</span>{% endif %}</span>
+        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ a.row.status.kind }}">{{ a.row.status.text }}</span></span>
       </li>
       {% endfor %}
     </ul>

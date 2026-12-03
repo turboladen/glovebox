@@ -50,11 +50,19 @@ async fn the_demo_reaches_every_kind_of_page() {
         "/shops/1",
         "/vehicles/1",
         "/vehicles/1/history",
+        "/vehicles/1/parts",
     ]
     .into_iter()
     .filter(|path| !pages.contains_key(*path))
     .collect();
     glovebox_shared::test_support::assert_empty(&kinds);
+    // The vehicle's page links to the open, the closed and the cancelled
+    // appointment.
+    let appointments = pages
+        .keys()
+        .filter(|path| path.contains("/appointments/") && !path.ends_with("/print"))
+        .count();
+    assert_eq!(appointments, 3, "{:?}", pages.keys());
     for part in ["/appointments/", "/jobs/", "/services/", "/print"] {
         assert!(
             pages.keys().any(|path| path.contains(part)),

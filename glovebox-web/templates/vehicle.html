@@ -2,7 +2,7 @@
 {% block title %}{{ v.name }} - Glovebox{% endblock %}
 {% block content %}
 <section class="appt page" aria-labelledby="vehicle-title">
-  <p><a href="/">Garage</a> <span class="l">·</span> <a href="{{ v.history_href }}">Service history</a></p>
+  <p><a href="/">Garage</a> <span class="l">·</span> <a href="{{ v.history_href }}">Service history</a> <span class="l">·</span> <a href="{{ v.parts_href }}">Parts</a></p>
   <h1 id="vehicle-title">{{ v.name }}</h1>
   {% if let Some(d) = v.description %}<p>{{ d }}</p>{% endif %}
   <div class="summary">
@@ -68,6 +68,23 @@
         <span data-l="Odometer">{% if let Some(o) = w.odometer %}<span class="vh">Odometer </span>{{ o }}{% endif %}</span>
         <span data-l="Date"><span class="vh">Date </span>{{ w.date }}</span>
         {% if let Some(n) = w.notes %}<span class="memo"><span class="line">{{ n }}</span></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if !v.appointments.is_empty() %}
+  <section class="sheet" aria-labelledby="vehicle-appointments">
+    <div class="sheet-head"><h2 id="vehicle-appointments">Appointments</h2><span class="n">{{ v.appointments.len() }}</span></div>
+    <div class="cols cols--appts" aria-hidden="true"><span>Appointment</span><span>Shop</span><span>Date</span><span>Status</span></div>
+    <ul class="needs">
+      {% for a in v.appointments %}
+      <li class="row row--appts">
+        <span class="key"><a href="{{ a.row.href }}">{{ a.row.purpose }}</a></span>
+        <span data-l="Shop">{% if let Some(shop) = a.shop %}<span class="vh">Shop </span><a href="{{ shop.href }}">{{ shop.name }}</a>{% endif %}</span>
+        <span data-l="Date"><span class="vh">Date </span>{% if a.row.dated %}{{ a.row.when }}{% else %}<span class="empty cap">{{ a.row.when }}</span>{% endif %}</span>
+        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ a.row.status.kind }}">{{ a.row.status.text }}</span></span>
       </li>
       {% endfor %}
     </ul>

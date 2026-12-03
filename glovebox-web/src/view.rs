@@ -9,7 +9,7 @@ use glovebox_shared::{
     entities::{
         job_need::Approach,
         need_option::{self, Fitment},
-        part::{self, Supplier},
+        part::{self, PartStatus, Supplier},
         part_content,
         service_record::{self, Payer, Performer},
         shop, todo,
@@ -25,7 +25,9 @@ use glovebox_shared::{
         incident::ServiceRef,
         milestone::{self, Milestone},
         need::{self, Stage},
-        part as part_svc, recall,
+        part as part_svc,
+        parts_history::{HistoryPart, PartsHistory},
+        recall,
         reminders::{self, DueStatus},
         service_detail::ServiceDetail,
         service_record::{IncidentRef, ServiceRecordWithLinks},
@@ -1214,15 +1216,52 @@ pub struct ShopServiceRow {
     pub paid: Option<String>,
 }
 
-/// One appointment in a shop's history.
-pub struct ShopAppointmentRow {
+/// One appointment of any status in a ledger of appointments.
+pub struct AppointmentRow {
     pub href: String,
     pub purpose: String,
-    pub vehicle: String,
-    /// The planned date, or the words the shared layer gives when there is none.
+    /// The planned date, or on a vehicle's page the day the appointment was
+    /// put away, as the shared layer words them, or its words for no date.
     pub when: String,
     pub dated: bool,
     pub status: Tag,
+}
+
+impl From<&appointment::AppointmentSummary> for AppointmentRow {
+    fn from(s: &appointment::AppointmentSummary) -> Self {
+        let a = &s.appointment;
+        Self {
+            href: crate::pages::appointment_path(a.vehicle_id, a.id),
+            purpose: a.purpose.clone(),
+            when: appointment::when(a.planned_date),
+            dated: a.planned_date.is_some(),
+            status: Tag::of_phase(s.phase),
+        }
+    }
+}
+
+impl AppointmentRow {
+    /// The row as a vehicle's history of appointments prints it, with the
+    /// day that history orders it by.
+    fn in_history(s: &appointment::AppointmentSummary) -> Self {
+        Self {
+            when: s.history_when(),
+            dated: s.history_day().is_some(),
+            ..Self::from(s)
+        }
+    }
+}
+
+/// One appointment in a shop's history.
+pub struct ShopAppointmentRow {
+    pub row: AppointmentRow,
+    pub vehicle: String,
+}
+
+/// One appointment on a vehicle's page.
+pub struct VehicleAppointmentRow {
+    pub row: AppointmentRow,
+    pub shop: Option<ShopLink>,
 }
 
 /// The rows and totals of a shop's page.
@@ -1255,16 +1294,9 @@ impl From<&ShopHistory> for ShopPageView {
             appointments: h
                 .appointments
                 .iter()
-                .map(|a| {
-                    let appt = &a.summary.appointment;
-                    ShopAppointmentRow {
-                        href: crate::pages::appointment_path(appt.vehicle_id, appt.id),
-                        purpose: appt.purpose.clone(),
-                        vehicle: a.vehicle_name.clone(),
-                        when: appointment::when(appt.planned_date),
-                        dated: appt.planned_date.is_some(),
-                        status: Tag::of_phase(a.summary.phase),
-                    }
+                .map(|a| ShopAppointmentRow {
+                    row: AppointmentRow::from(&a.summary),
+                    vehicle: a.vehicle_name.clone(),
                 })
                 .collect(),
         }
@@ -1775,11 +1807,15 @@ pub struct VehiclePageView {
     pub sold_mileage: Option<String>,
     /// The path of the vehicle's printable service history.
     pub history_href: String,
+    pub parts_href: String,
     /// Empty for a vehicle with no service and no part.
     pub costs: Vec<CostRow>,
     pub activity: Vec<ActivityRow>,
     /// Every wear reading, newest first.
     pub wear: Vec<WearReadingRow>,
+    /// Every appointment, whatever its status, in the order the shared
+    /// history gives.
+    pub appointments: Vec<VehicleAppointmentRow>,
 }
 
 fn cost_rows(d: &VehicleDetail) -> Vec<CostRow> {
@@ -1837,6 +1873,15 @@ impl From<&VehicleDetail> for VehiclePageView {
             sold: v.sold_date.map(date_label),
             sold_mileage: miles(v.sold_mileage),
             history_href: crate::pages::history_path(v.id),
+            parts_href: crate::pages::parts_path(v.id),
+            appointments: d
+                .appointments
+                .iter()
+                .map(|s| VehicleAppointmentRow {
+                    row: AppointmentRow::in_history(s),
+                    shop: ShopLink::of(s.shop.as_ref()),
+                })
+                .collect(),
             costs: cost_rows(d),
             activity: d.recent_activity.iter().map(Into::into).collect(),
             wear: d.wear_readings.iter().map(Into::into).collect(),
@@ -1950,6 +1995,135 @@ impl HistoryPageView {
                 .collect(),
             services: h.services.iter().map(Into::into).collect(),
             parts: h.installed_parts.iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// One day a part's record holds, with its label, such as "Installed".
+pub struct PartDate {
+    pub label: &'static str,
+    pub text: String,
+    /// The page of the service that installed the part, on its install entry.
+    pub href: Option<String>,
+}
+
+/// The job a part was bought for, linked to its page while that page lists
+/// the part.
+pub struct PartJob {
+    pub title: String,
+    pub href: Option<String>,
+}
+
+/// One part on a vehicle's parts page.
+pub struct PartRow {
+    pub name: String,
+    /// The manufacturer and part number.
+    pub label: Option<String>,
+    pub seller: Option<String>,
+    pub cost: Option<String>,
+    /// The purchase, arrival, install, replacement and return days the part
+    /// records, in that order.
+    pub dates: Vec<PartDate>,
+    pub warranty: Option<String>,
+    /// Why the part went back, for a returned part.
+    pub return_reason: Option<String>,
+    /// The job the part was bought for.
+    pub job: Option<PartJob>,
+    pub kit: Vec<KitItemCard>,
+    pub notes: Option<String>,
+}
+
+impl PartRow {
+    /// Whether the row has a line to print beneath its columns.
+    pub fn has_memo(&self) -> bool {
+        self.return_reason.is_some()
+            || self.job.is_some()
+            || !self.kit.is_empty()
+            || self.notes.is_some()
+    }
+
+    fn new(vid: i32, h: &HistoryPart) -> Self {
+        let p = &h.listed.view.part;
+        let day = |label, on: Option<NaiveDate>| {
+            on.map(|on| PartDate {
+                label,
+                text: date_label(on),
+                href: None,
+            })
+        };
+        let installed = h.installed_text().map(|text| PartDate {
+            label: "Installed",
+            text,
+            href: p
+                .installed_service_id
+                .map(|id| crate::pages::service_path(vid, id)),
+        });
+        let replaced = h.replaced_text().map(|text| PartDate {
+            label: "Replaced",
+            text,
+            href: None,
+        });
+        let dates = [
+            day("Bought", p.purchase_date),
+            day("Received", p.received_on),
+            installed,
+            replaced,
+            day("Returned", p.returned_on),
+        ];
+        Self {
+            name: p.name.clone(),
+            label: part_svc::label(p.manufacturer.as_deref(), p.part_number.as_deref()),
+            seller: p.seller.as_deref().and_then(trim_to_none),
+            cost: p.cost_cents.map(format_cents),
+            dates: dates.into_iter().flatten().collect(),
+            warranty: h.warranty_text(),
+            return_reason: p.return_reason.clone(),
+            job: h.job.as_ref().map(|j| PartJob {
+                title: j.title.clone(),
+                // The job page lists the parts its needs hold, and a returned
+                // part has left its need, so its title is not linked there.
+                href: (p.status != PartStatus::Returned).then(|| crate::pages::job_path(vid, j.id)),
+            }),
+            kit: kit_cards(&h.listed.view.contents),
+            notes: p.notes.as_deref().and_then(trim_to_none),
+        }
+    }
+}
+
+/// The parts of one status, as a panel of the parts page.
+pub struct PartGroupCard {
+    /// The panel heading's element id.
+    pub id: String,
+    pub heading: String,
+    pub parts: Vec<PartRow>,
+}
+
+/// The head and the panels of a vehicle's parts page.
+pub struct PartsPageView {
+    pub vehicle: VehicleLink,
+    pub count: usize,
+    /// What the parts the owner bought outside an invoice cost.
+    pub bought_outside_invoices: String,
+    /// Empty for a vehicle with no parts.
+    pub groups: Vec<PartGroupCard>,
+}
+
+impl From<&PartsHistory> for PartsPageView {
+    fn from(h: &PartsHistory) -> Self {
+        let vid = h.vehicle.id;
+        Self {
+            vehicle: VehicleLink::new(vid, &h.vehicle.name),
+            count: h.part_count(),
+            bought_outside_invoices: format_cents(h.bought_outside_invoices_cents),
+            groups: h
+                .groups
+                .iter()
+                .map(|g| PartGroupCard {
+                    id: format!("parts-{}", g.status.as_str()),
+                    heading: sentence_case(g.status.as_str()),
+                    parts: g.parts.iter().map(|p| PartRow::new(vid, p)).collect(),
+                })
+                .collect(),
         }
     }
 }

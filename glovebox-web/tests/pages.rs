@@ -2855,3 +2855,341 @@ async fn a_car_with_no_wear_readings_shows_no_wear_on_either_page() {
     assert!(!home.contains("Brake and tire wear"), "{home}");
     assert!(!vehicle.contains("Wear readings"), "{vehicle}");
 }
+
+// An open, a hand-closed and two cancelled appointments are each linked to
+// their page with a phase pill, newest first. Each cancelled one was called
+// off before any planned date, so it shows the day it was cancelled.
+#[tokio::test]
+async fn a_vehicle_page_lists_every_appointment_whatever_its_status() {
+    use glovebox_shared::inputs::appointment::{StatusChange, UpdateAppointment};
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let shop = glovebox_shared::test_support::add_shop(&db, "Demo Auto Works").await;
+    let mut ids = Vec::new();
+    for (purpose, planned, at_shop) in [
+        ("Spring service", "2026-04-01", true),
+        ("Window tint", "2026-10-01", false),
+        ("Winter tires", "2026-11-20", true),
+    ] {
+        let input = NewAppointment {
+            purpose: purpose.into(),
+            planned_date: Some(date(planned)),
+            shop: at_shop.then_some(glovebox_shared::inputs::shop::ShopChoice::Id(shop)),
+            ..Default::default()
+        };
+        ids.push(appointment::create(&db, v, input).await.unwrap().id);
+    }
+    let roof_rack = NewAppointment {
+        purpose: "Roof rack".into(),
+        shop: Some(glovebox_shared::inputs::shop::ShopChoice::Id(shop)),
+        ..Default::default()
+    };
+    ids.push(appointment::create(&db, v, roof_rack).await.unwrap().id);
+    let oil = glovebox_shared::test_support::add_job(&db, v, "Oil change", Some(ids[0])).await;
+    glovebox_shared::test_support::set_job_status(
+        &db,
+        v,
+        oil,
+        glovebox_shared::entities::work_item::JobStatus::Done,
+    )
+    .await;
+    for (id, change, on) in [
+        (ids[0], StatusChange::Close, "2026-04-02"),
+        (ids[1], StatusChange::Cancel, "2026-09-20"),
+        (ids[3], StatusChange::Cancel, "2026-11-05"),
+    ] {
+        appointment::update_with_status(
+            &db,
+            v,
+            id,
+            UpdateAppointment::default(),
+            Some(change),
+            date(on),
+        )
+        .await
+        .unwrap();
+    }
+    let app = app(db, "test");
+
+    let (status, body) = page(app.clone(), get(&format!("/vehicles/{v}"))).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        section_rows(&body, "Appointments"),
+        [
+            "Winter tires Demo Auto Works 2026-11-20 Booked",
+            "Roof rack Demo Auto Works Cancelled 2026-11-05 Cancelled",
+            "Window tint Cancelled 2026-09-20 Cancelled",
+            "Spring service Demo Auto Works 2026-04-01 Done",
+        ]
+    );
+    for (id, purpose, pill) in [
+        (
+            ids[2],
+            "Winter tires",
+            r#"<span class="pill pill--wait">Booked</span>"#,
+        ),
+        (
+            ids[1],
+            "Window tint",
+            r#"<span class="pill pill--plain">Cancelled</span>"#,
+        ),
+        (
+            ids[0],
+            "Spring service",
+            r#"<span class="pill pill--ok">Done</span>"#,
+        ),
+    ] {
+        let link = format!(r#"<a href="/vehicles/{v}/appointments/{id}">{purpose}</a>"#);
+        assert!(body.contains(&link), "{link}: {body}");
+        assert!(body.contains(pill), "{pill}: {body}");
+    }
+    // The shop page orders by planned date, so an undated row there keeps
+    // its words for no date.
+    let (_, shop_page) = page(app.clone(), get(&format!("/shops/{shop}"))).await;
+    assert!(
+        shop_page.contains(r#"<span class="empty cap">not booked</span>"#),
+        "{shop_page}"
+    );
+    assert!(!shop_page.contains("Cancelled 2026-11-05"), "{shop_page}");
+    // The home page still lists only the open appointment.
+    let (_, home) = page(app, get("/")).await;
+    assert!(home.contains("Winter tires"), "{home}");
+    for put_away in ["Spring service", "Window tint", "Roof rack"] {
+        assert!(!home.contains(put_away), "{put_away}: {home}");
+    }
+}
+
+#[tokio::test]
+async fn a_vehicle_page_links_to_its_parts_page() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+    let strip = format!(
+        r#"<a href="/vehicles/{v}/history">Service history</a> <span class="l">·</span> <a href="/vehicles/{v}/parts">Parts</a>"#
+    );
+    assert!(body.contains(&strip), "{body}");
+}
+
+// The fixture records one part of each status: a purchased part with its
+// seller and a warranty, a kit a service installed, a replaced part and a
+// part returned from its need.
+async fn parts_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
+    use glovebox_shared::{
+        entities::part::Supplier,
+        inputs::{
+            need::{NewOption, OrderDetails, ReturnInput},
+            part::{Install, NewFitting, NewPart, NewPartContent},
+        },
+        services::part,
+    };
+    let v = VehicleFixture::new().name("Golf").insert_id(db).await;
+    let service = glovebox_shared::test_support::seed_service(db, v).await;
+    let record = async |input: NewPart| part::create(db, v, input).await.unwrap();
+    record(NewPart {
+        name: "Battery".into(),
+        manufacturer: Some("Varta".into()),
+        part_number: Some("570 901 076".into()),
+        seller: Some("FCP Euro".into()),
+        cost_cents: Some(21_999),
+        purchase_date: Some(date("2026-10-01")),
+        warranty_expires_on: Some(date("2027-10-01")),
+        notes: Some("Keep the receipt in the glovebox.".into()),
+        ..Default::default()
+    })
+    .await;
+    record(NewPart {
+        name: "Front rotor kit".into(),
+        purchase_date: Some(date("2023-12-20")),
+        fitting: NewFitting::Installed(Install {
+            service_id: Some(service),
+            date: Some(date("2024-01-01")),
+            odometer: Some(30_000),
+        }),
+        contents: vec![NewPartContent {
+            name: "Front rotor".into(),
+            manufacturer: Some("Zimmermann".into()),
+            part_number: Some("100.3367.20".into()),
+            quantity: Some(2),
+        }],
+        ..Default::default()
+    })
+    .await;
+    record(NewPart {
+        name: "Old battery".into(),
+        purchase_date: Some(date("2020-05-01")),
+        fitting: NewFitting::Replaced(Install {
+            service_id: None,
+            date: Some(date("2020-05-01")),
+            odometer: Some(10_000),
+        }),
+        ..Default::default()
+    })
+    .await;
+    let wipers = glovebox_shared::test_support::add_job(db, v, "Wipers", None).await;
+    let blades = need::add(
+        db,
+        v,
+        wipers,
+        NewNeed {
+            name: "Wiper blades".into(),
+            supplied_by: Some(Supplier::Owner),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let option = need::add_option(
+        db,
+        v,
+        blades,
+        NewOption {
+            description: "Wiper blade set".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    need::decide_on(db, v, blades, Some(option), None, date("2026-11-01"))
+        .await
+        .unwrap();
+    let order = OrderDetails {
+        purchase_date: Some(date("2026-11-02")),
+        cost_cents: Some(3_299),
+        ..Default::default()
+    };
+    need::mark_ordered(db, v, blades, order).await.unwrap();
+    let reason = ReturnInput {
+        reason: "Two inches too long".into(),
+        option_was_wrong: false,
+    };
+    need::return_part_on(db, v, blades, reason, date("2026-11-05"))
+        .await
+        .unwrap();
+    (v, service, wipers)
+}
+
+#[tokio::test]
+async fn a_parts_page_groups_every_part_by_status() {
+    let db = db().await;
+    let (v, service, wipers) = parts_fixture(&db).await;
+
+    let (status, body) = page(app(db, "test"), get(&format!("/vehicles/{v}/parts"))).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#"<h1 id="parts-title">Parts of Golf</h1>"#),
+        "{body}"
+    );
+    let crumbs = format!(
+        r#"<a href="/">Garage</a> <span class="l">·</span> <a href="/vehicles/{v}">Golf</a>"#
+    );
+    assert!(body.contains(&crumbs), "{body}");
+    assert!(body.contains(r#"<span class="l">Parts</span>4"#), "{body}");
+    assert!(
+        body.contains(
+            r#"<span class="l">Parts bought outside an invoice</span><span class="price">$219.99</span>"#
+        ),
+        "{body}"
+    );
+    let order: Vec<usize> = ["Purchased", "Installed", "Replaced", "Returned"]
+        .iter()
+        .map(|h| {
+            body.find(&format!(">{h}</h2>"))
+                .unwrap_or_else(|| panic!("{h}: {body}"))
+        })
+        .collect();
+    assert!(order.is_sorted(), "{order:?}");
+    assert_eq!(
+        section_rows(&body, "Purchased"),
+        [
+            "Battery Varta 570 901 076 FCP Euro Bought 2026-10-01 In force until 2027-10-01 \
+             $219.99 Keep the receipt in the glovebox."
+        ]
+    );
+    assert_eq!(
+        section_rows(&body, "Installed"),
+        [
+            "Front rotor kit Bought 2023-12-20 Installed 30,000 mi on 2024-01-01 In the kit Front \
+             rotor × 2 Zimmermann 100.3367.20"
+        ]
+    );
+    assert_eq!(
+        section_rows(&body, "Replaced"),
+        ["Old battery Bought 2020-05-01 Installed 10,000 mi on 2020-05-01"]
+    );
+    assert_eq!(
+        section_rows(&body, "Returned"),
+        [
+            "Wiper blade set Bought 2026-11-02 Returned 2026-11-05 $32.99 Returned because Two \
+             inches too long Bought for Wipers"
+        ]
+    );
+    let service_link =
+        format!(r#"<a href="/vehicles/{v}/services/{service}">30,000 mi on 2024-01-01</a>"#);
+    assert!(body.contains(&service_link), "{service_link}: {body}");
+    // The returned blades left their need, and the job page lists only the
+    // parts its needs hold, so the job's title is printed without a link.
+    assert!(
+        body.contains(r#"<span class="l">Bought for </span>Wipers</span>"#),
+        "{body}"
+    );
+    let job_link = format!(r#"href="/vehicles/{v}/jobs/{wipers}""#);
+    assert!(!body.contains(&job_link), "{body}");
+}
+
+// A part that names the service that installed it but records no install
+// day or reading shows the service's day, linked to that service.
+#[tokio::test]
+async fn a_part_installed_at_a_service_shows_the_services_day() {
+    use glovebox_shared::{
+        inputs::part::{Install, NewFitting, NewPart},
+        services::part,
+    };
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let service = glovebox_shared::test_support::seed_service(&db, v).await;
+    let filter = NewPart {
+        name: "Cabin filter".into(),
+        fitting: NewFitting::Installed(Install {
+            service_id: Some(service),
+            date: None,
+            odometer: None,
+        }),
+        ..Default::default()
+    };
+    part::create(&db, v, filter).await.unwrap();
+
+    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}/parts"))).await;
+
+    assert_eq!(
+        section_rows(&body, "Installed"),
+        ["Cabin filter Installed 2024-01-01"]
+    );
+    let link = format!(r#"<a href="/vehicles/{v}/services/{service}">2024-01-01</a>"#);
+    assert!(body.contains(&link), "{link}: {body}");
+}
+
+#[tokio::test]
+async fn a_vehicle_with_no_parts_gets_a_sentence_and_no_panel() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let (status, body) = page(app(db, "test"), get(&format!("/vehicles/{v}/parts"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#"<p class="empty">No parts are recorded for this vehicle.</p>"#),
+        "{body}"
+    );
+    assert!(!body.contains("<h2"), "{body}");
+    assert!(!body.contains(r#"class="summary""#), "{body}");
+}
+
+#[tokio::test]
+async fn a_missing_vehicles_parts_page_is_the_not_found_page() {
+    let db = db().await;
+    let (status, body) = page(app(db, "test"), get("/vehicles/999/parts")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("Page not found"), "{body}");
+}

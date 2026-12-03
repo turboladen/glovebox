@@ -439,6 +439,7 @@ async fn list_parts_reads_each_warranty_and_filters_on_it() {
     assert_eq!(battery["warranty"]["in_force"], true);
     assert_eq!(battery["warranty"]["miles_left"], 10_000);
     assert_eq!(battery["warranty"]["date_passed"], false);
+    assert!(battery["warranty"]["judged_at_miles"].is_i64(), "{battery}");
     // A warranty ends at the first bound passed, here the mileage.
     let bearing = by_name("Wheel bearing");
     assert_eq!(bearing["warranty"]["in_force"], false);

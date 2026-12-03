@@ -1624,7 +1624,8 @@ async fn a_listed_part_carries_what_is_left_of_its_warranty() {
             "date_passed": false,
             "mileage_passed": false,
             "days_left": 30,
-            "miles_left": 11_500
+            "miles_left": 11_500,
+            "judged_at_miles": 48_500
         })
     );
     assert_eq!(battery["contents"], serde_json::json!([]));

@@ -115,6 +115,16 @@ hold no forms. A series' status is a due pill, and a series that is not judged s
 pill "Not judged", because it is neither due nor fine; the note beneath it says why. A limit
 nobody stated reads "Not known" in gray. The panels add no stylesheet rule and no pill kind.
 
+**A vehicle's appointments and parts follow the same rules (2026-12-02).** The vehicle's page
+lists every appointment in the shop page's appointment ledger (`row--appts`) with the shop in
+place of the vehicle, which adds no rule.
+The parts page heads like the vehicle's page and has one panel per part status with a count. Its
+rows share one new column template (`row--parts`: part, part number, seller, dates, warranty and
+a right-aligned cost), because a part's days and warranty need wider columns than the waiting
+columns give. The days stack in their cell, each with a gray label, and wrap only at a space. The
+return reason, the job, a kit's items and the notes sit beneath the row from the second column on
+a wide window. The page holds no forms and adds no pill kind.
+
 **A vehicle's printable history departs from the ledger as the work sheet does (2026-11-24).**
 ADR 0009 sets that look and ADR 0025 sets the content. On screen and on paper the history is
 plain text with no panels and no pills: a heading, the car on one line, labeled facts, then one

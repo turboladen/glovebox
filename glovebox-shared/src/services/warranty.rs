@@ -19,6 +19,9 @@ pub struct WarrantyBounds {
     /// Miles from the odometer to the expiry reading, zero at the reading and
     /// above it. `None` without an expiry reading.
     pub miles_left: Option<i32>,
+    /// The odometer the expiry reading is judged against. `None` without an
+    /// expiry reading.
+    pub judged_at_miles: Option<i32>,
 }
 
 /// Reads a warranty's bounds as of `today` and `mileage`, or `None` when it
@@ -42,7 +45,77 @@ pub fn read(
         mileage_passed,
         days_left: expires_on.map(|on| Ord::max((on - today).num_days(), 0)),
         miles_left: expires_miles.map(|miles| Ord::max(miles.saturating_sub(mileage), 0)),
+        judged_at_miles: expires_miles.map(|_| mileage),
     })
+}
+
+/// The odometer a mileage bound of vehicle `v` is judged against on `today`:
+/// the mileage [`super::reminders::estimate_mileage`] projects, or for a sold
+/// car what [`sold_odometer`] gives.
+pub(crate) async fn odometer_on(
+    db: &impl sea_orm::ConnectionTrait,
+    v: &crate::entities::vehicle::Model,
+    today: NaiveDate,
+) -> crate::error::DomainResult<i32> {
+    if let Some(miles) = sold_odometer(db, v, today).await? {
+        return Ok(miles);
+    }
+    Ok(super::reminders::estimate_mileage(db, v.id, v, today)
+        .await?
+        .0)
+}
+
+/// For a sold car, an archived vehicle that records a sale date or a sale
+/// reading, the highest of its sale reading, its newest logged reading and
+/// its purchase mileage, or zero with none of them. It is none for any other
+/// vehicle.
+pub(crate) async fn sold_odometer(
+    db: &impl sea_orm::ConnectionTrait,
+    v: &crate::entities::vehicle::Model,
+    today: NaiveDate,
+) -> crate::error::DomainResult<Option<i32>> {
+    // A sold car is driven by someone else, so a projection past the sale
+    // says nothing about the owner's records. An archived car with no sale
+    // recorded may still be the owner's, so it keeps the projection, and an
+    // unarchived car keeps its stored sale but is back in the garage.
+    let sold = v.archived_at.is_some() && (v.sold_date.is_some() || v.sold_mileage.is_some());
+    if !sold {
+        return Ok(None);
+    }
+    let logged = super::reminders::last_reading(db, v.id, today)
+        .await?
+        .map(|(miles, _)| miles);
+    // The newest logged reading is the one the estimate of a car still owned
+    // starts from, so a mistyped higher reading filed earlier decides neither.
+    let highest = [logged, v.sold_mileage, v.purchase_mileage]
+        .into_iter()
+        .flatten()
+        .max();
+    Ok(Some(highest.unwrap_or(0)))
+}
+
+/// Says how a warranty with `expires_on` and `expires_miles` reads by
+/// `bounds`, the reading [`read`] gives for them: `In force until 80,000 mi
+/// or 2027-05-01` while it holds, and `Ended at 2026-01-01` naming the bound
+/// or bounds passed once it does not.
+#[must_use]
+pub fn text(
+    bounds: &WarrantyBounds,
+    expires_on: Option<NaiveDate>,
+    expires_miles: Option<i32>,
+) -> String {
+    if bounds.in_force {
+        return format!(
+            "In force until {}",
+            super::reminders::due_at(expires_miles, expires_on)
+        );
+    }
+    let passed_miles = expires_miles.filter(|_| bounds.mileage_passed == Some(true));
+    let passed_on = expires_on.filter(|_| bounds.date_passed == Some(true));
+    format!(
+        "Ended at {}",
+        super::reminders::due_at(passed_miles, passed_on)
+    )
 }
 
 #[cfg(test)]
@@ -115,5 +188,23 @@ mod tests {
         assert_eq!(miles_gone.date_passed, Some(false));
         assert_eq!(miles_gone.mileage_passed, Some(true));
         assert_eq!(miles_gone.days_left, Some(38));
+    }
+
+    #[test]
+    fn text_names_every_bound_in_force_and_only_the_bounds_passed() {
+        let on = Some(date("2027-01-01"));
+        let say = |on, miles, mileage| text(&read(on, miles, mileage, today()).unwrap(), on, miles);
+        assert_eq!(say(on, None, 50_000), "In force until 2027-01-01");
+        assert_eq!(
+            say(on, Some(60_000), 50_000),
+            "In force until 60,000 mi or 2027-01-01"
+        );
+        assert_eq!(say(on, Some(40_000), 50_000), "Ended at 40,000 mi");
+        let gone = Some(date("2016-01-01"));
+        assert_eq!(say(gone, Some(60_000), 50_000), "Ended at 2016-01-01");
+        assert_eq!(
+            say(gone, Some(40_000), 50_000),
+            "Ended at 40,000 mi or 2016-01-01"
+        );
     }
 }

@@ -46,9 +46,12 @@ impl GloveboxMcp {
                        while none of its bounds has passed, because a warranty ends at whichever \
                        comes first), `date_passed` and `days_left`, `mileage_passed` and \
                        `miles_left` (each null when the part has no such bound; the mileage is \
-                       compared with the vehicle's estimated mileage today). `warranty` reads the \
-                       bounds alone, whatever the part's status. Pass `under_warranty: true` for \
-                       the parts a warranty claim could still cover, which are the purchased and \
+                       compared with the vehicle's estimated mileage today, or for a sold car, an \
+                       archived vehicle that records a sale, with the highest of its sale \
+                       reading, its newest logged reading and its purchase mileage; \
+                       `judged_at_miles` names the mileage used). `warranty` reads the bounds \
+                       alone, whatever the part's status. Pass `under_warranty: true` for the \
+                       parts a warranty claim could still cover, which are the purchased and \
                        installed ones whose warranty is in force. `limit` keeps that many from \
                        the top of the list, after the other filters, and must be at least 1. Use \
                        this to find the `part_id` for `correct_part` or `delete_part`."

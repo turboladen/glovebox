@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Parts of {{ v.vehicle.name }} - Glovebox{% endblock %}
+{% block content %}
+<section class="appt page" aria-labelledby="parts-title">
+  <p><a href="/">Garage</a> <span class="l">·</span> <a href="{{ v.vehicle.href }}">{{ v.vehicle.name }}</a></p>
+  <h1 id="parts-title">Parts of {{ v.vehicle.name }}</h1>
+  {% if v.groups.is_empty() %}
+  <p class="empty">No parts are recorded for this vehicle.</p>
+  {% else %}
+  <div class="summary">
+    <div><span class="l">Parts</span>{{ v.count }}</div>
+    <div><span class="l">Parts bought outside an invoice</span><span class="price">{{ v.bought_outside_invoices }}</span></div>
+  </div>
+  {% endif %}
+</section>
+
+{% if !v.groups.is_empty() %}
+<section class="section page">
+  {% for g in v.groups %}
+  <section class="sheet" aria-labelledby="{{ g.id }}">
+    <div class="sheet-head"><h2 id="{{ g.id }}">{{ g.heading }}</h2><span class="n">{{ g.parts.len() }}</span></div>
+    <div class="cols cols--parts" aria-hidden="true"><span>Part</span><span>Part number</span><span>Seller</span><span>Dates</span><span>Warranty</span><span class="num">Cost</span></div>
+    <ul class="needs">
+      {% for p in g.parts %}
+      <li class="row row--parts">
+        <span class="key">{{ p.name }}</span>
+        <span data-l="Part number">{% if let Some(l) = p.label %}<span class="vh">Part number </span><span class="pn">{{ l }}</span>{% endif %}</span>
+        <span data-l="Seller">{% if let Some(s) = p.seller %}<span class="vh">Seller </span>{{ s }}{% endif %}</span>
+        <span data-l="Dates">{% if !p.dates.is_empty() %}<span class="vh">Dates </span><span class="dates">{% for d in p.dates %}<span><span class="l">{{ d.label }} </span>{% if let Some(href) = d.href %}<a href="{{ href }}">{{ d.text }}</a>{% else %}{{ d.text }}{% endif %}</span>{% endfor %}</span>{% endif %}</span>
+        <span data-l="Warranty">{% if let Some(w) = p.warranty %}<span class="vh">Warranty </span>{{ w }}{% endif %}</span>
+        <span class="num price" data-l="Cost">{% if let Some(c) = p.cost %}<span class="vh">Cost </span>{{ c }}{% endif %}</span>
+        {% if p.has_memo() %}
+        <span class="memo">
+          {% if let Some(r) = p.return_reason %}<span class="line"><span class="l">Returned because </span>{{ r }}</span>{% endif %}
+          {% if let Some(j) = p.job %}<span class="line"><span class="l">Bought for </span>{% if let Some(href) = j.href %}<a href="{{ href }}">{{ j.title }}</a>{% else %}{{ j.title }}{% endif %}</span>{% endif %}
+          {% if !p.kit.is_empty() %}<span class="line kit"><span class="l">In the kit</span>{% for k in p.kit %}<span class="kit-item">{{ k.text }}{% if let Some(pn) = k.label %} <span class="pn">{{ pn }}</span>{% endif %}</span>{% endfor %}</span>{% endif %}
+          {% if let Some(n) = p.notes %}<span class="line note">{{ n }}</span>{% endif %}
+        </span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}
