@@ -47,6 +47,57 @@ package does not charge for those items twice.
 four waiting lists and before the forecast, judged from the same reminders. The work sheet does
 not print it: the sheet lists one appointment's jobs, and the milestone is a view of the schedule.
 
+**A passed milestone reads back from the services (2026-12-02).** `milestone::retrospect`
+answers, for a mark the car has reached, which items of its package a service did. The web page
+`/vehicles/{id}/milestones/{mark}` prints it. The vehicle's page links the passed marks the
+records can speak to, newest first and at most `milestone::PASSED_MARKS_SHOWN`. The oldest is the
+first multiple of 10,000 at or above the start of the records minus 10,000. The newest is the
+first multiple at or above the highest recorded reading when the car has reached it, else the
+last multiple the car has reached, so a car last read at 59,900 and estimated at 81,800 lists
+60k and below. A car with no recorded reading lists none, and a mark outside the list still
+opens by its address. The home panel's head
+carries a link to the page only while its mark is `passed`, since a coming mark has nothing to
+read back. Nothing is
+stored. No MCP tool reads it: the owner asked for a page, and a tool can be added over the same
+read when a conversation needs it.
+
+- **The mark** is a positive multiple of 10,000 miles the car has reached. The car has reached
+  the larger of its estimated mileage and its highest recorded reading; an archived car takes
+  the larger of its sale mileage (else its purchase mileage) and its highest recorded reading,
+  and projects nothing. Any
+  other mark is refused, and the page answers it with the not-found page.
+- **The items** are the vehicle's tracked schedule items, dismissed ones left out, whose current
+  mileage interval divides the mark, split by `is_factory_recommended` as the home panel splits
+  them. A changed interval reads the past by the interval the item has now. An item counted
+  only by time has no slot at a mileage, so it is left out and the page names it in one
+  sentence.
+- **The slot and its window.** An item with interval I has a slot at every multiple of I, and a
+  service that did it counts toward the slot nearest its odometer. The window of the slot at
+  the mark is (mark − I/2, mark + I/2]: a reading exactly halfway between two slots counts
+  toward the earlier one, so oil done at 55,000 is the 50k oil change, not the 60k one. The
+  services that did an item are its stored links and completed jobs, read through
+  `schedule::links_to_items`, so a link to an inherited row counts toward the vehicle's copy
+  (ADR-0020).
+- **The odometer** is the service's mileage, else the odometer the dated readings put on its
+  date, which the page marks as estimated. A service neither can place counts toward no slot,
+  and the page says how many there are. An item with such a service reads `no_record` unless a
+  placed service is in its window, because the unplaced one may have done it there.
+- **Each item reads one of three results.** `done` names the service nearest the mark inside the
+  window, how far from the mark it read, and how many other services in the window also did the
+  item. `not_done` means the records reach both edges of the window and no service in it did the
+  item: the earliest dated recorded reading is at or below the lower edge, and the highest is at or
+  past the upper edge. `no_record` means no service in the window did it and the records miss
+  an edge or hold an unplaced service of the item. The records are the service mileages, the
+  logged readings and the purchase reading when the car has both a purchase date and a purchase
+  mileage, as the mileage estimate counts them, each dated on or before the day asked about; a
+  projected mileage does not count, and neither does a service dated after that day. The
+  records start at the earliest dated of them, so a lower reading dated later, which is a
+  mistyped one, does not stretch them back. `costs` leaves the purchase reading out, because it divides
+  money by the miles since the first record, while a car owned since new has records from its
+  purchase. A window that straddles the
+  start of the records, or runs past their last reading, reads `no_record`, never `not_done`,
+  and the page's head says where the records start or end when that explains a row.
+
 ## Alternatives
 
 - **Storing milestones as rows that a service completes.** A car drifts off the 10,000-mile grid:
@@ -79,5 +130,17 @@ not print it: the sheet lists one appointment's jobs, and the milestone is a vie
   `planned_work` say what is already planned.
 - An item whose interval does not divide the mark (a 20,000-mile air filter at 70k) is never in
   `done_recently`, even when the shop's 70k package happens to include it.
-- A page that shows a past milestone in retrospect, which items a visit did and which it left
-  out, can be built from the same reminders and schedule links without a migration.
+- The home panel and a passed mark's page can disagree, because the panel counts each item
+  from its last service and the page counts each service toward its nearest slot. Oil done at
+  54,000 is due at 64,000, so the panel lists it under the 60k service as done recently, while
+  the page counts that service toward the 50k slot and reads the 60k oil change `not_done`.
+- A window that runs past the last recorded reading reads `no_record` until a reading or a
+  service reaches its upper edge. A 5,000-mile tire rotation at a car last read at 59,900 reads
+  `no_record` at 60k, because the slot's window runs to 62,500; a mark the car reached only by
+  the projected mileage reads `no_record` throughout.
+- Only the two ends of the records are compared with a window. A long gap in the middle of the
+  records, such as no service or reading between 45,000 and 75,000, is not detected, and a
+  skipped item in that gap reads `not_done`.
+- A car whose records start late reads its early marks as `no_record` throughout, and a mark
+  with a 60,000-mile item reads that item `no_record` unless the records reach back 30,000
+  miles before it.

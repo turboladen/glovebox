@@ -2589,6 +2589,7 @@ async fn home_names_the_next_milestone_and_what_was_done_recently() {
     assert!(at("Wheel alignment</span>") < at("Done recently"));
     assert!(at("<h3>Open incidents</h3>") < at("<h3>70k service"));
     assert!(at("<h3>70k service") < at("<h3>Budget and latest activity</h3>"));
+    assert!(!body.contains("What was done at this mark"), "{body}");
 }
 
 #[tokio::test]
@@ -3192,4 +3193,208 @@ async fn a_missing_vehicles_parts_page_is_the_not_found_page() {
     let (status, body) = page(app(db, "test"), get("/vehicles/999/parts")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body.contains("Page not found"), "{body}");
+}
+
+// The car's records start at 40,000 mi, and it reads 72,000 mi on the page's
+// day. It has no purchase mileage, so the purchase is no record point. Its oil change has two services near the 60k mark and its tire rotation
+// none. Its 60,000-mile alignment has none either, and the records cover
+// neither end of that window. Its wipers count only by time.
+async fn milestone_fixture(db: &DatabaseConnection) -> (i32, i32) {
+    use glovebox_shared::{
+        entities::service_record::Performer,
+        inputs::{schedule::NewScheduleItem, service_record::NewServiceRecord},
+        services::{schedule, service_record},
+    };
+    let v = VehicleFixture::new()
+        .name("Golf")
+        .purchase_date("2023-01-01")
+        .insert_id(db)
+        .await;
+    log_reading(db, v, 40_000, 1_000).await;
+    log_reading(db, v, 72_000, 0).await;
+    let item = |name: &str, miles: Option<i32>, factory: bool| NewScheduleItem {
+        name: name.into(),
+        interval_miles: miles,
+        interval_months: Some(12),
+        is_factory_recommended: Some(factory),
+        ..Default::default()
+    };
+    let mut ids = Vec::new();
+    for (name, miles, factory) in [
+        ("Oil change", Some(10_000), true),
+        ("Tire rotation", Some(5_000), true),
+        ("Wheel alignment", Some(60_000), false),
+        ("Wipers", None, true),
+    ] {
+        let created = schedule::create_for_vehicle(db, v, item(name, miles, factory))
+            .await
+            .unwrap();
+        ids.push(created.id);
+    }
+    let mut near = 0;
+    for (days, miles) in [(500, 58_000), (450, 61_500)] {
+        let input = NewServiceRecord {
+            service_date: days_before_today(days),
+            performed_by: Some(Performer::Owner),
+            description: Some("Oil change".into()),
+            mileage: Some(miles),
+            schedule_item_ids: Some(vec![ids[0]]),
+            ..Default::default()
+        };
+        near = service_record::create(db, v, input)
+            .await
+            .unwrap()
+            .record
+            .id;
+    }
+    (v, near)
+}
+
+#[tokio::test]
+async fn a_passed_milestones_page_reads_each_item_back() {
+    let db = db().await;
+    let (v, near) = milestone_fixture(&db).await;
+
+    let (status, body) = page(
+        app(db, "test"),
+        get(&format!("/vehicles/{v}/milestones/60000")),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let service_link = format!(
+        r#"<a href="/vehicles/{v}/services/{near}">61,500 mi on {}</a>"#,
+        day_label(450)
+    );
+    let vehicle_link = format!(r#"<a href="/vehicles/{v}">Golf</a>"#);
+    for detail in [
+        r#"<h1 id="milestone-title">60k service</h1>"#,
+        vehicle_link.as_str(),
+        "<span class=\"l\">Mark</span>60,000 mi",
+        "1 done, 1 not done, 1 with no record",
+        r#"<h2 id="milestone-factory">Factory items</h2>"#,
+        r#"<h2 id="milestone-other">Other items</h2>"#,
+        r#"<span class="key">Oil change</span>"#,
+        "<span class=\"vh\">Interval </span>10,000 mi",
+        r#"<span class="pill pill--ok">Done</span>"#,
+        service_link.as_str(),
+        "<span class=\"vh\">From the mark </span>1,500 mi late",
+        "<span class=\"vh\">Others </span>and 1 more",
+        r#"<span class="pill pill--todo">Not done</span>"#,
+        r#"<span class="pill pill--plain">No record</span>"#,
+        "1 item is counted only by time and is not shown: Wipers.",
+        // The alignment's window runs from 30,000 to 90,000 mi, past both
+        // ends of the records.
+        "<span class=\"l\">Records</span>The records start at 40,000 mi. The last recorded \
+         reading is 72,000 mi.",
+    ] {
+        assert!(body.contains(detail), "missing {detail}: {body}");
+    }
+    let at = |text: &str| {
+        body.find(text)
+            .unwrap_or_else(|| panic!("no {text}: {body}"))
+    };
+    assert!(at("Factory items") < at("Tire rotation"));
+    assert!(at("Tire rotation") < at("Other items"));
+    assert!(at("Other items") < at("Wheel alignment"));
+    assert_eq!(body.matches("<h1").count(), 1, "{body}");
+}
+
+#[tokio::test]
+async fn a_vehicle_page_links_each_passed_milestone_newest_first() {
+    let db = db().await;
+    let (v, _) = milestone_fixture(&db).await;
+
+    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+
+    assert!(
+        body.contains(r#"<h2 id="vehicle-milestones">Milestones</h2>"#),
+        "{body}"
+    );
+    let link = |mark: i32| {
+        format!(
+            r#"<a href="/vehicles/{v}/milestones/{mark}">{}k service</a>"#,
+            mark / 1000
+        )
+    };
+    // The records start at 40,000 mi, so the oldest mark listed is 30k.
+    for mark in [70_000, 60_000, 30_000] {
+        assert!(body.contains(&link(mark)), "missing {mark}: {body}");
+    }
+    assert!(!body.contains("/milestones/80000"), "{body}");
+    assert!(!body.contains("/milestones/20000"), "{body}");
+    assert!(
+        body.contains(r#"<h2 id="vehicle-milestones">Milestones</h2></div>"#),
+        "the head shows no count: {body}"
+    );
+    assert!(body.find(&link(70_000)) < body.find(&link(60_000)));
+}
+
+#[tokio::test]
+async fn a_vehicle_page_lists_no_milestone_below_the_first_mark() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    log_reading(&db, v, 9_000, 0).await;
+
+    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+
+    assert!(!body.contains("Milestones"), "{body}");
+}
+
+// A car bought at 126,000 mi on no recorded day, with no service mileage and
+// no logged reading, has no record a passed mark could be read from.
+#[tokio::test]
+async fn a_vehicle_page_lists_no_milestone_with_no_recorded_reading() {
+    let db = db().await;
+    let v = VehicleFixture::new()
+        .name("Golf")
+        .purchase_mileage(126_000)
+        .insert_id(&db)
+        .await;
+
+    let (_, body) = page(app(db.clone(), "test"), get(&format!("/vehicles/{v}"))).await;
+
+    assert!(!body.contains("Milestones"), "{body}");
+    // An unlisted mark still opens by its address.
+    let (status, _) = page(
+        app(db, "test"),
+        get(&format!("/vehicles/{v}/milestones/120000")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+// A passed milestone on the home panel keeps a plain heading and links to its
+// page from the panel's head; a coming one has nothing to read back, so
+// `home_names_the_next_milestone_and_what_was_done_recently` checks it has no
+// such link.
+#[tokio::test]
+async fn home_links_a_passed_milestone_to_its_page() {
+    let db = db().await;
+    let v = gti_at_64k(&db).await;
+
+    let (_, body) = page(app(db, "test"), get("/")).await;
+
+    assert!(body.contains("<h3>60k service</h3>"), "{body}");
+    let link =
+        format!(r#"<a href="/vehicles/{v}/milestones/60000">What was done at this mark</a></div>"#);
+    assert!(body.contains(&link), "{body}");
+}
+
+#[tokio::test]
+async fn a_mark_off_the_grid_not_reached_or_of_a_missing_vehicle_is_not_found() {
+    let db = db().await;
+    let (v, _) = milestone_fixture(&db).await;
+    let app = app(db, "test");
+
+    for path in [
+        format!("/vehicles/{v}/milestones/65000"),
+        format!("/vehicles/{v}/milestones/0"),
+        format!("/vehicles/{v}/milestones/80000"),
+        "/vehicles/999/milestones/10000".to_owned(),
+    ] {
+        let (status, body) = page(app.clone(), get(&path)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(body.contains("Page not found"), "{path}: {body}");
+    }
 }

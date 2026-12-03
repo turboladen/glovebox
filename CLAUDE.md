@@ -95,7 +95,7 @@ MCP server, and its `--open` flag opens the browser.
   `reset --env <name>` and `seed --env <name>`, with `run` callable in process from tests. The
   last two refuse `live` and build the file name themselves.
 - **`glovebox-web/`** (lib crate `glovebox_web` plus the `glovebox-web` binary) — an axum and askama
-  server that renders the checklist. `src/pages.rs` holds the ten page handlers (home, a vehicle's page, its printable service history, its parts page, appointment, job, work sheet, a service's page, the shops list and a shop's page), `src/actions.rs`
+  server that renders the checklist. `src/pages.rs` holds the eleven page handlers (home, a vehicle's page, its printable service history, its parts page, a passed milestone, appointment, job, work sheet, a service's page, the shops list and a shop's page), `src/actions.rs`
   the form posts, `src/view.rs` the view structs, `src/guard.rs` the request guard and the content
   security policy, and `templates/` the askama templates.
 - `scripts/check-layering.sh` (run by CI and `just ci`) keeps axum and rmcp out of `glovebox-shared`
@@ -138,7 +138,7 @@ functions.
 `work_item`, `appointment`, `need`, `todo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
 ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcoming` (the
 `whats_coming` answer: reminders, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
-`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary, its recent activity, its wear readings and every appointment in `appointment::history` order, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
+`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary, its recent activity, its wear readings, its passed milestones and every appointment in `appointment::history` order, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
 unscheduled job or one job, the past decisions across vehicles, and the home page's rows; the MCP
 tools and the web page both render it), and `waiting` (what is not yet on an appointment: due
 maintenance, planned jobs, open recalls and open incidents, for the home page). `whats_coming` lists each open appointment.
@@ -618,6 +618,20 @@ A page is a view of the shared library, and a future page follows the same rules
   serialized) or a gray "No note". Then it lists every wear reading, newest day first and a day's readings in the order recorded. Its last section lists every appointment whatever its status (`appointment::history`: undated ones that still take work first, whether or not their jobs are done, then newest first by `AppointmentSummary::history_day`, which for a put-away one is the earlier of its planned date and the day it was put away, and its Date cell prints `history_when`, such as `Cancelled 2026-11-05` when the put-away day is the one used) in the shop page's appointment ledger (`row--appts`) with the shop in place of the vehicle, so a closed or cancelled appointment is reachable from here. An archived vehicle's page says so, shows its sale and projects no mileage. The home page
   links each vehicle's name to it, as does the name on a service, job or appointment page
   (`view::VehicleLink`).
+- **A passed milestone's page is read-only** (`/vehicles/{vid}/milestones/{mark}` from
+  `milestone::retrospect`). It heads with the vehicle, the mark, when the car passed it and the
+  results counted on one line, then lists the factory items and the other items whose current
+  mileage interval divides the mark, each `done` (linking to the service nearest the mark in the
+  item's window), `not_done` (the recorded readings reach both edges of the window) or
+  `no_record`, and the head says where the records start or end when that explains a
+  `no_record` row. A mark off the 10,000-mile grid or not reached yet is the not-found page. The
+  vehicle's page links the passed marks newest first (`milestone::passed_marks`), from the
+  first multiple of 10,000 at or above the start of the records minus 10,000 up to the first
+  multiple at or above the highest recorded reading when the car has reached it, else the last
+  one it has reached. The records include the purchase reading when it has a date, and leave out
+  a point dated after today. The home panel's head links to the page only while the
+  milestone is `passed`. The slot, window and tie rules are in
+  `docs/adr/0029-a-milestone-service-is-derived.md`.
 - **A vehicle's service history prints plain** (`/vehicles/{vid}/history` from
   `history::for_vehicle`). It lists every service oldest first (date, description, odometer, shop
   or "Self-performed", total, and each line's description and kind), then the parts whose status
@@ -775,8 +789,8 @@ role per control style, and `YYYY-MM-DD` dates.
   rebuilt with it, because an older binary cannot read a row that holds the new value. Removing
   or renaming one needs a migration that rewrites the rows, placed after
   `m20261115_000001_vocabulary_values`, whose lists stay as written.
-  An enum that no column stores lives in the service that uses it. Eight of them are derived
-  values (`wear::LimitSource`, `recall::ShownRecallStatus`, `finding::ShownFindingStatus`, `appointment::AppointmentStatus`,
+  An enum that no column stores lives in the service that uses it. Nine of them are derived
+  values (`milestone::SlotResult`, `wear::LimitSource`, `recall::ShownRecallStatus`, `finding::ShownFindingStatus`, `appointment::AppointmentStatus`,
   `appointment::AppointmentPhase`, `reminders::DueStatus`, which reminders and planned work's
   revisit share, `reminders::Trigger` and `activity::ActivityKind`). The other five are
   arguments: `recall::RecallStatus` and `finding::FiledFindingStatus`, which their services map

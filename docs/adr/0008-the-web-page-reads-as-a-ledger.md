@@ -125,6 +125,15 @@ columns give. The days stack in their cell, each with a gray label, and wrap onl
 return reason, the job, a kit's items and the notes sit beneath the row from the second column on
 a wide window. The page holds no forms and adds no pill kind.
 
+**A passed milestone's page follows the same rules (2026-12-02).** It heads with labeled
+values, like a vehicle's page, and has one panel for the factory items and one for the others,
+which reuse the waiting columns and hold no forms. An item's result is a pill: `ok` for Done,
+`todo` for Not done, because the item may still need the owner, and `plain` for No record, which
+is a fact about the records. The vehicle's page lists the passed marks in a panel of links whose
+head shows no count. The home page's milestone panel keeps a plain heading, and for a passed mark
+its head ends with the underlined minor link "What was done at this mark", as the budget panel's
+head does. The page adds no stylesheet rule and no pill kind.
+
 **A vehicle's printable history departs from the ledger as the work sheet does (2026-11-24).**
 ADR 0009 sets that look and ADR 0025 sets the content. On screen and on paper the history is
 plain text with no panels and no pills: a heading, the car on one line, labeled facts, then one

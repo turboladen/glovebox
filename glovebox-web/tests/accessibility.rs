@@ -63,7 +63,13 @@ async fn the_demo_reaches_every_kind_of_page() {
         .filter(|path| path.contains("/appointments/") && !path.ends_with("/print"))
         .count();
     assert_eq!(appointments, 3, "{:?}", pages.keys());
-    for part in ["/appointments/", "/jobs/", "/services/", "/print"] {
+    for part in [
+        "/appointments/",
+        "/jobs/",
+        "/services/",
+        "/print",
+        "/milestones/",
+    ] {
         assert!(
             pages.keys().any(|path| path.contains(part)),
             "no page under {part}: {:?}",

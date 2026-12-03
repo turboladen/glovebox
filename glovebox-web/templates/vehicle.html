@@ -54,6 +54,17 @@
   </section>
   {% endif %}
 
+  {% if !v.milestones.is_empty() %}
+  <section class="sheet" aria-labelledby="vehicle-milestones">
+    <div class="sheet-head"><h2 id="vehicle-milestones">Milestones</h2></div>
+    <ul class="needs">
+      {% for m in v.milestones %}
+      <li class="row row--wait"><span class="key at-key"><a href="{{ m.href }}">{{ m.name }}</a></span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
   {% if !v.wear.is_empty() %}
   <section class="sheet" aria-labelledby="vehicle-wear">
     <div class="sheet-head"><h2 id="vehicle-wear">Wear readings</h2><span class="n">{{ v.wear.len() }}</span></div>

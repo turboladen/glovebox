@@ -13,7 +13,7 @@ use crate::{
         activity::{self, ActivityItem},
         appointment::{self, AppointmentSummary},
         costs::{self, CostSummary},
-        reminders, vehicle as vehicle_svc,
+        milestone, reminders, vehicle as vehicle_svc,
         wear::{self, WearReading},
     },
 };
@@ -45,6 +45,13 @@ pub struct VehicleDetail {
     /// Every appointment of the vehicle, whatever its status, in the order
     /// [`appointment::history`] gives.
     pub appointments: Vec<AppointmentSummary>,
+    /// The passed milestones the records can speak to, newest first and at
+    /// most [`milestone::PASSED_MARKS_SHOWN`]: from the first multiple of
+    /// 10,000 at or above the start of the records minus 10,000, up to the
+    /// first multiple at or above the highest recorded reading when the car
+    /// has passed it, else the last multiple it has passed. Empty with no
+    /// recorded reading.
+    pub passed_marks: Vec<i32>,
 }
 
 impl VehicleDetail {
@@ -79,8 +86,11 @@ impl VehicleDetail {
 }
 
 /// Reads vehicle `vehicle_id` with its odometer as of `today`, its cost
-/// summary, its recent activity, its wear readings and its appointments. An
-/// archived vehicle reads like any other.
+/// summary, its recent activity, its wear readings, its appointments and the
+/// milestones it has passed that its records can speak to. An archived
+/// vehicle projects no
+/// mileage, and it has reached the larger of its sale mileage (else its
+/// purchase mileage) and its highest recorded reading.
 ///
 /// # Errors
 /// `NotFound` for a vehicle that does not exist.
@@ -95,11 +105,11 @@ pub async fn get(
     // says nothing about the records. A reading taken today needs none, and
     // a projection equal to the reading (one reading gives no rate) adds
     // nothing to it.
+    let (projected, _, _, is_estimate) =
+        reminders::estimate_mileage(db, vehicle_id, &vehicle, today).await?;
     let estimated_mileage = match reading {
         Some((read, _)) if vehicle.archived_at.is_none() => {
-            let (miles, _, _, is_estimate) =
-                reminders::estimate_mileage(db, vehicle_id, &vehicle, today).await?;
-            (is_estimate && miles != read).then_some(miles)
+            (is_estimate && projected != read).then_some(projected)
         }
         _ => None,
     };
@@ -116,6 +126,7 @@ pub async fn get(
         recent_activity: activity::recent(db, vehicle_id, activity::DEFAULT_LIMIT).await?,
         wear_readings,
         appointments: appointment::history(db, vehicle_id, today).await?,
+        passed_marks: milestone::passed_marks_of(db, &vehicle, projected, today).await?,
         vehicle,
     })
 }

@@ -297,17 +297,13 @@ async fn covered_work(
         .collect())
 }
 
-/// The odometer miles the records cover over `range` and the date they
-/// start. The readings are every service mileage and every logged reading of
-/// the vehicle. The miles end at the highest reading dated on or before the
-/// range's end. They start at the latest reading dated on or before the
-/// range's start, or at the earliest reading the range holds when it has no
-/// start or no reading is that early.
-async fn recorded_miles(
+/// Every odometer reading the vehicle's records hold, with its day: each
+/// service's mileage and each logged reading, in no particular order. The
+/// earliest of them is where the records start.
+pub(crate) async fn record_points(
     db: &impl ConnectionTrait,
     vehicle_id: i32,
-    range: CostRange,
-) -> DomainResult<(Option<i64>, Option<chrono::NaiveDate>)> {
+) -> DomainResult<Vec<(chrono::NaiveDate, i32)>> {
     // The purchase reading is left out on purpose: the owner may have bought
     // the car years before the records begin, and the costs cover only the
     // miles driven since the first record.
@@ -320,10 +316,27 @@ async fn recorded_miles(
         .filter(mileage_log::Column::VehicleId.eq(vehicle_id))
         .all(db)
         .await?;
-    let points: Vec<(chrono::NaiveDate, i32)> = services
+    Ok(services
         .iter()
         .filter_map(|s| Some((s.service_date, s.mileage?)))
         .chain(readings.iter().map(|r| (r.recorded_at.day(), r.mileage)))
+        .collect())
+}
+
+/// The odometer miles the records cover over `range` and the date they
+/// start. The readings are every service mileage and every logged reading of
+/// the vehicle. The miles end at the highest reading dated on or before the
+/// range's end. They start at the latest reading dated on or before the
+/// range's start, or at the earliest reading the range holds when it has no
+/// start or no reading is that early.
+async fn recorded_miles(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    range: CostRange,
+) -> DomainResult<(Option<i64>, Option<chrono::NaiveDate>)> {
+    let points: Vec<(chrono::NaiveDate, i32)> = record_points(db, vehicle_id)
+        .await?
+        .into_iter()
         .filter(|(date, _)| range.to.is_none_or(|to| *date <= to))
         .collect();
     // A range that starts at a date starts its miles at the odometer on that
