@@ -403,7 +403,8 @@ async fn counted_records(
         .order_by_asc(service_record::Column::ServiceDate)
         .all(db)
         .await?;
-    // A returned part went back to the seller, so it is no spend at all.
+    // The query leaves out returned parts, which `is_spend_beyond_invoices`
+    // also refuses, because `part_count` counts every part that was kept.
     let mut parts = part::Entity::find()
         .filter(part::Column::VehicleId.eq(vehicle_id))
         .filter(part::Column::Status.ne(PartStatus::Returned))
@@ -417,6 +418,16 @@ async fn counted_records(
         });
     }
     Ok((services, parts))
+}
+
+/// Whether part `p` counts toward a summary's `self_supplied_parts_cents`:
+/// the owner bought it and did not send it back.
+#[must_use]
+pub fn is_spend_beyond_invoices(p: &part::Model) -> bool {
+    // A returned part went back to the seller, so it is no spend at all. A part
+    // the shop supplied is billed on its service's invoice, so its cost is
+    // already inside that service's total.
+    p.status != PartStatus::Returned && p.supplied_by != Supplier::Shop
 }
 
 /// Aggregate cost totals for a vehicle over all of its records. Currency is
@@ -448,12 +459,9 @@ pub async fn summary_in(
 
     let service_totals_cents =
         sum_present(services.iter().map(|s| s.total_cost_cents)).unwrap_or(0);
-    // A part the shop supplied is billed on its service's invoice, so its cost
-    // is already inside that service's total. Only owner-bought parts are
-    // spend beyond the invoices.
     let self_parts: Vec<&part::Model> = parts
         .iter()
-        .filter(|p| p.supplied_by != Supplier::Shop)
+        .filter(|p| is_spend_beyond_invoices(p))
         .collect();
     let self_supplied_parts_cents =
         sum_present(self_parts.iter().map(|p| p.cost_cents)).unwrap_or(0);

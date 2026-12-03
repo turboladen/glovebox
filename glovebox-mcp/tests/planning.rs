@@ -618,9 +618,11 @@ async fn whats_coming_reports_each_warranty_bound() {
     let new = add("New", json!("2099-01-01")).await["id"].clone();
     let bare = common::add_vehicle(&t, "Bare").await;
 
-    let w = t.call("whats_coming", json!({ "vehicle_id": old })).await["warranty"].clone();
+    let coming = t.call("whats_coming", json!({ "vehicle_id": old })).await;
+    let w = coming["warranty"].clone();
     assert_eq!(w["possibly_covered"], true, "{w}");
     assert_eq!(w["in_force"], false, "{w}");
+    assert_eq!(w["judged_at_miles"], coming["estimated_mileage"], "{w}");
     assert_eq!(w["date_passed"], true);
     assert_eq!(w["days_left"], 0);
     assert_eq!(w["mileage_passed"], false);

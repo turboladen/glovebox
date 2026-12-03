@@ -30,7 +30,20 @@ passed when the day is after the expiry date, and the mileage bound when the odo
 the expiry reading. `days_left` and `miles_left` are zero at the bound and after it.
 
 **The odometer is the vehicle's estimated mileage on the day of the read**
-(`reminders::estimate_mileage`), the same figure the reminders use.
+(`reminders::estimate_mileage`), the same figure the reminders use. A sold car (an archived
+vehicle that records a sale date or a sale reading) is driven by someone else after its sale, so
+its own warranty and its parts' warranties are judged at the highest of its sale reading, its
+newest logged reading and its purchase mileage (`warranty::odometer_on`,
+`warranty::sold_odometer`). The logged reading is the newest one, the reading the estimate of a
+car still owned starts from, so an earlier mistyped reading decides neither. A part's install
+odometer and a wear reading's odometer are not consulted: a service that carries one logs its
+reading, and no other mileage judgment reads them. An archived vehicle with no sale recorded
+keeps the estimate.
+
+**A reading with a mileage bound names the odometer it was judged at** in `judged_at_miles`,
+which is null without one. In `whats_coming`
+a sold car's `estimated_mileage` keeps projecting past the sale, so the two figures differ there
+and a client can say which one the warranty used.
 
 **The vehicle's warranty status keeps `possibly_covered`** with its meaning, and carries the
 per-bound facts and `in_force` beside it. A client reports `in_force`.

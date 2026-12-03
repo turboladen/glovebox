@@ -89,7 +89,7 @@ async fn seed_fills_the_named_environment() {
     .await
     .unwrap();
     assert!(text.contains("1 vehicle"), "{text}");
-    assert!(text.contains("1 appointment"), "{text}");
+    assert!(text.contains("3 appointments"), "{text}");
     assert!(
         text.ends_with("2 services, 6 odometer readings, 3 incidents, 1 note and 1 recall."),
         "{text}"

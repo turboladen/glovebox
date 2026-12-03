@@ -153,7 +153,10 @@ pub struct BundleItem {
 }
 
 /// The vehicle's warranty as of the day of the read and its estimated
-/// mileage. A warranty ends at whichever bound comes first, so `in_force`
+/// mileage, or for a sold car the highest of its sale reading, its newest
+/// logged reading and its purchase mileage, the odometer its parts'
+/// warranties are judged at too. `judged_at_miles` names that odometer, which
+/// for a sold car differs from the response's `estimated_mileage`. A warranty ends at whichever bound comes first, so `in_force`
 /// (flattened in from `bounds` with the per-bound facts) is the reading to
 /// report. `possibly_covered` is the looser one: true while either bound still
 /// holds, so a vehicle past one bound and inside the other reads `true`.
@@ -182,17 +185,13 @@ pub struct RemindersResponse {
     pub bundle_suggestions: Vec<BundleSuggestion>,
 }
 
-/// The vehicle's warranty as of `today` and the estimated current mileage.
-/// `None` when neither expiry field is set.
-fn warranty_status(
-    v: &vehicle::Model,
-    estimated_mileage: i32,
-    today: NaiveDate,
-) -> Option<WarrantyStatus> {
+/// The vehicle's warranty as of `today` and `mileage`, the odometer
+/// `warranty::odometer_on` gives. `None` when neither expiry field is set.
+fn warranty_status(v: &vehicle::Model, mileage: i32, today: NaiveDate) -> Option<WarrantyStatus> {
     let bounds = super::warranty::read(
         v.warranty_expires_on,
         v.warranty_expires_miles,
-        estimated_mileage,
+        mileage,
         today,
     )?;
     Some(WarrantyStatus {
@@ -409,6 +408,11 @@ pub(crate) async fn calculate_reminders_on(
     });
 
     let bundle_suggestions = calculate_bundles(&reminders);
+    // A sold car's warranty is judged at the mileage its parts' warranties are
+    // judged at, which is not the projection.
+    let warranty_mileage = super::warranty::sold_odometer(db, &v, today)
+        .await?
+        .unwrap_or(estimated_mileage);
 
     Ok(RemindersResponse {
         vehicle_id,
@@ -416,7 +420,7 @@ pub(crate) async fn calculate_reminders_on(
         mileage_is_estimate,
         mileage_as_of,
         avg_daily_miles,
-        warranty: warranty_status(&v, estimated_mileage, today),
+        warranty: warranty_status(&v, warranty_mileage, today),
         reminders,
         bundle_suggestions,
     })
@@ -952,7 +956,8 @@ mod tests {
                 "date_passed": false,
                 "mileage_passed": null,
                 "days_left": 30,
-                "miles_left": null
+                "miles_left": null,
+                "judged_at_miles": null
             })
         );
     }

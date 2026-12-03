@@ -11,6 +11,7 @@ use crate::{
     inputs::wear::WearFilter,
     services::{
         activity::{self, ActivityItem},
+        appointment::{self, AppointmentSummary},
         costs::{self, CostSummary},
         reminders, vehicle as vehicle_svc,
         wear::{self, WearReading},
@@ -41,6 +42,9 @@ pub struct VehicleDetail {
     /// Every wear reading of the vehicle, newest day first, and the
     /// readings of one day in the order they were recorded.
     pub wear_readings: Vec<WearReading>,
+    /// Every appointment of the vehicle, whatever its status, in the order
+    /// [`appointment::history`] gives.
+    pub appointments: Vec<AppointmentSummary>,
 }
 
 impl VehicleDetail {
@@ -75,7 +79,8 @@ impl VehicleDetail {
 }
 
 /// Reads vehicle `vehicle_id` with its odometer as of `today`, its cost
-/// summary, its recent activity and its wear readings. An archived vehicle reads like any other.
+/// summary, its recent activity, its wear readings and its appointments. An
+/// archived vehicle reads like any other.
 ///
 /// # Errors
 /// `NotFound` for a vehicle that does not exist.
@@ -110,6 +115,7 @@ pub async fn get(
         costs: costs::summary(db, vehicle_id).await?,
         recent_activity: activity::recent(db, vehicle_id, activity::DEFAULT_LIMIT).await?,
         wear_readings,
+        appointments: appointment::history(db, vehicle_id, today).await?,
         vehicle,
     })
 }
@@ -229,6 +235,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_lists_every_appointment_whatever_its_status() {
+        use crate::inputs::appointment::{NewAppointment, StatusChange, UpdateAppointment};
+        let db = test_db().await;
+        let v = seed_vehicle(&db).await;
+        let other = seed_vehicle(&db).await;
+        let mut ids = Vec::new();
+        for (car, purpose, planned) in [
+            (v, "Spring service", "2026-04-01"),
+            (v, "Winter tires", "2026-11-20"),
+            (other, "Another car's visit", "2026-11-21"),
+        ] {
+            let input = NewAppointment {
+                purpose: purpose.into(),
+                planned_date: Some(date(planned)),
+                ..Default::default()
+            };
+            ids.push(appointment::create(&db, car, input).await.unwrap().id);
+        }
+        appointment::update_with_status(
+            &db,
+            v,
+            ids[0],
+            UpdateAppointment::default(),
+            Some(StatusChange::Close),
+            date("2026-04-02"),
+        )
+        .await
+        .unwrap();
+
+        let got = get(&db, v, today()).await.unwrap();
+        let listed: Vec<(&str, appointment::AppointmentPhase)> = got
+            .appointments
+            .iter()
+            .map(|a| (a.appointment.purpose.as_str(), a.phase))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Winter tires", appointment::AppointmentPhase::Booked),
+                ("Spring service", appointment::AppointmentPhase::Done),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn a_vehicle_with_no_records_has_no_odometer_and_no_estimate() {
         let db = test_db().await;
         let v = VehicleFixture::new()
@@ -242,6 +293,7 @@ mod tests {
         assert_eq!(got.records_cover(), None);
         assert_empty(&got.recent_activity);
         assert_empty(&got.wear_readings);
+        assert_empty(&got.appointments);
     }
 
     #[tokio::test]

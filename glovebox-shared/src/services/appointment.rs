@@ -48,6 +48,42 @@ impl AppointmentSummary {
     pub fn accepts_work(&self) -> bool {
         self.ending == Ending::Open
     }
+
+    /// The day [`history`] orders the appointment by: for one closed or
+    /// cancelled by hand, the earlier of its planned date and the day it was
+    /// put away, else its planned date. It is none for an open appointment
+    /// with no planned date.
+    #[must_use]
+    pub fn history_day(&self) -> Option<chrono::NaiveDate> {
+        self.history_reading().0
+    }
+
+    /// How a history words [`Self::history_day`]: `Closed 2026-11-05` or
+    /// `Cancelled 2026-11-05` when it is the day the appointment was put away,
+    /// else the planned date, else what [`when`] gives for no date.
+    #[must_use]
+    pub fn history_when(&self) -> String {
+        match self.history_reading() {
+            (Some(on), Some(how)) => format!("{how} {}", super::date_label(on)),
+            (day, _) => when(day),
+        }
+    }
+
+    // The history day, with how the appointment was put away when that day
+    // is the one it was put away on. A put-away appointment planned for a
+    // later day never went ahead on it, so the earlier day reads first.
+    fn history_reading(&self) -> (Option<chrono::NaiveDate>, Option<&'static str>) {
+        let planned = self.appointment.planned_date;
+        let (put_away_on, how) = match self.ending {
+            Ending::Open => return (planned, None),
+            Ending::Closed(on) => (on, "Closed"),
+            Ending::Cancelled(on) => (on, "Cancelled"),
+        };
+        match planned {
+            Some(day) if day <= put_away_on => (Some(day), None),
+            _ => (Some(put_away_on), Some(how)),
+        }
+    }
 }
 
 /// What closing an appointment did.
@@ -380,6 +416,42 @@ pub async fn list(
         out.retain(shows_as_open);
     }
     Ok(out)
+}
+
+/// Every appointment of the vehicle, whatever its status, in the order a
+/// history reads. Appointments with no planned date that still take work
+/// ([`AppointmentSummary::accepts_work`]) come first, newest first, whether or
+/// not their jobs are all done. The rest follow newest first by
+/// [`AppointmentSummary::history_day`].
+///
+/// # Errors
+/// `NotFound` for a vehicle that does not exist.
+pub async fn history(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    today: chrono::NaiveDate,
+) -> DomainResult<Vec<AppointmentSummary>> {
+    let mut out = list(db, vehicle_id, true, today).await?;
+    out.sort_by_key(history_key);
+    Ok(out)
+}
+
+// An open appointment with no date still takes work, so it leads even when
+// every job on it is done. Every other appointment has a history day, because
+// one with no planned date has been put away on a day.
+fn history_key(
+    s: &AppointmentSummary,
+) -> (
+    bool,
+    std::cmp::Reverse<Option<chrono::NaiveDate>>,
+    std::cmp::Reverse<i32>,
+) {
+    let undated_open = s.appointment.planned_date.is_none() && s.accepts_work();
+    (
+        !undated_open,
+        std::cmp::Reverse(s.history_day()),
+        std::cmp::Reverse(s.appointment.id),
+    )
 }
 
 /// Loads the appointments that [`list`] gives without closed ones, for every
@@ -1729,6 +1801,86 @@ mod tests {
         // The close read the job the open write committed, so it refuses.
         let err = closing.await.unwrap().unwrap_err();
         assert!(err.to_string().contains(&format!("job {job} ")), "{err}");
+    }
+
+    // Undated appointments that still take work lead, and the rest read newest
+    // first, a put-away one with no planned date by the day it was put away.
+    #[tokio::test]
+    async fn history_lists_undated_open_ones_first_then_newest_first() {
+        let db = test_db().await;
+        let v = VehicleFixture::new().insert_id(&db).await;
+        let today = date("2026-11-13");
+        let new = |purpose: &str, planned: Option<&str>| NewAppointment {
+            planned_date: planned.map(date),
+            ..appt(purpose)
+        };
+        let put_away = async |id: i32, change: StatusChange, on: &str| {
+            update_with_status(
+                &db,
+                v,
+                id,
+                UpdateAppointment::default(),
+                Some(change),
+                date(on),
+            )
+            .await
+            .unwrap();
+        };
+        let mut ids = std::collections::HashMap::new();
+        for (purpose, planned) in [
+            ("old closed", Some("2026-10-01")),
+            ("first idea", None),
+            ("booked", Some("2026-11-20")),
+            ("dateless cancelled", None),
+            ("second idea", None),
+            ("dateless done", None),
+            ("dateless closed", None),
+            ("called off", Some("2026-12-10")),
+        ] {
+            ids.insert(
+                purpose,
+                create(&db, v, new(purpose, planned)).await.unwrap().id,
+            );
+        }
+        put_away(ids["old closed"], StatusChange::Close, "2026-10-02").await;
+        put_away(ids["dateless closed"], StatusChange::Close, "2026-11-07").await;
+        // Cancelled today ahead of a later date, so it reads by today.
+        put_away(ids["called off"], StatusChange::Cancel, "2026-11-13").await;
+        put_away(
+            ids["dateless cancelled"],
+            StatusChange::Cancel,
+            "2026-11-05",
+        )
+        .await;
+        // Every job of this one is done, so it reads done, but nobody closed
+        // it and it still takes work.
+        let job = add_job(&db, v, "Wipers", Some(ids["dateless done"])).await;
+        set_job_status(&db, v, job, JobStatus::Done).await;
+
+        let listed = history(&db, v, today).await.unwrap();
+        let order: Vec<(&str, String)> = listed
+            .iter()
+            .map(|s| (s.appointment.purpose.as_str(), s.history_when()))
+            .collect();
+        let when = |purpose: &'static str, text: &str| (purpose, text.to_owned());
+        assert_eq!(
+            order,
+            [
+                when("dateless done", "not booked"),
+                when("second idea", "not booked"),
+                when("first idea", "not booked"),
+                when("booked", "2026-11-20"),
+                when("called off", "Cancelled 2026-11-13"),
+                when("dateless closed", "Closed 2026-11-07"),
+                when("dateless cancelled", "Cancelled 2026-11-05"),
+                when("old closed", "2026-10-01"),
+            ]
+        );
+        assert_eq!(listed[0].status, AppointmentStatus::Done);
+        assert_eq!(
+            history(&db, 999, today).await.unwrap_err().to_string(),
+            "Vehicle 999 not found"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

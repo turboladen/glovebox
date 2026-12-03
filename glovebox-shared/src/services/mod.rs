@@ -12,6 +12,7 @@ pub mod model_template;
 pub mod need;
 pub mod nhtsa;
 pub mod part;
+pub mod parts_history;
 pub mod recall;
 pub mod reminders;
 pub mod research;

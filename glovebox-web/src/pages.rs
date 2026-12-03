@@ -14,7 +14,8 @@ use glovebox_shared::{
         checklist::{self, NeedView, VehicleHome},
         history,
         need::{self, Stage},
-        part, service_detail, shop, todo as todo_svc, vehicle, vehicle_detail, work_sheet,
+        part, parts_history, service_detail, shop, todo as todo_svc, vehicle, vehicle_detail,
+        work_sheet,
     },
 };
 use serde::Deserialize;
@@ -23,8 +24,8 @@ use crate::{
     AppState, DeletedTodo,
     view::{
         Banner, CardContext, Count, Failure, HistoryPageView, HomeAppointmentRow, HomeOutlook,
-        JobCard, MilestoneView, ServicePageView, SheetCar, SheetJobCard, ShopLink, ShopPageView,
-        ShopRow, Steps, Tag, Target, TodoCard, TodoForm, UnsettledRow, VehicleLink,
+        JobCard, MilestoneView, PartsPageView, ServicePageView, SheetCar, SheetJobCard, ShopLink,
+        ShopPageView, ShopRow, Steps, Tag, Target, TodoCard, TodoForm, UnsettledRow, VehicleLink,
         VehiclePageView, WaitingRows, WearRow, job_card, sheet_car, sheet_heading, sheet_jobs,
         steps, unsettled_rows,
     },
@@ -407,6 +408,11 @@ pub fn history_path(vid: i32) -> String {
     format!("/vehicles/{vid}/history")
 }
 
+/// The path of a vehicle's parts page.
+pub fn parts_path(vid: i32) -> String {
+    format!("/vehicles/{vid}/parts")
+}
+
 /// The path of a shop's page.
 pub fn shop_path(id: i32) -> String {
     format!("/shops/{id}")
@@ -740,6 +746,26 @@ pub async fn get_history(State(state): State<AppState>, Path(vid): Path<i32>) ->
             let page = HistoryPage {
                 chrome: Chrome::of(&state),
                 v: HistoryPageView::new(&found, &today_label(&state)),
+            };
+            html(StatusCode::OK, page.render())
+        }
+        Err(e) => load_failed(&state, &e),
+    }
+}
+
+#[derive(Template)]
+#[template(path = "parts.html")]
+struct PartsPage {
+    chrome: Chrome,
+    v: PartsPageView,
+}
+
+pub async fn get_parts(State(state): State<AppState>, Path(vid): Path<i32>) -> Response {
+    match parts_history::for_vehicle(&state.db, vid, (state.today)()).await {
+        Ok(found) => {
+            let page = PartsPage {
+                chrome: Chrome::of(&state),
+                v: PartsPageView::from(&found),
             };
             html(StatusCode::OK, page.render())
         }

@@ -2774,3 +2774,89 @@ async fn ask_the_shop_refusal_shows_beside_its_row() {
     assert!(row.contains("Not saved."), "{body}");
     assert!(row.contains("Supplier:"), "{body}");
 }
+
+// A closed appointment's page is reached from the vehicle's page. Its need
+// forms render by stage, and every one of them posts as it does on an open
+// appointment: no need write looks at the appointment, so none is refused
+// and none reopens it.
+#[tokio::test]
+async fn a_closed_appointments_need_forms_post_and_leave_it_closed() {
+    let w = World::new().await;
+    let back = w.page_path();
+    w.close_appointment().await;
+    let still_closed = async || {
+        let s = appointment::summary(&w.db, w.vehicle, w.appointment, common::today())
+            .await
+            .unwrap();
+        assert!(!s.accepts_work(), "the appointment reopened");
+    };
+    let good = w.good.to_string();
+    let posts: [(&str, Vec<(&str, &str)>); 5] = [
+        ("decision", vec![("option_id", &good), ("reason", "")]),
+        (
+            "ordered",
+            vec![
+                ("seller", "FCP Euro"),
+                ("purchase_date", "2026-11-13"),
+                ("cost", "$74.99"),
+            ],
+        ),
+        ("received", vec![]),
+        ("received/undo", vec![]),
+        ("return", vec![("reason", "Wrong size")]),
+    ];
+    for (action, mut fields) in posts {
+        let path = w.need_path(action);
+        let (_, body) = w.get(&back).await;
+        assert!(
+            body.contains(&format!(r#"action="{path}""#)),
+            "{action} is not offered: {body}"
+        );
+        fields.push(("back", &back));
+
+        let (status, _, body) = w.post(&path, &fields).await;
+
+        assert_eq!(status, StatusCode::SEE_OTHER, "{action}: {body}");
+        still_closed().await;
+    }
+    // The return's to-do goes on the vehicle, because no list shows the
+    // to-dos of a closed appointment.
+    let todos = todo::list(&w.db, w.vehicle, Some(None), false)
+        .await
+        .unwrap();
+    assert_eq!(todos.len(), 1, "{todos:?}");
+}
+
+// Un-ticking a done to-do on a hand-closed appointment reopens it, by design,
+// so the form stays.
+#[tokio::test]
+async fn un_ticking_a_todo_on_a_closed_appointment_reopens_it() {
+    let w = World::new().await;
+    let back = w.page_path();
+    let id = todo::add(
+        &w.db,
+        w.vehicle,
+        NewTodo {
+            title: "Bring wheel locks".into(),
+            appointment_id: Some(w.appointment),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    todo::complete(&w.db, w.vehicle, id, None).await.unwrap();
+    w.close_appointment().await;
+    let undo = format!("/vehicles/{}/todos/{id}/done/undo", w.vehicle);
+    let (_, body) = w.get(&back).await;
+    assert!(body.contains(&format!(r#"action="{undo}""#)), "{body}");
+
+    let (status, location, _) = w.post(&undo, &[("back", &back)]).await;
+
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some(back.as_str()));
+    let s = appointment::summary(&w.db, w.vehicle, w.appointment, common::today())
+        .await
+        .unwrap();
+    assert!(s.accepts_work(), "the appointment stayed closed");
+}
