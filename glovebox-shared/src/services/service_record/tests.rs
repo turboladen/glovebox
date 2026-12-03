@@ -2004,10 +2004,12 @@ async fn reopen_makes_a_performed_recall_open_even_if_the_owner_marked_it_done()
     let db = test_db().await;
     let v = seed_vehicle(&db).await;
     let finding_id = seed_recall(&db, v, "24V999").await;
-    let svc = service_with_recall(&db, v, finding_id).await;
+    // The mark is set before the service names the recall: a recall a
+    // service holds at done stores nothing for a status it already reads.
     recall::set_status(&db, v, finding_id, recall::RecallStatus::Done)
         .await
         .unwrap();
+    let svc = service_with_recall(&db, v, finding_id).await;
 
     let out = delete(&db, v, svc, UNDO).await.unwrap();
 
@@ -2035,6 +2037,105 @@ async fn keep_done_leaves_a_performed_recall_done_with_no_service() {
     assert_eq!(
         recall_status(&db, v).await,
         vec![(recall::ShownRecallStatus::Done, None)]
+    );
+}
+
+#[tokio::test]
+async fn reopen_leaves_a_recall_marked_not_applicable_not_applicable() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let finding_id = seed_recall(&db, v, "24V999").await;
+    recall::set_status(&db, v, finding_id, recall::RecallStatus::NotApplicable)
+        .await
+        .unwrap();
+    let svc = service_with_recall(&db, v, finding_id).await;
+    assert_eq!(
+        recall_status(&db, v).await,
+        vec![(recall::ShownRecallStatus::Done, Some(svc))]
+    );
+
+    let out = delete(&db, v, svc, UNDO).await.unwrap();
+
+    assert_eq!(out.kept_not_applicable_recall_ids, vec![finding_id]);
+    crate::test_support::assert_empty(&out.reopened_recall_ids);
+    crate::test_support::assert_empty(&out.still_done_elsewhere_recall_ids);
+    assert_eq!(
+        recall_status(&db, v).await,
+        vec![(recall::ShownRecallStatus::NotApplicable, None)]
+    );
+}
+
+#[tokio::test]
+async fn keep_done_stores_done_over_a_not_applicable_mark() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let finding_id = seed_recall(&db, v, "24V999").await;
+    recall::set_status(&db, v, finding_id, recall::RecallStatus::NotApplicable)
+        .await
+        .unwrap();
+    let svc = service_with_recall(&db, v, finding_id).await;
+
+    let out = delete(&db, v, svc, Some(CompletedWork::DoneAnotherWay))
+        .await
+        .unwrap();
+
+    assert_eq!(out.kept_done_recall_ids, vec![finding_id]);
+    crate::test_support::assert_empty(&out.kept_not_applicable_recall_ids);
+    assert_eq!(
+        recall_status(&db, v).await,
+        vec![(recall::ShownRecallStatus::Done, None)]
+    );
+}
+
+#[tokio::test]
+async fn a_not_applicable_recall_another_service_performs_stays_done_elsewhere() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let finding_id = seed_recall(&db, v, "24V999").await;
+    recall::set_status(&db, v, finding_id, recall::RecallStatus::NotApplicable)
+        .await
+        .unwrap();
+    let first = service_with_recall(&db, v, finding_id).await;
+    let second = service_with_recall(&db, v, finding_id).await;
+
+    let out = delete(&db, v, first, UNDO).await.unwrap();
+
+    assert_eq!(out.still_done_elsewhere_recall_ids, vec![finding_id]);
+    crate::test_support::assert_empty(&out.kept_not_applicable_recall_ids);
+    crate::test_support::assert_empty(&out.reopened_recall_ids);
+    assert_eq!(
+        recall_status(&db, v).await,
+        vec![(recall::ShownRecallStatus::Done, Some(second))]
+    );
+}
+
+#[tokio::test]
+async fn correcting_a_service_to_drop_a_not_applicable_recall_keeps_the_mark() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let finding_id = seed_recall(&db, v, "24V999").await;
+    recall::set_status(&db, v, finding_id, recall::RecallStatus::NotApplicable)
+        .await
+        .unwrap();
+    let svc = service_with_recall(&db, v, finding_id).await;
+
+    let out = update(
+        &db,
+        v,
+        svc,
+        UpdateServiceRecord {
+            recall_finding_ids: Some(vec![]),
+            completed_work: UNDO,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(out.recalls_kept_not_applicable, vec![finding_id]);
+    assert_eq!(
+        recall_status(&db, v).await,
+        vec![(recall::ShownRecallStatus::NotApplicable, None)]
     );
 }
 

@@ -143,6 +143,12 @@ pub struct ServiceRecordWithLinks {
     /// only by `update`; omitted from JSON when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub released_schedule_item_ids: Vec<i32>,
+    /// Ids of the recalls the owner marked `not_applicable` that read so
+    /// again because a correction left them off this service as work that
+    /// did not happen, in ascending order. Filled only by `update`; omitted
+    /// from JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recalls_kept_not_applicable: Vec<i32>,
     /// Ids of the incidents that stay resolved by this service although a
     /// correction took the job filed from each one off it, because the
     /// invoice names them, in ascending order. Filled only by `update`;
@@ -439,6 +445,7 @@ impl ServiceRecordWithLinks {
             reopened_appointment_ids: Vec::new(),
             unassigned_job_ids: Vec::new(),
             released_schedule_item_ids: Vec::new(),
+            recalls_kept_not_applicable: Vec::new(),
             incidents_kept_resolved: Vec::new(),
             incident_names_ignored: Vec::new(),
             open_incidents: None,
@@ -1387,7 +1394,8 @@ async fn refit_parts(
 }
 
 /// Brings the recalls a service performs in line with a correction: `sent`
-/// is the call's replacement list and `added` the jobs the call completed.
+/// is the call's replacement list and `added` the jobs the call completed. Returns
+/// the released recalls that read `not_applicable` again, in ascending order.
 async fn relink_recalls(
     txn: &impl ConnectionTrait,
     vehicle_id: i32,
@@ -1395,7 +1403,7 @@ async fn relink_recalls(
     plan: &Correction,
     added: &[job::Model],
     sent: Option<Vec<i32>>,
-) -> DomainResult<()> {
+) -> DomainResult<Vec<i32>> {
     // A sent list replaces every recall link, and the service still performs
     // the recall of each job it gains and of each job it keeps whose recall
     // it performed before the call, whether or not the list names it. A kept
@@ -1421,8 +1429,8 @@ async fn relink_recalls(
         None => recall::unlink_from_service(txn, record_id, Some(&removed_recalls)).await?,
     }
     recall::link_service(txn, vehicle_id, &relink, record_id).await?;
-    recall::release_from_service(txn, removed_recalls, plan.choice).await?;
-    Ok(())
+    let released = recall::release_from_service(txn, removed_recalls, plan.choice).await?;
+    Ok(released.kept_not_applicable)
 }
 
 pub async fn update<C: ConnectionTrait + TransactionTrait>(
@@ -1473,7 +1481,7 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     )
     .await?;
 
-    relink_recalls(
+    let kept_not_applicable = relink_recalls(
         &txn,
         vehicle_id,
         record.id,
@@ -1504,6 +1512,7 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         .collect();
     released.sort_unstable();
     updated.released_schedule_item_ids = released;
+    updated.recalls_kept_not_applicable = kept_not_applicable;
     updated.incident_names_ignored = jobs.names_ignored;
     if changes_resolved_work {
         updated.open_incidents = Some(open_incidents(&txn, &updated).await?);
@@ -1790,6 +1799,9 @@ pub struct DeletedService {
     pub still_done_elsewhere_recall_ids: Vec<i32>,
     /// Ids of the recalls stored as `done` after `done_another_way`.
     pub kept_done_recall_ids: Vec<i32>,
+    /// Ids of the recalls the owner marked `not_applicable` that read so
+    /// again after `did_not_happen`.
+    pub kept_not_applicable_recall_ids: Vec<i32>,
     /// Ids of the hand-closed appointments that are open again because a job
     /// the service completed is planned again.
     pub reopened_appointment_ids: Vec<i32>,
@@ -1909,6 +1921,7 @@ pub async fn delete<C: ConnectionTrait + TransactionTrait>(
     let released = recall::release_from_service(&txn, finding_ids, choice).await?;
     outcome.reopened_recall_ids = released.reopened;
     outcome.kept_done_recall_ids = released.kept_done;
+    outcome.kept_not_applicable_recall_ids = released.kept_not_applicable;
     outcome.still_done_elsewhere_recall_ids = released.still_done_elsewhere;
 
     txn.commit().await?;

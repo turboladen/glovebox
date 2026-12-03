@@ -451,6 +451,8 @@ pub(crate) struct ReleasedRecalls {
     pub reopened: Vec<i32>,
     pub kept_done: Vec<i32>,
     pub still_done_elsewhere: Vec<i32>,
+    /// Recalls the owner marked `not_applicable` that read so again.
+    pub kept_not_applicable: Vec<i32>,
 }
 
 /// Applies the owner's choice to recalls a service no longer performs,
@@ -458,6 +460,9 @@ pub(crate) struct ReleasedRecalls {
 /// after [`unlink_from_service`] has removed the service's links to them (and
 /// after any relink): a reopened recall that still reads `done` is one
 /// another service, or this one again, performed.
+///
+/// `DidNotHappen` resets a stored `done` mark to open and leaves a stored
+/// `not_applicable` mark alone. `DoneAnotherWay` stores `done` over any mark.
 pub(crate) async fn release_from_service(
     db: &impl ConnectionTrait,
     finding_ids: Vec<i32>,
@@ -467,35 +472,41 @@ pub(crate) async fn release_from_service(
     if finding_ids.is_empty() {
         return Ok(out);
     }
-    let shown = match choice {
-        super::service_record::CompletedWork::DidNotHappen => RecallStatus::Open,
-        super::service_record::CompletedWork::DoneAnotherWay => RecallStatus::Done,
+    let (shown, keeps_not_applicable) = match choice {
+        super::service_record::CompletedWork::DidNotHappen => (RecallStatus::Open, true),
+        super::service_record::CompletedWork::DoneAnotherWay => (RecallStatus::Done, false),
     };
-    research_finding::Entity::update_many()
+    let mut rewrite = research_finding::Entity::update_many()
         .set(research_finding::ActiveModel {
             status: Set(shown.stored()),
             updated_at: Set(super::now()),
             ..Default::default()
         })
-        .filter(research_finding::Column::Id.is_in(finding_ids.clone()))
-        .exec(db)
-        .await?;
-    if choice == super::service_record::CompletedWork::DoneAnotherWay {
+        .filter(research_finding::Column::Id.is_in(finding_ids.clone()));
+    if keeps_not_applicable {
+        // The owner's ruling that a recall does not apply to the car does
+        // not depend on the invoice, so undoing the invoice leaves it.
+        rewrite = rewrite
+            .filter(research_finding::Column::Status.ne(RecallStatus::NotApplicable.stored()));
+    }
+    rewrite.exec(db).await?;
+    if shown == RecallStatus::Done {
         out.kept_done = finding_ids;
         return Ok(out);
     }
     let findings = research_finding::Entity::find()
-        .filter(research_finding::Column::Id.is_in(finding_ids.clone()))
+        .filter(research_finding::Column::Id.is_in(finding_ids))
+        .order_by_asc(research_finding::Column::Id)
         .all(db)
         .await?;
-    let done: std::collections::HashSet<i32> = with_status(db, findings)
-        .await?
-        .into_iter()
-        .filter(|r| r.status == ShownRecallStatus::Done)
-        .map(|r| r.finding_id)
-        .collect();
-    (out.still_done_elsewhere, out.reopened) =
-        finding_ids.into_iter().partition(|id| done.contains(id));
+    for recall in with_status(db, findings).await? {
+        let bucket = match recall.status {
+            ShownRecallStatus::Done => &mut out.still_done_elsewhere,
+            ShownRecallStatus::NotApplicable => &mut out.kept_not_applicable,
+            ShownRecallStatus::Open | ShownRecallStatus::Planned => &mut out.reopened,
+        };
+        bucket.push(recall.finding_id);
+    }
     Ok(out)
 }
 

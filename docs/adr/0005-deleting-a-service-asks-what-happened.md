@@ -29,7 +29,8 @@ left out of the refusal, because neither answer changes it.
 
 **`did_not_happen` undoes the work.** Jobs return to planned, which reopens a hand-closed
 appointment or takes the job off a cancelled one. Incidents go back to unresolved and recalls to
-open, unless another service also resolved or performed them. An installed part goes back to
+open, unless another service also resolved or performed them. A recall the owner marked not
+applicable reads not applicable again. An installed part goes back to
 purchased with its install details cleared, and a shop-supplied one leaves its need.
 
 **`done_another_way` keeps the work and drops only the invoice.** Jobs stay done and incidents stay
@@ -71,6 +72,11 @@ performed. A correction that removes none of that work needs no answer.
   exists, the delete answers `did_not_happen` and that invoice is recorded, because only a
   recorded service can complete the jobs again and give the schedule items their baseline.
   Either answer removes the deleted service's schedule links.
+- After `did_not_happen`, a recall reads open again unless the owner marked it `not_applicable`.
+  That mark records a decision about the car, not about the invoice, so the release leaves it
+  stored and the recall reads `not_applicable` again (`recalls_kept_not_applicable`, and
+  `recalls_still_done_elsewhere` when another service also performs it). A stored `done` mark is
+  still reset to open. After `done_another_way` the recall is stored `done` over any mark.
 - After `done_another_way`, a job is done with no completing service, the same state as a job set
   to done by hand. A recall it came from therefore reads done.
 - Jobs, parts and recalls each have one release function that takes the answer

@@ -485,7 +485,9 @@ recall tools never touch each other's rows. A finding reads `open`, `planned`, `
 `dismissed` (`finding::ShownFindingStatus`): a mark the owner set wins, then a planned job, then
 a done job with none planned. A status sent back as read stores no mark, and `open` clears a
 mark; `recall::set_status` follows both rules, and refuses every change to a recall a service
-link holds at `done`. A search hit on a recall has the kind `recall`
+link holds at `done`. Releasing a service's recall after `did_not_happen` resets a stored `done`
+mark to open and leaves `not_applicable` stored (`recall::ReleasedRecalls::kept_not_applicable`).
+A search hit on a recall has the kind `recall`
 and one on a finding `research_finding`. Every read shows the job filed from it and the service that
 completed that job. `finding::delete` keeps the jobs, clears their link and names them, and
 deletes a report left with no finding. `whats_coming` lists in `open_findings` the findings that
