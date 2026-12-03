@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use chrono::NaiveDate;
 use glovebox_shared::{
     entities::{
         job_need::Approach,
@@ -32,6 +33,7 @@ use glovebox_shared::{
         trim_to_none,
         vehicle_detail::VehicleDetail,
         waiting::{Waiting, booked_note},
+        wear::{WearOutlook, WearReading},
         work_item::WorkItemRef,
         work_sheet::{SheetLine, WorkSheet},
     },
@@ -1407,6 +1409,8 @@ pub struct ServicePageView {
     pub recalls: Vec<ServiceRecallRow>,
     pub resolved: Vec<ServiceIncidentRow>,
     pub noticed: Vec<ServiceIncidentRow>,
+    /// The wear readings the service took, in the order they were recorded.
+    pub wear: Vec<WearReadingRow>,
 }
 
 // Who paid, as a line or the head prints it. The owner reads "You", as in
@@ -1504,6 +1508,7 @@ impl From<&ServiceDetail> for ServicePageView {
                 .collect(),
             resolved: incidents(&s.resolved_incidents),
             noticed: incidents(&s.noticed_incidents),
+            wear: s.wear_readings.iter().map(Into::into).collect(),
         }
     }
 }
@@ -1680,6 +1685,75 @@ impl MilestoneView {
     }
 }
 
+/// One series of wear readings, as the home page's wear panel prints it.
+pub struct WearRow {
+    pub name: String,
+    pub status: Tag,
+    /// The newest reading with its day.
+    pub latest: String,
+    /// None when no limit is known.
+    pub limit: Option<String>,
+    /// How far the limit is, none when the series is not projected.
+    pub how_far: Option<String>,
+    pub due_on: Option<String>,
+    /// Why the series is not projected, when it is not.
+    pub note: Option<String>,
+}
+
+impl WearRow {
+    /// The row for outlook `o` on the page's day `today`.
+    pub fn of(o: &WearOutlook, today: NaiveDate) -> Self {
+        // A series that is not judged is neither due nor fine, so its pill
+        // says only that.
+        let status = if o.is_judged() {
+            Tag::of(o.status)
+        } else {
+            Tag {
+                kind: PillKind::Plain.class(),
+                text: "Not judged".to_owned(),
+            }
+        };
+        Self {
+            name: o.name(),
+            status,
+            latest: o.latest_text(),
+            limit: o.limit_text(),
+            how_far: o.miles_left_text(),
+            due_on: o.due_on_from(today).map(date_label),
+            note: o.note.clone(),
+        }
+    }
+}
+
+/// One wear reading on a vehicle's page.
+pub struct WearReadingRow {
+    pub name: String,
+    pub reading: String,
+    /// The minimum the shop stated beside the reading.
+    pub limit: Option<String>,
+    /// The path of the page of the service that took the reading.
+    pub service_href: Option<String>,
+    pub odometer: Option<String>,
+    pub date: String,
+    pub notes: Option<String>,
+}
+
+impl From<&WearReading> for WearReadingRow {
+    fn from(r: &WearReading) -> Self {
+        Self {
+            name: r.name(),
+            reading: r.reading.text(),
+            limit: r.limit.map(glovebox_shared::units::Measure::text),
+            service_href: r
+                .service_id
+                .map(|id| crate::pages::service_path(r.vehicle_id, id)),
+            odometer: r.odometer.map(|miles| reminders::judged_at(miles, false)),
+            date: date_label(r.measured_on),
+            notes: r.notes.clone(),
+        }
+    }
+}
+
 /// The head and the rows of a vehicle's page.
 pub struct VehiclePageView {
     pub name: String,
@@ -1704,6 +1778,8 @@ pub struct VehiclePageView {
     /// Empty for a vehicle with no service and no part.
     pub costs: Vec<CostRow>,
     pub activity: Vec<ActivityRow>,
+    /// Every wear reading, newest first.
+    pub wear: Vec<WearReadingRow>,
 }
 
 fn cost_rows(d: &VehicleDetail) -> Vec<CostRow> {
@@ -1763,6 +1839,7 @@ impl From<&VehicleDetail> for VehiclePageView {
             history_href: crate::pages::history_path(v.id),
             costs: cost_rows(d),
             activity: d.recent_activity.iter().map(Into::into).collect(),
+            wear: d.wear_readings.iter().map(Into::into).collect(),
         }
     }
 }

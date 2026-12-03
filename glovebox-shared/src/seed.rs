@@ -13,6 +13,10 @@ use crate::{
         part::Supplier,
         service_record::{Payer, Performer},
         service_record_line_item::WorkKind,
+        wear_reading::{
+            Axle, LengthUnit, WearComponent,
+            WearComponent::{BrakePads, BrakeRotors, TireTread},
+        },
     },
     error::{DomainError, DomainResult},
     inputs::{
@@ -26,12 +30,14 @@ use crate::{
         shop::{NewShop, ShopChoice},
         todo::NewTodo,
         vehicle::NewVehicle,
+        wear::NewWearReading,
         work_item::NewWorkItem,
     },
     services::{
         appointment, incident, mileage, model_template, need, nhtsa::RecallInfo, part, research,
-        schedule, service_record, shop, todo, vehicle, work_item,
+        schedule, service_record, shop, todo, vehicle, wear, work_item,
     },
+    units::Measure,
 };
 
 /// How many rows of each kind [`demo`] created.
@@ -56,17 +62,17 @@ pub struct SeedSummary {
 /// Fills an empty non-live database with made-up data: one vehicle with a
 /// year of odometer readings, one appointment with four jobs, two
 /// unscheduled jobs, needs in all six stages, two services, incidents that
-/// are open and resolved, a note and an open recall. Every date counts from
-/// `today`, and no part of the demo reads the clock, so two runs given the
-/// same day write the same records. Everything is written in one transaction
-/// through the same services the tools use, so a failure leaves the database
-/// empty. The caller is responsible for never pointing this at the live
+/// are open and resolved, a note, an open recall and a year of brake and
+/// tire wear readings. Every date is counted from `today`, so two runs given
+/// the same day write the same records. Everything is written in one
+/// transaction through the same services the tools use, which refuse a day
+/// after the machine's day, so a failure leaves the database empty. The caller is responsible for never pointing this at the live
 /// database.
 ///
 /// # Errors
 ///
-/// `BadRequest` when any vehicle exists. `Invalid` when `today` is after the
-/// current day, because an odometer reading dated ahead is refused.
+/// `BadRequest` when any vehicle exists. `Invalid` when a day the demo writes,
+/// counted from `today`, falls after the machine's day.
 pub async fn demo<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     today: chrono::NaiveDate,
@@ -281,6 +287,7 @@ async fn build(
     };
     price_schedule(db, v).await?;
     readings(db, &at).await?;
+    gauged_by_hand(db, &at).await?;
     shop_service(db, &at, shop).await?;
     brakes(db, &at).await?;
     oil_change(db, &at).await?;
@@ -372,8 +379,59 @@ async fn readings(db: &(impl ConnectionTrait + TransactionTrait), at: &Visit) ->
     Ok(())
 }
 
+const MM: LengthUnit = LengthUnit::Millimeter;
+const IN32: LengthUnit = LengthUnit::ThirtySecondInch;
+
+// A reading with no day or odometer of its own: a service gives it the
+// service's, and `gauged_by_hand` sets them.
+fn gauge(component: WearComponent, axle: Axle, value: f64, unit: LengthUnit) -> NewWearReading {
+    NewWearReading {
+        component,
+        axle,
+        reading: Measure::new(value, unit),
+        limit: None,
+        measured_on: None,
+        odometer: None,
+        service_id: None,
+        notes: None,
+    }
+}
+
+fn with_limit(reading: NewWearReading, value: f64, unit: LengthUnit) -> NewWearReading {
+    NewWearReading {
+        limit: Some(Measure::new(value, unit)),
+        ..reading
+    }
+}
+
+// The owner gauged the pads and the tread on the day of the first logged
+// reading. With the two services' readings, the front pads are projected to
+// reach the shop's 3 mm within the warning, the rear pads and the tires are
+// not due, and the front rotors, one reading with no stated limit, show the
+// note that says why they are not projected.
+async fn gauged_by_hand(
+    db: &(impl ConnectionTrait + TransactionTrait),
+    at: &Visit,
+) -> DomainResult<()> {
+    for reading in [
+        gauge(BrakePads, Axle::Front, 9.0, MM),
+        gauge(BrakePads, Axle::Rear, 7.5, MM),
+        gauge(TireTread, Axle::Front, 8.0, IN32),
+        gauge(TireTread, Axle::Rear, 9.0, IN32),
+    ] {
+        let by_hand = NewWearReading {
+            measured_on: Some(at.days_ago(330)),
+            odometer: Some(55_600),
+            ..reading
+        };
+        wear::create(db, at.vehicle, by_hand).await?;
+    }
+    Ok(())
+}
+
 // An invoice from the demo shop with lines of three kinds, one of them paid
-// by the manufacturer, which resolves an incident reported before it.
+// by the manufacturer, which resolves an incident reported before it. The
+// shop measured the brakes and the tires.
 async fn shop_service(
     db: &(impl ConnectionTrait + TransactionTrait),
     at: &Visit,
@@ -427,6 +485,13 @@ async fn shop_service(
                 ),
             ]),
             resolved_incident_ids: Some(vec![smell.incident.id]),
+            wear_readings: Some(vec![
+                with_limit(gauge(BrakePads, Axle::Front, 6.5, MM), 3.0, MM),
+                with_limit(gauge(BrakePads, Axle::Rear, 7.0, MM), 3.0, MM),
+                gauge(BrakeRotors, Axle::Front, 24.6, MM),
+                gauge(TireTread, Axle::Front, 7.0, IN32),
+                gauge(TireTread, Axle::Rear, 8.0, IN32),
+            ]),
             ..Default::default()
         },
     )
@@ -746,6 +811,10 @@ async fn oil_change(
             description: Some("Oil and filter change".into()),
             part_ids: filter_part.map(|id| vec![id]),
             work_item_ids: Some(vec![oil]),
+            wear_readings: Some(vec![
+                gauge(BrakePads, Axle::Front, 4.0, MM),
+                gauge(BrakePads, Axle::Rear, 6.5, MM),
+            ]),
             ..Default::default()
         },
     )
@@ -891,7 +960,7 @@ mod tests {
         error::DomainError,
         services::{
             appointment, checklist, need::Stage, reminders::DueStatus, service_detail,
-            vehicle_detail, waiting,
+            vehicle_detail, waiting, wear::WearOutlook,
         },
         test_support::{VehicleFixture, test_db},
     };
@@ -976,6 +1045,47 @@ mod tests {
         );
         crate::test_support::assert_empty(&m.other_items);
         assert_eq!(names(&m.done_recently), ["Oil & Filter Change"]);
+    }
+
+    // The front pads are projected and due soon, and the front rotors, which
+    // are not judged, come last with the note that says why.
+    #[tokio::test]
+    async fn demo_seed_projects_a_brake_series_and_notes_one_it_cannot() {
+        let db = test_db().await;
+        seeded_vehicle(&db).await;
+
+        let homes = checklist::home(&db, day()).await.unwrap();
+
+        let wear = &homes[0].wear;
+        let names: Vec<String> = wear.iter().map(WearOutlook::name).collect();
+        assert_eq!(
+            names,
+            [
+                "Front brake pads",
+                "Rear brake pads",
+                "Tires",
+                "Front brake rotors"
+            ]
+        );
+        assert_eq!(wear[0].status, DueStatus::DueSoon);
+        assert!(wear[0].miles_left.is_some_and(|m| (0..1_000).contains(&m)));
+        assert_eq!(wear[0].limit_text().as_deref(), Some("3 mm"));
+        assert_eq!(wear[1].status, DueStatus::NotDue);
+        assert!(wear[1].due_on.is_some());
+        assert_eq!(wear[2].limit_text().as_deref(), Some("2/32 in (default)"));
+        assert_eq!(wear[2].status, DueStatus::NotDue);
+        assert!(!wear[3].is_judged());
+        assert!(
+            wear[3]
+                .note
+                .as_deref()
+                .is_some_and(|n| n.starts_with("No limit is known"))
+        );
+
+        let detail = vehicle_detail::get(&db, homes[0].vehicle.id, day())
+            .await
+            .unwrap();
+        assert_eq!(detail.wear_readings.len(), 11);
     }
 
     #[tokio::test]

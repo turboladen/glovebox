@@ -110,6 +110,26 @@
   </section>
   {% endif %}
 
+  {% if !hv.wear.is_empty() %}
+  <section class="sheet">
+    <div class="sheet-head"><h3>Brake and tire wear</h3></div>
+    <div class="cols cols--wait" aria-hidden="true"><span>Series</span><span>Status</span><span>Latest reading</span><span>Limit</span><span>How far</span><span>Due on</span></div>
+    <ul class="needs">
+      {% for w in hv.wear %}
+      <li class="row row--wait">
+        <span class="key">{{ w.name }}</span>
+        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ w.status.kind }}">{{ w.status.text }}</span></span>
+        <span data-l="Latest reading"><span class="vh">Latest reading </span>{{ w.latest }}</span>
+        <span data-l="Limit"><span class="vh">Limit </span>{% if let Some(l) = w.limit %}{{ l }}{% else %}<span class="empty">Not known</span>{% endif %}</span>
+        <span data-l="How far">{% if let Some(m) = w.how_far %}<span class="vh">How far </span>{{ m }}{% endif %}</span>
+        <span data-l="Due on">{% if let Some(d) = w.due_on %}<span class="vh">Due on </span>{{ d }}{% endif %}</span>
+        {% if let Some(n) = w.note %}<span class="memo"><span class="line">{{ n }}</span></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
   {% if let Some(o) = hv.outlook %}
   <section class="sheet">
     <div class="sheet-head"><h3>Budget and latest activity</h3><a class="aside" href="{{ o.vehicle_href }}">All costs and activity</a></div>

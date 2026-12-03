@@ -44,6 +44,17 @@ after the waiting lists, because it is reference and asks nothing of the owner, 
 appointments, so that the appointments and the to-dos, which hold the page's forms, stay
 together at the end. A vehicle with nothing to forecast and no records shows no panel.
 
+**The wear outlook follows the milestone (2026-12-02).** After the milestone panel and before
+the forecast, a read-only "Brake and tire wear" panel prints one row per series of
+`wear::outlook`, most urgent first: the series' name, a status pill, the latest reading with its
+day, the limit (marked "(default)" when no shop stated one), how far the limit is and the
+projected day, which is left out once it has passed (`WearOutlook::due_on_from`), because how
+far over the limit says how late it is. A series that is neither projected nor at its limit
+(`WearOutlook::is_judged`) reads "Not judged", prints the outlook's `note` beneath it and comes
+after every judged series, because it says nothing about urgency. It sits beside the milestone
+because both say what the car will need next, and a vehicle whose outlook has no series shows no
+panel. The vehicle's page lists every reading, newest day first.
+
 ## Alternatives
 
 - **Let the owner tick items and create an appointment on the page.** A due maintenance item

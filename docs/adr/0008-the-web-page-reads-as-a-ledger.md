@@ -93,8 +93,9 @@ appointment's head. The VIN and the plate use the part-number style, because eac
 and digits. The odometer is the last logged reading with its day, "No reading" in gray when
 there is none, and the projected mileage is a separate value labeled "Estimated today" that
 carries the word "estimated". An archived vehicle shows "Archived" as a labeled value and adds no
-pill kind. The costs and the recent activity are two panels that reuse the home page's waiting
-columns, with amounts right aligned as prices, and a panel with no rows is left out. An odometer
+pill kind. The costs, the recent activity and the wear readings are panels that reuse the home
+page's waiting columns, with amounts right aligned as prices, and a panel with no rows is left
+out. An odometer
 reading's row shows its notes, or "No note" in gray, because its kind and odometer columns
 already state the reading. The monthly
 breakdown of the cost summary stays in Claude Desktop, because a row per month would bury the
@@ -107,6 +108,12 @@ amounts as prices, and "At least" before a total that leaves out an unpriced ite
 records reuse the vehicle page's activity rows and the waiting columns. The link to the
 vehicle's page is underlined text at the end of the panel's head, because it is a minor
 control. The panel adds no stylesheet rule and holds no forms.
+
+**The wear panels follow the same rules (2026-12-02).** The home page's "Brake and tire wear"
+panel and the wear readings on a vehicle's and a service's page reuse the waiting columns and
+hold no forms. A series' status is a due pill, and a series that is not judged shows the plain
+pill "Not judged", because it is neither due nor fine; the note beneath it says why. A limit
+nobody stated reads "Not known" in gray. The panels add no stylesheet rule and no pill kind.
 
 **A vehicle's printable history departs from the ledger as the work sheet does (2026-11-24).**
 ADR 0009 sets that look and ADR 0025 sets the content. On screen and on paper the history is

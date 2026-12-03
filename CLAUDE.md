@@ -134,16 +134,18 @@ functions.
 `work_item`, `appointment`, `need`, `todo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
 ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcoming` (the
 `whats_coming` answer: reminders, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
-`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary and its recent activity, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), and `checklist` (the checklist for an appointment, an
+`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary, its recent activity and its wear readings, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), and `checklist` (the checklist for an appointment, an
 unscheduled job or one job, the past decisions across vehicles, and the home page's rows; the MCP
 tools and the web page both render it), and `waiting` (what is not yet on an appointment: due
 maintenance, planned jobs, open recalls and open incidents, for the home page). `whats_coming` lists each open appointment.
 `seed::demo` fills an empty database with made-up data that exercises every need stage and every
 section of the pages: a purchase date and a year of odometer readings (so reminders are a mix and
 the mileage is an estimate), a shop invoice with a covered line, open and resolved incidents, a
-note and an open recall. `seed::demo(db, today)` counts every date from the day it is given and
-never reads the clock (`need::decide_on` and `need::return_part_on` take the day too), so the CLI
-passes `services::today()` and a web test passes `common::today()`.
+note, an open recall and a year of brake and tire wear readings. `seed::demo(db, today)` counts
+every date from the day it is given (`need::decide_on` and `need::return_part_on` take the day
+too), so the CLI passes `services::today()` and a web test passes `common::today()`. A write
+whose day, counted from `today`, falls after the machine's day is refused, as it is for any
+caller.
 `vin_decode` and `nhtsa` make the only network calls, through one shared client
 (`nhtsa::get`). A recall lookup drops the model's last word until NHTSA lists the name, within
 one time budget for the whole lookup, and `check_recalls` names a broader line it asked about in
@@ -562,9 +564,13 @@ A page is a view of the shared library, and a future page follows the same rules
   (`budget::BudgetForecast`, a floor while `unestimated_note` names unpriced items) and the three
   latest records, and a car with neither shows no panel. Before it, the next milestone's panel lists
   the items due by it and the factory items done recently, and a car with none shows no panel.
+  Between the two, a read-only wear panel prints one row per series of `wear::outlook` (status,
+  latest reading, limit, how far, due day, and the `note` when the series is not judged,
+  `WearOutlook::is_judged`), and a car whose outlook has no series shows none.
   `checklist::home` reads each vehicle's reminders and planned jobs once and judges the waiting
   lists, the milestone and the forecast from them (`waiting::from_parts`,
-  `milestone::from_reminders`, `budget::forecast_from`). `docs/adr/0002-home-page-shows-waiting-work.md`
+  `milestone::from_reminders`, `budget::forecast_from`); the wear outlook reads the readings and
+  takes only the estimated mileage and the daily rate from the reminders. `docs/adr/0002-home-page-shows-waiting-work.md`
   records why.
 - **The work sheet** (`/vehicles/{vid}/appointments/{id}/print`, `work_sheet::for_appointment`)
   opens with the car: its name, the shop and the date, then the year, make, model and trim on
@@ -587,7 +593,8 @@ A page is a view of the shared library, and a future page follows the same rules
 - **A service's page is read-only** (`/vehicles/{vid}/services/{id}` from `service_detail::get`,
   which wraps the read `get_service` returns). It heads with the date, shop, odometer, invoice
   reference and totals, then lists the lines, the jobs completed, the quotes, the parts installed
-  (a kit's items beneath), the schedule items, the recalls and the incidents, and leaves out a
+  (a kit's items beneath), the schedule items, the recalls, the incidents and the wear readings
+  it took, and leaves out a
   section that is empty. Its lists reuse the home page's waiting columns (`row--wait`). A shop
   page's service row links to it, as does the page of a job it completed
   (`JobView::completed_by`), and a service is corrected only through Claude Desktop.
@@ -596,7 +603,7 @@ A page is a view of the shared library, and a future page follows the same rules
   labeled as an estimate. Then come the cost summary (`costs::summary`) and the latest 20 records
   (`activity::recent`), each service linking to its page; a section with nothing in it is left
   out. An odometer reading's row prints its notes (`ActivityItem::reading_notes`, which is not
-  serialized) or a gray "No note". An archived vehicle's page says so, shows its sale and projects no mileage. The home page
+  serialized) or a gray "No note". Its last section lists every wear reading, newest day first and a day's readings in the order recorded. An archived vehicle's page says so, shows its sale and projects no mileage. The home page
   links each vehicle's name to it, as does the name on a service, job or appointment page
   (`view::VehicleLink`).
 - **A vehicle's service history prints plain** (`/vehicles/{vid}/history` from

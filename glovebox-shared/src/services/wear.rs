@@ -60,6 +60,33 @@ impl From<wear_reading::Model> for WearReading {
     }
 }
 
+impl WearReading {
+    /// The part the reading measured, such as `Front brake pads` or
+    /// `Rear tires`.
+    pub fn name(&self) -> String {
+        name(self.component, Some(self.axle))
+    }
+}
+
+/// Names a component on an axle, such as `Front brake pads`, or the tires as
+/// one set (`Tires`) when no axle is given.
+pub fn name(component: WearComponent, axle: Option<Axle>) -> String {
+    let part = match component {
+        WearComponent::BrakePads => "brake pads",
+        WearComponent::BrakeRotors => "brake rotors",
+        WearComponent::TireTread => "tires",
+    };
+    match axle {
+        Some(Axle::Front) => format!("Front {part}"),
+        Some(Axle::Rear) => format!("Rear {part}"),
+        None => {
+            let mut name = part.to_owned();
+            name[..1].make_ascii_uppercase();
+            name
+        }
+    }
+}
+
 fn not_found(id: i32) -> DomainError {
     DomainError::NotFound(format!("Wear reading {id} not found"))
 }
@@ -449,10 +476,58 @@ pub struct WearOutlook {
     pub note: Option<String>,
 }
 
+impl WearOutlook {
+    /// The series, such as `Front brake pads` or `Tires`.
+    pub fn name(&self) -> String {
+        name(self.component, self.axle)
+    }
+
+    /// The newest reading with its day, such as `4 mm on 2026-11-01`.
+    pub fn latest_text(&self) -> String {
+        format!(
+            "{} on {}",
+            self.latest.text(),
+            super::date_label(self.latest_on)
+        )
+    }
+
+    /// The limit the series is judged against, such as `3 mm`, or
+    /// `3 mm (default)` when no shop stated one. None when no limit is known.
+    pub fn limit_text(&self) -> Option<String> {
+        let limit = self.limit?.text();
+        Some(match self.limit_source {
+            Some(LimitSource::Default) => format!("{limit} (default)"),
+            Some(LimitSource::Shop) | None => limit,
+        })
+    }
+
+    /// Whether the series is judged: it has a projection, or its newest
+    /// reading has reached the limit. A series that is not judged carries a
+    /// `note` that says why.
+    pub fn is_judged(&self) -> bool {
+        self.miles_left.is_some() || self.status != DueStatus::NotDue
+    }
+
+    /// The projected day to show as due, or none when the series is not
+    /// projected or the day is before `today`, when the miles over the limit
+    /// say how late it is.
+    pub fn due_on_from(&self, today: NaiveDate) -> Option<NaiveDate> {
+        self.due_on.filter(|day| *day >= today)
+    }
+
+    /// How far the limit is, such as `in 700 mi` or `300 mi over`, or none
+    /// when the series is not projected.
+    pub fn miles_left_text(&self) -> Option<String> {
+        self.miles_left
+            .map(|left| reminders::how_far(Some(left), None))
+    }
+}
+
 /// The fewest readings a series needs before it is projected.
 const MIN_READINGS_FOR_RATE: usize = 2;
 
-/// The outlook of each series of the vehicle's readings, most urgent first,
+/// The outlook of each series of the vehicle's readings, most urgent first
+/// and the series that are not judged last,
 /// as of `today` and the estimated mileage `reminders` holds. A reading dated
 /// after `today` is left out, and so is a series whose every reading is
 /// dated on or before the install of a part tagged for it: the part it
@@ -565,7 +640,9 @@ fn outlook_from(
             )
         })
         .collect();
-    out.sort_by_key(|o| o.status.urgency_rank());
+    // A series that is not judged says nothing about urgency, so it follows
+    // every judged one.
+    out.sort_by_key(|o| (o.status.urgency_rank(), !o.is_judged()));
     out
 }
 
@@ -712,6 +789,8 @@ fn judge_series(
     };
     let left = f64::from(latest_odometer) + from_latest - f64::from(estimated_mileage);
     if !left.is_finite() || left.abs() > f64::from(i32::MAX) {
+        outlook.note =
+            Some("The readings show too little wear to project when the limit is reached".into());
         return Some(outlook);
     }
     let left = left.round() as i32;
