@@ -474,3 +474,174 @@ async fn add_schedule_item_defaults_the_warning_window() {
     assert_eq!(added["warning_miles"], 1000, "got: {added}");
     assert_eq!(added["warning_days"], 30, "got: {added}");
 }
+
+#[tokio::test]
+async fn an_interval_change_and_its_reason_come_back_in_list_schedule() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let added = t
+        .call(
+            "add_schedule_item",
+            json!({ "vehicle_id": v.id, "name": "Oil change", "interval_miles": 10000 }),
+        )
+        .await;
+
+    let err = t
+        .call_err(
+            "update_schedule_item",
+            json!({
+                "vehicle_id": v.id,
+                "schedule_item_id": added["id"],
+                "notes": "synthetic",
+                "reason": "Stage 1 tune"
+            }),
+        )
+        .await;
+    assert!(err.starts_with("reason:"), "got: {err}");
+
+    t.call(
+        "update_schedule_item",
+        json!({
+            "vehicle_id": v.id,
+            "schedule_item_id": added["id"],
+            "interval_miles": 5000,
+            "reason": "Stage 1 tune"
+        }),
+    )
+    .await;
+    let listed = t.call("list_schedule", json!({ "vehicle_id": v.id })).await;
+    let changes = &listed[0]["interval_changes"];
+    assert_eq!(changes.as_array().map(Vec::len), Some(1), "{listed}");
+    assert_eq!(changes[0]["old_interval_miles"], 10000);
+    assert_eq!(changes[0]["new_interval_miles"], 5000);
+    assert_eq!(changes[0]["reason"], "Stage 1 tune");
+    assert_eq!(
+        changes[0]["changed_on"],
+        glovebox_shared::services::today().to_string()
+    );
+    assert_eq!(
+        listed[0]["effective_item"]["notes"],
+        serde_json::Value::Null
+    );
+}
+
+#[tokio::test]
+async fn a_stated_due_date_reaches_whats_coming_and_null_clears_it() {
+    let t = connect().await;
+    let v = vehicle::create(
+        &t.db,
+        NewVehicle {
+            purchase_date: Some(glovebox_shared::test_support::date("2020-01-01")),
+            ..new_vehicle("Daily")
+        },
+    )
+    .await
+    .unwrap();
+    let due = glovebox_shared::services::today()
+        .iter_days()
+        .nth(90)
+        .unwrap();
+    let added = t
+        .call(
+            "add_schedule_item",
+            json!({
+                "vehicle_id": v.id,
+                "name": "Registration",
+                "interval_months": 12,
+                "next_due_on": due.to_string()
+            }),
+        )
+        .await;
+    let today = glovebox_shared::services::today().to_string();
+    assert_eq!(added["next_due_on"], due.to_string());
+    assert_eq!(added["next_due_stated_on"], today);
+    let listed = t.call("list_schedule", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(listed[0]["effective_item"]["next_due_on"], due.to_string());
+    assert_eq!(listed[0]["effective_item"]["next_due_stated_on"], today);
+
+    let coming = t.call("whats_coming", json!({ "vehicle_id": v.id })).await;
+    let r = reminder(&coming, "Registration");
+    assert_eq!(r["due_at_date"], due.to_string());
+    assert_eq!(r["stated_due_on"], due.to_string());
+    assert_eq!(r["baseline"], "purchase");
+    assert_eq!(r["status"], "ok");
+
+    let cleared = t
+        .call(
+            "update_schedule_item",
+            json!({ "vehicle_id": v.id, "schedule_item_id": added["id"], "next_due_on": null }),
+        )
+        .await;
+    assert_eq!(cleared["next_due_on"], serde_json::Value::Null);
+    assert_eq!(cleared["next_due_stated_on"], serde_json::Value::Null);
+    let coming = t.call("whats_coming", json!({ "vehicle_id": v.id })).await;
+    let r = reminder(&coming, "Registration");
+    assert_eq!(r["baseline"], "purchase");
+    assert!(r.get("stated_due_on").is_none(), "{r}");
+}
+
+#[tokio::test]
+async fn the_renewal_flag_round_trips_and_is_listed() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let added = t
+        .call(
+            "add_schedule_item",
+            json!({
+                "vehicle_id": v.id,
+                "name": "Registration",
+                "interval_months": 12,
+                "renewal": true
+            }),
+        )
+        .await;
+    assert_eq!(added["is_renewal"], true);
+    let listed = t.call("list_schedule", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(listed[0]["effective_item"]["is_renewal"], true);
+
+    let cleared = t
+        .call(
+            "update_schedule_item",
+            json!({ "vehicle_id": v.id, "schedule_item_id": added["id"], "renewal": false }),
+        )
+        .await;
+    assert_eq!(cleared["is_renewal"], false);
+    let plain = t
+        .call(
+            "add_schedule_item",
+            json!({ "vehicle_id": v.id, "name": "Smog check", "interval_months": 24 }),
+        )
+        .await;
+    assert_eq!(plain["is_renewal"], false);
+}
+
+#[tokio::test]
+async fn a_bad_due_date_is_a_tool_error_naming_the_argument() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let err = t
+        .call_err(
+            "add_schedule_item",
+            json!({ "vehicle_id": v.id, "name": "Registration", "next_due_on": "March 31" }),
+        )
+        .await;
+    assert!(err.starts_with("next_due_on:"), "got: {err}");
+
+    let added = t
+        .call(
+            "add_schedule_item",
+            json!({ "vehicle_id": v.id, "name": "Registration", "interval_months": 12 }),
+        )
+        .await;
+    let err = t
+        .call_err(
+            "update_schedule_item",
+            json!({
+                "vehicle_id": v.id,
+                "schedule_item_id": added["id"],
+                "next_due_on": "2027-02-30"
+            }),
+        )
+        .await;
+    assert!(err.starts_with("next_due_on:"), "got: {err}");
+}

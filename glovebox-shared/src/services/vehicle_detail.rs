@@ -13,7 +13,9 @@ use crate::{
         activity::{self, ActivityItem},
         appointment::{self, AppointmentSummary},
         costs::{self, CostSummary},
-        milestone, reminders, vehicle as vehicle_svc,
+        milestone, reminders,
+        schedule::{self, IntervalChange},
+        vehicle as vehicle_svc,
         wear::{self, WearReading},
     },
 };
@@ -52,6 +54,9 @@ pub struct VehicleDetail {
     /// has passed it, else the last multiple it has passed. Empty with no
     /// recorded reading.
     pub passed_marks: Vec<i32>,
+    /// Every change to the interval of one of the vehicle's own schedule
+    /// items, newest first.
+    pub interval_changes: Vec<IntervalChange>,
 }
 
 impl VehicleDetail {
@@ -86,11 +91,11 @@ impl VehicleDetail {
 }
 
 /// Reads vehicle `vehicle_id` with its odometer as of `today`, its cost
-/// summary, its recent activity, its wear readings, its appointments and the
-/// milestones it has passed that its records can speak to. An archived
-/// vehicle projects no
-/// mileage, and it has reached the larger of its sale mileage (else its
-/// purchase mileage) and its highest recorded reading.
+/// summary, its recent activity, its wear readings, its appointments, its
+/// schedule's interval changes and the milestones it has passed that its
+/// records can speak to. An archived vehicle projects no mileage, and it has
+/// reached the larger of its sale mileage (else its purchase mileage) and its
+/// highest recorded reading.
 ///
 /// # Errors
 /// `NotFound` for a vehicle that does not exist.
@@ -127,6 +132,7 @@ pub async fn get(
         wear_readings,
         appointments: appointment::history(db, vehicle_id, today).await?,
         passed_marks: milestone::passed_marks_of(db, &vehicle, projected, today).await?,
+        interval_changes: schedule::interval_changes_for_vehicle(db, vehicle_id).await?,
         vehicle,
     })
 }

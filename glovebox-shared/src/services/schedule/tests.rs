@@ -44,6 +44,9 @@ async fn create_requires_exactly_one_owner() {
             is_factory_recommended: None,
             labor_categories: None,
             est_cost_cents: None,
+            next_due_on: None,
+            is_renewal: false,
+            reason: None,
         },
     )
     .await
@@ -137,6 +140,7 @@ async fn explicit_warning_values_are_kept_and_clearing_restores_the_default() {
             warning_days: Some(None),
             ..Default::default()
         },
+        day("2026-11-20"),
     )
     .await
     .unwrap();
@@ -167,6 +171,9 @@ async fn create_then_get_and_update() {
             is_factory_recommended: None,
             labor_categories: None,
             est_cost_cents: None,
+            next_due_on: None,
+            is_renewal: false,
+            reason: None,
         },
     )
     .await
@@ -183,6 +190,7 @@ async fn create_then_get_and_update() {
             enabled: Some(false),
             ..Default::default()
         },
+        day("2026-11-20"),
     )
     .await
     .unwrap();
@@ -213,6 +221,9 @@ async fn resolve_applies_vehicle_layer_and_hides_disabled() {
             is_factory_recommended: None,
             labor_categories: None,
             est_cost_cents: None,
+            next_due_on: None,
+            is_renewal: false,
+            reason: None,
         },
     )
     .await
@@ -236,6 +247,9 @@ async fn resolve_applies_vehicle_layer_and_hides_disabled() {
             is_factory_recommended: None,
             labor_categories: None,
             est_cost_cents: None,
+            next_due_on: None,
+            is_renewal: false,
+            reason: None,
         },
     )
     .await
@@ -265,6 +279,9 @@ fn item_named(name: &str) -> NewScheduleItem {
         is_factory_recommended: None,
         labor_categories: None,
         est_cost_cents: None,
+        next_due_on: None,
+        is_renewal: false,
+        reason: None,
     }
 }
 
@@ -1553,4 +1570,810 @@ async fn racing_restores_of_one_item_all_succeed() {
     })
     .await;
     assert!(results.iter().all(Result::is_ok), "{results:?}");
+}
+
+// The interval changes stored for any item, oldest first.
+async fn all_changes(db: &impl ConnectionTrait) -> Vec<schedule_interval_change::Model> {
+    schedule_interval_change::Entity::find()
+        .order_by_asc(schedule_interval_change::Column::Id)
+        .all(db)
+        .await
+        .unwrap()
+}
+
+fn day(literal: &str) -> chrono::NaiveDate {
+    crate::test_support::date(literal)
+}
+
+#[test]
+fn interval_label_names_each_interval_and_joins_both() {
+    assert_eq!(
+        interval_label(Some(5000), Some(6)),
+        "every 5,000 mi or 6 months"
+    );
+    assert_eq!(interval_label(Some(10_000), None), "every 10,000 mi");
+    assert_eq!(interval_label(None, Some(1)), "every 1 month");
+    assert_eq!(interval_label(None, Some(24)), "every 24 months");
+    assert_eq!(interval_label(None, None), "no interval");
+}
+
+#[tokio::test]
+async fn an_interval_change_is_kept_with_its_day_and_reason() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db, None).await;
+    let oil = create(
+        &db,
+        NewScheduleItem {
+            vehicle_id: Some(vid),
+            interval_months: Some(12),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+
+    let updated = update_for_vehicle_on(
+        &db,
+        vid,
+        oil.id,
+        UpdateScheduleItem {
+            interval_miles: Some(Some(3000)),
+            reason: Some("  Stage 1 tune  ".into()),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.interval_miles, Some(3000));
+
+    let changes = all_changes(&db).await;
+    assert_eq!(changes.len(), 1);
+    let c = &changes[0];
+    assert_eq!(c.schedule_item_id, oil.id);
+    assert_eq!(c.changed_on, day("2026-11-20"));
+    assert_eq!(
+        (c.old_interval_miles, c.old_interval_months),
+        (Some(5000), Some(12))
+    );
+    assert_eq!(
+        (c.new_interval_miles, c.new_interval_months),
+        (Some(3000), Some(12))
+    );
+    assert_eq!(c.reason.as_deref(), Some("Stage 1 tune"));
+}
+
+#[tokio::test]
+async fn a_blank_reason_is_stored_as_absent() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db, None).await;
+    let oil = create(
+        &db,
+        NewScheduleItem {
+            vehicle_id: Some(vid),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+    update_for_vehicle_on(
+        &db,
+        vid,
+        oil.id,
+        UpdateScheduleItem {
+            interval_months: Some(Some(6)),
+            reason: Some("   ".into()),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+    let changes = all_changes(&db).await;
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].reason, None);
+}
+
+#[tokio::test]
+async fn the_first_change_to_an_inherited_item_records_the_inherited_interval() {
+    let db = test_db().await;
+    let (_pid, template_id, vid) = seed_chain(&db).await;
+    let inherited = create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            interval_months: Some(12),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+
+    let copy = update_for_vehicle_on(
+        &db,
+        vid,
+        inherited.id,
+        UpdateScheduleItem {
+            interval_miles: Some(Some(3000)),
+            reason: Some("Stage 1 tune".into()),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+    assert_ne!(copy.id, inherited.id);
+
+    let changes = all_changes(&db).await;
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].schedule_item_id, copy.id);
+    assert_eq!(
+        (
+            changes[0].old_interval_miles,
+            changes[0].old_interval_months
+        ),
+        (Some(5000), Some(12))
+    );
+    assert_eq!(changes[0].new_interval_miles, Some(3000));
+    // The listing shows the change on the row the vehicle tracks.
+    let listed = list_for_vehicle(&db, vid, false).await.unwrap();
+    assert_eq!(listed[0].resolved.effective_item.id, copy.id);
+    assert_eq!(listed[0].interval_changes.len(), 1);
+}
+
+// The vehicle tracks the template's 5,000 mi row, which shadows the
+// platform's 10,000 mi row of the same name, so the change counts from 5,000.
+#[tokio::test]
+async fn a_change_sent_with_a_shadowed_platform_id_counts_from_the_tracked_interval() {
+    let db = test_db().await;
+    let (pid, template_id, vid) = seed_chain(&db).await;
+    let platform = create(
+        &db,
+        NewScheduleItem {
+            platform_id: Some(pid),
+            interval_miles: Some(10_000),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+    create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+
+    update_for_vehicle_on(
+        &db,
+        vid,
+        platform.id,
+        UpdateScheduleItem {
+            interval_miles: Some(Some(6000)),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+
+    let changes = all_changes(&db).await;
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].old_interval_miles, Some(5000));
+    assert_eq!(changes[0].new_interval_miles, Some(6000));
+}
+
+#[tokio::test]
+async fn a_reason_with_no_interval_change_is_refused_and_writes_nothing() {
+    let db = test_db().await;
+    let (_pid, template_id, vid) = seed_chain(&db).await;
+    let inherited = create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+
+    for interval_miles in [None, Some(Some(5000))] {
+        let err = update_for_vehicle_on(
+            &db,
+            vid,
+            inherited.id,
+            UpdateScheduleItem {
+                interval_miles,
+                notes: Some(Some("synthetic".into())),
+                reason: Some("Stage 1 tune".into()),
+                ..Default::default()
+            },
+            day("2026-11-20"),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(&err, DomainError::Invalid { field, .. } if field == "reason"),
+            "{err:?}"
+        );
+    }
+    crate::test_support::assert_empty(&own_items(&db, vid).await);
+    crate::test_support::assert_empty(&all_changes(&db).await);
+    assert_eq!(get(&db, inherited.id).await.unwrap().notes, None);
+}
+
+#[tokio::test]
+async fn a_change_that_sets_the_same_interval_writes_no_row() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db, None).await;
+    let oil = create(
+        &db,
+        NewScheduleItem {
+            vehicle_id: Some(vid),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+    update_for_vehicle_on(
+        &db,
+        vid,
+        oil.id,
+        UpdateScheduleItem {
+            interval_miles: Some(Some(5000)),
+            interval_months: Some(None),
+            notes: Some(Some("same as before".into())),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+    crate::test_support::assert_empty(&all_changes(&db).await);
+}
+
+#[tokio::test]
+async fn the_listing_carries_each_items_changes_newest_first() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db, None).await;
+    let mut ids = Vec::new();
+    for name in ["Air filter", "Oil change", "Wipers"] {
+        ids.push(
+            create(
+                &db,
+                NewScheduleItem {
+                    vehicle_id: Some(vid),
+                    ..item_named(name)
+                },
+            )
+            .await
+            .unwrap()
+            .id,
+        );
+    }
+    for (id, miles, on) in [
+        (ids[1], 4000, "2026-01-10"),
+        (ids[1], 3000, "2026-06-10"),
+        (ids[0], 15_000, "2026-03-01"),
+    ] {
+        update_for_vehicle_on(
+            &db,
+            vid,
+            id,
+            UpdateScheduleItem {
+                interval_miles: Some(Some(miles)),
+                ..Default::default()
+            },
+            day(on),
+        )
+        .await
+        .unwrap();
+    }
+
+    let listed = list_for_vehicle(&db, vid, false).await.unwrap();
+    let changes = |name: &str| -> Vec<Option<i32>> {
+        listed
+            .iter()
+            .find(|r| r.resolved.effective_item.name == name)
+            .unwrap()
+            .interval_changes
+            .iter()
+            .map(|c| c.new_interval_miles)
+            .collect()
+    };
+    assert_eq!(changes("Oil change"), [Some(3000), Some(4000)]);
+    assert_eq!(changes("Air filter"), [Some(15_000)]);
+    crate::test_support::assert_empty(&changes("Wipers"));
+
+    let json = serde_json::to_value(&listed).unwrap();
+    let wipers = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["effective_item"]["name"] == "Wipers")
+        .unwrap();
+    assert!(wipers.get("interval_changes").is_none(), "{wipers}");
+
+    let for_vehicle = interval_changes_for_vehicle(&db, vid).await.unwrap();
+    let names: Vec<(&str, chrono::NaiveDate)> = for_vehicle
+        .iter()
+        .map(|c| (c.schedule_item_name.as_str(), c.change.changed_on))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Oil change", day("2026-06-10")),
+            ("Air filter", day("2026-03-01")),
+            ("Oil change", day("2026-01-10")),
+        ]
+    );
+    assert_eq!(for_vehicle[0].old_text(), "every 4,000 mi");
+    assert_eq!(for_vehicle[0].new_text(), "every 3,000 mi");
+}
+
+#[tokio::test]
+async fn interval_changes_for_vehicle_leaves_out_other_vehicles() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db, None).await;
+    let other = seed_vehicle(&db, None).await;
+    let item = create(
+        &db,
+        NewScheduleItem {
+            vehicle_id: Some(other),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+    update_for_vehicle_on(
+        &db,
+        other,
+        item.id,
+        UpdateScheduleItem {
+            interval_miles: Some(Some(3000)),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+    crate::test_support::assert_empty(&interval_changes_for_vehicle(&db, vid).await.unwrap());
+    assert_eq!(
+        interval_changes_for_vehicle(&db, other)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_sent_due_date_is_stated_that_day_clears_together_and_stays_off_inherited_items() {
+    let db = test_db().await;
+    let (_pid, template_id, vid) = seed_chain(&db).await;
+    let err = create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            next_due_on: Some(day("2027-03-31")),
+            ..item_named("Registration")
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(&err, DomainError::Invalid { field, .. } if field == "next_due_on"),
+        "{err:?}"
+    );
+
+    let inherited = create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            interval_miles: None,
+            interval_months: Some(12),
+            ..item_named("Registration")
+        },
+    )
+    .await
+    .unwrap();
+    let copy = update_for_vehicle_on(
+        &db,
+        vid,
+        inherited.id,
+        UpdateScheduleItem {
+            next_due_on: Some(Some(day("2027-03-31"))),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        StatedDue::of(&copy),
+        Some(StatedDue {
+            due_on: day("2027-03-31"),
+            stated_on: day("2026-11-20"),
+        })
+    );
+    assert_eq!(get(&db, inherited.id).await.unwrap().next_due_on, None);
+    crate::test_support::assert_empty(&all_changes(&db).await);
+
+    let send = |next_due_on, on| {
+        update_for_vehicle_on(
+            &db,
+            vid,
+            copy.id,
+            UpdateScheduleItem {
+                next_due_on: Some(next_due_on),
+                ..Default::default()
+            },
+            day(on),
+        )
+    };
+    // Sending the held date again states it again.
+    let restated = send(Some(day("2027-03-31")), "2026-11-25").await.unwrap();
+    assert_eq!(restated.next_due_stated_on, Some(day("2026-11-25")));
+    // Leaving the key out leaves both columns alone.
+    let noted = update_for_vehicle_on(
+        &db,
+        vid,
+        copy.id,
+        UpdateScheduleItem {
+            notes: Some(Some("From the card".into())),
+            ..Default::default()
+        },
+        day("2026-11-26"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(StatedDue::of(&noted), StatedDue::of(&restated));
+    let moved = send(Some(day("2027-04-30")), "2026-11-26").await.unwrap();
+    assert_eq!(moved.next_due_stated_on, Some(day("2026-11-26")));
+    let cleared = send(None, "2026-11-27").await.unwrap();
+    assert_eq!(StatedDue::of(&cleared), None);
+    assert_eq!(
+        (cleared.next_due_on, cleared.next_due_stated_on),
+        (None, None)
+    );
+
+    let own = create_for_vehicle_on(
+        &db,
+        vid,
+        NewScheduleItem {
+            interval_miles: None,
+            interval_months: Some(24),
+            next_due_on: Some(day("2027-06-30")),
+            ..item_named("State inspection")
+        },
+        day("2026-11-28"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(own.next_due_on, Some(day("2027-06-30")));
+    assert_eq!(own.next_due_stated_on, Some(day("2026-11-28")));
+}
+
+// The (old miles, old months, new miles, new months, reason) of each stored
+// change, oldest first.
+async fn change_rows(
+    db: &impl ConnectionTrait,
+) -> Vec<(
+    Option<i32>,
+    Option<i32>,
+    Option<i32>,
+    Option<i32>,
+    Option<String>,
+)> {
+    all_changes(db)
+        .await
+        .into_iter()
+        .map(|c| {
+            (
+                c.old_interval_miles,
+                c.old_interval_months,
+                c.new_interval_miles,
+                c.new_interval_months,
+                c.reason,
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_new_own_version_of_an_inherited_item_records_the_interval_it_replaces() {
+    let db = test_db().await;
+    let (_pid, template_id, vid) = seed_chain(&db).await;
+    create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            interval_months: Some(12),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+    create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            ..item_named("Air filter")
+        },
+    )
+    .await
+    .unwrap();
+
+    // The same intervals change nothing the car tracks, so a reason is
+    // refused and the call writes nothing.
+    let err = create_for_vehicle_on(
+        &db,
+        vid,
+        NewScheduleItem {
+            reason: Some("Same as before".into()),
+            ..item_named("Air filter")
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(&err, DomainError::Invalid { field, .. } if field == "reason"),
+        "{err:?}"
+    );
+    crate::test_support::assert_empty(&own_items(&db, vid).await);
+    create_for_vehicle_on(&db, vid, item_named("Air filter"), day("2026-11-20"))
+        .await
+        .unwrap();
+    crate::test_support::assert_empty(&all_changes(&db).await);
+
+    let own = create_for_vehicle_on(
+        &db,
+        vid,
+        NewScheduleItem {
+            interval_miles: Some(3000),
+            reason: Some("Stage 1 tune".into()),
+            ..item_named("oil change")
+        },
+        day("2026-11-21"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        change_rows(&db).await,
+        [(
+            Some(5000),
+            Some(12),
+            Some(3000),
+            Some(12),
+            Some("Stage 1 tune".into())
+        )]
+    );
+    assert_eq!(all_changes(&db).await[0].schedule_item_id, own.id);
+    assert_eq!(all_changes(&db).await[0].changed_on, day("2026-11-21"));
+}
+
+#[tokio::test]
+async fn a_reason_on_a_new_item_that_replaces_nothing_is_refused() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db, None).await;
+    let err = create_for_vehicle(
+        &db,
+        vid,
+        NewScheduleItem {
+            reason: Some("New job".into()),
+            ..item_named("Smog check")
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(&err, DomainError::Invalid { field, .. } if field == "reason"),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "reason: a reason is kept only when the new item replaces an inherited one with different \
+         intervals"
+    );
+    crate::test_support::assert_empty(&own_items(&db, vid).await);
+}
+
+#[tokio::test]
+async fn a_rename_onto_an_inherited_name_records_the_interval_it_replaces() {
+    let db = test_db().await;
+    let (_pid, template_id, vid) = seed_chain(&db).await;
+    create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            interval_miles: Some(40_000),
+            ..item_named("Spark Plugs")
+        },
+    )
+    .await
+    .unwrap();
+    let own = create_for_vehicle(
+        &db,
+        vid,
+        NewScheduleItem {
+            interval_miles: Some(20_000),
+            ..item_named("Plugs")
+        },
+    )
+    .await
+    .unwrap();
+    crate::test_support::assert_empty(&all_changes(&db).await);
+
+    update_for_vehicle_on(
+        &db,
+        vid,
+        own.id,
+        UpdateScheduleItem {
+            name: Some("Spark Plugs".into()),
+            reason: Some("Colder plugs".into()),
+            ..Default::default()
+        },
+        day("2026-11-22"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        change_rows(&db).await,
+        [(
+            Some(40_000),
+            None,
+            Some(20_000),
+            None,
+            Some("Colder plugs".into())
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_renewal_is_a_vehicles_own_item_and_never_copied_from_an_inherited_one() {
+    let db = test_db().await;
+    let (_pid, template_id, vid) = seed_chain(&db).await;
+    let err = create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            is_renewal: true,
+            ..item_named("Registration")
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(&err, DomainError::Invalid { field, .. } if field == "is_renewal"),
+        "{err:?}"
+    );
+    let inherited = create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            ..item_named("Inspection")
+        },
+    )
+    .await
+    .unwrap();
+    let copy = update_for_vehicle(
+        &db,
+        vid,
+        inherited.id,
+        UpdateScheduleItem {
+            notes: Some(Some("State sticker".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!copy.is_renewal);
+    let flagged = update_for_vehicle(
+        &db,
+        vid,
+        copy.id,
+        UpdateScheduleItem {
+            is_renewal: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(flagged.is_renewal);
+    assert!(!get(&db, inherited.id).await.unwrap().is_renewal);
+}
+
+// A vehicle's own "Oil Change" at 5,000 mi that a template's 10,000-mile
+// "Oil Change" came to share a name with after it was added.
+async fn own_item_under_a_later_inherited_name() -> (DatabaseConnection, i32, i32) {
+    let db = test_db().await;
+    let (_pid, template_id, vid) = seed_chain(&db).await;
+    let own = maintenance_schedule_item::ActiveModel {
+        vehicle_id: Set(Some(vid)),
+        name: Set("Oil Change".into()),
+        interval_miles: Set(Some(5000)),
+        enabled: Set(true),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap()
+    .id;
+    create(
+        &db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            interval_miles: Some(10_000),
+            ..item_named("Oil Change")
+        },
+    )
+    .await
+    .unwrap();
+    (db, vid, own)
+}
+
+#[tokio::test]
+async fn an_update_without_a_rename_records_against_the_items_own_interval() {
+    let (db, vid, own) = own_item_under_a_later_inherited_name().await;
+    let costed = update_for_vehicle_on(
+        &db,
+        vid,
+        own,
+        UpdateScheduleItem {
+            est_cost_cents: Some(Some(9_500)),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+    crate::test_support::assert_empty(&all_changes(&db).await);
+    assert!(costed.overrides_item_id.is_some());
+
+    let (db, vid, own) = own_item_under_a_later_inherited_name().await;
+    update_for_vehicle_on(
+        &db,
+        vid,
+        own,
+        UpdateScheduleItem {
+            interval_miles: Some(Some(4000)),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        change_rows(&db).await,
+        [(Some(5000), None, Some(4000), None, None)]
+    );
+
+    let (db, vid, own) = own_item_under_a_later_inherited_name().await;
+    update_for_vehicle_on(
+        &db,
+        vid,
+        own,
+        UpdateScheduleItem {
+            interval_miles: Some(Some(10_000)),
+            reason: Some("Back to the factory interval".into()),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        change_rows(&db).await,
+        [(
+            Some(5000),
+            None,
+            Some(10_000),
+            None,
+            Some("Back to the factory interval".into())
+        )]
+    );
 }

@@ -33,6 +33,7 @@ use glovebox_shared::{
         parts_history::{HistoryPart, PartsHistory},
         recall,
         reminders::{self, DueStatus},
+        schedule::IntervalChange,
         service_detail::ServiceDetail,
         service_record::{IncidentRef, ServiceRecordWithLinks},
         shop::{ShopHistory, ShopListing, ShopRef},
@@ -1797,6 +1798,29 @@ impl From<&WearReading> for WearReadingRow {
     }
 }
 
+/// One change to a schedule item's interval on a vehicle's page.
+pub struct IntervalChangeRow {
+    pub name: String,
+    pub date: String,
+    /// The intervals before the change, such as `every 10,000 mi`.
+    pub old: String,
+    /// The intervals after the change.
+    pub new: String,
+    pub reason: Option<String>,
+}
+
+impl From<&IntervalChange> for IntervalChangeRow {
+    fn from(c: &IntervalChange) -> Self {
+        Self {
+            name: c.schedule_item_name.clone(),
+            date: date_label(c.change.changed_on),
+            old: c.old_text(),
+            new: c.new_text(),
+            reason: c.change.reason.clone(),
+        }
+    }
+}
+
 /// The head and the rows of a vehicle's page.
 pub struct VehiclePageView {
     pub name: String,
@@ -1829,6 +1853,8 @@ pub struct VehiclePageView {
     pub appointments: Vec<VehicleAppointmentRow>,
     /// The passed milestones the records can speak to, newest first.
     pub milestones: Vec<MilestoneLink>,
+    /// Every change to a schedule item's interval, newest first.
+    pub interval_changes: Vec<IntervalChangeRow>,
 }
 
 fn cost_rows(d: &VehicleDetail) -> Vec<CostRow> {
@@ -1903,6 +1929,7 @@ impl From<&VehicleDetail> for VehiclePageView {
                 .iter()
                 .map(|mark| MilestoneLink::new(v.id, *mark))
                 .collect(),
+            interval_changes: d.interval_changes.iter().map(Into::into).collect(),
         }
     }
 }

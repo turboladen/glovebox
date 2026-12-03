@@ -85,65 +85,71 @@ impl GloveboxMcp {
                        covers scheduled maintenance (each item's status, `overdue`, `due_soon` or \
                        `ok`, when it is due, what the due point was measured from in `baseline`, \
                        and `bundle_suggestions`, one shop trip listing every overdue or due-soon \
-                       item when there are two or more), the planned to-do list sorted by \
-                       urgency, a 12-month budget forecast whose `planned_work_cents` totals that \
-                       list's estimates, open and planned recalls only (`list_recalls` shows done \
-                       ones too), unresolved incidents, the estimated mileage and the warranty \
-                       status. A warranty ends at whichever bound comes first, so report \
-                       `warranty.in_force`: true only while neither the date nor the mileage \
-                       bound has passed. `date_passed` and `days_left`, `mileage_passed` and \
-                       `miles_left` give each bound, and each is null when the vehicle has no \
-                       such bound. When `in_force` is true, remind the user to check coverage \
-                       before paying. When it is false, say the warranty has ended and which \
-                       bound passed, and do not suggest checking coverage. `possibly_covered` is \
-                       true while either bound still holds, so do not report it as coverage. \
-                       `warranty.judged_at_miles` is the odometer the mileage bound is compared \
-                       with, null without one: `estimated_mileage`, or for a sold car, an \
-                       archived vehicle that records a sale, the highest of its sale reading, its \
-                       newest logged reading and its purchase mileage, because the estimate keeps \
-                       projecting past the sale. When the two differ, say which mileage the \
-                       warranty was judged at. `warranty` is null when the vehicle has no \
-                       warranty bound on record. An item whose `status` is `overdue` and whose \
-                       `baseline` is `purchase` has no service on record, so say it has no \
-                       recorded history, not that the work is known to be late; `none` means the \
-                       purchase record lacks the date or the mileage the item counts from, so a \
-                       missing date counts from the start of the model year and a missing mileage \
-                       from zero: ask when the work was last done. A reminder is `overdue` only \
-                       past its due point (one exactly at it is `due_soon`), and its `trigger` \
-                       names the reading that makes it due (`mileage`, `time` or `both`) and is \
-                       null when it is ok. The forecast leaves out schedule items and planned \
-                       work that have no estimate and names them in `unestimated_items` and \
-                       `unestimated_planned_work` (with counts): when either list is not empty, \
-                       say the forecast total is a floor, not a real total, and offer to add \
-                       estimates with `update_schedule_item` or `update_planned_work`. \
-                       `open_findings` lists the research findings that still wait (each reads \
-                       `open`, or `planned` with its job on no appointment; recalls are in \
-                       `recalls`), most severe first and at most ten, and `open_findings_total` \
-                       counts them all: when one fits the work being discussed, say so. Offer to \
-                       `plan_work` only one that reads `open`, with `research_finding_id`; one \
-                       that reads `planned` already has its job in `work_item`, so put that job \
-                       on the appointment with `update_planned_work` and never plan it again. Set \
-                       one the owner rules out to `dismissed` with `update_research_finding`. \
-                       `milestone` names the 10,000-mile service the car is due for as the shop \
-                       would (`name`, such as `70k service`, with `mark_miles`). It stays the \
-                       mark the car has passed (`passed: true`) while a factory item due by that \
-                       mark is not done, because the owner often has the service done after the \
-                       mark; otherwise it is the next mark, and `reached_around` is the day the \
-                       car should reach it. It lists the items due by it (due now, by mileage or \
-                       by the day it reaches the next mark): `factory_items` are the ones the \
-                       manufacturer recommends and `other_items` the rest. `done_recently` lists \
-                       the factory items whose interval puts them in the manufacturer's package \
-                       at that mark but that a recent service did, with that `last_service`: tell \
-                       the owner to ask the shop to leave them out so they are not paid for \
-                       twice. An item is listed whether or not a job is planned for it, so check \
-                       `planned_work` before offering to plan one. It is null when nothing is due \
-                       by the mark and nothing was done recently. Group overdue and due-soon \
-                       items into one shop trip when advising. For items worth doing, offer to \
-                       plan_work them (linked via schedule_item_id); when recorded work satisfies \
-                       an item, link it via `record_service`'s `schedule_item_ids` so the \
-                       reminder clears, or for service records that already exist call \
-                       `link_service_to_maintenance`; for an item that does not apply to this \
-                       vehicle, use `dismiss_schedule_item`."
+                       item that is not a renewal when there are two or more; a renewal's \
+                       `schedule_item` carries `is_renewal: true`, so leave it out of any shop \
+                       trip), the planned to-do list sorted by urgency, a 12-month budget \
+                       forecast whose `planned_work_cents` totals that list's estimates, open and \
+                       planned recalls only (`list_recalls` shows done ones too), unresolved \
+                       incidents, the estimated mileage and the warranty status. A warranty ends \
+                       at whichever bound comes first, so report `warranty.in_force`: true only \
+                       while neither the date nor the mileage bound has passed. `date_passed` and \
+                       `days_left`, `mileage_passed` and `miles_left` give each bound, and each \
+                       is null when the vehicle has no such bound. When `in_force` is true, \
+                       remind the user to check coverage before paying. When it is false, say the \
+                       warranty has ended and which bound passed, and do not suggest checking \
+                       coverage. `possibly_covered` is true while either bound still holds, so do \
+                       not report it as coverage. `warranty.judged_at_miles` is the odometer the \
+                       mileage bound is compared with, null without one: `estimated_mileage`, or \
+                       for a sold car, an archived vehicle that records a sale, the highest of \
+                       its sale reading, its newest logged reading and its purchase mileage, \
+                       because the estimate keeps projecting past the sale. When the two differ, \
+                       say which mileage the warranty was judged at. `warranty` is null when the \
+                       vehicle has no warranty bound on record. An item whose `status` is \
+                       `overdue` and whose `baseline` is `purchase` has no service on record, so \
+                       say it has no recorded history, not that the work is known to be late; \
+                       `none` means the purchase record lacks the date or the mileage the item \
+                       counts from, so a missing date counts from the start of the model year and \
+                       a missing mileage from zero: ask when the work was last done. When \
+                       `stated_due_on` is present, the time due date is one the owner stated \
+                       (`due_at_date` equals it), so do not ask when the work was last done on \
+                       account of the date. An overdue reminder carrying it is late by that date, \
+                       whatever `baseline` says, only when its `days_remaining` is negative; one \
+                       overdue by mileage alone has not missed the date. A reminder is `overdue` \
+                       only past its due point (one exactly at it is `due_soon`), and its \
+                       `trigger` names the reading that makes it due (`mileage`, `time` or \
+                       `both`) and is null when it is ok. The forecast leaves out schedule items \
+                       and planned work that have no estimate and names them in \
+                       `unestimated_items` and `unestimated_planned_work` (with counts): when \
+                       either list is not empty, say the forecast total is a floor, not a real \
+                       total, and offer to add estimates with `update_schedule_item` or \
+                       `update_planned_work`. `open_findings` lists the research findings that \
+                       still wait (each reads `open`, or `planned` with its job on no \
+                       appointment; recalls are in `recalls`), most severe first and at most ten, \
+                       and `open_findings_total` counts them all: when one fits the work being \
+                       discussed, say so. Offer to `plan_work` only one that reads `open`, with \
+                       `research_finding_id`; one that reads `planned` already has its job in \
+                       `work_item`, so put that job on the appointment with `update_planned_work` \
+                       and never plan it again. Set one the owner rules out to `dismissed` with \
+                       `update_research_finding`. `milestone` names the 10,000-mile service the \
+                       car is due for as the shop would (`name`, such as `70k service`, with \
+                       `mark_miles`). It stays the mark the car has passed (`passed: true`) while \
+                       a factory item due by that mark is not done, because the owner often has \
+                       the service done after the mark; otherwise it is the next mark, and \
+                       `reached_around` is the day the car should reach it. It lists the items \
+                       due by it (due now, by mileage or by the day it reaches the next mark): \
+                       `factory_items` are the ones the manufacturer recommends and `other_items` \
+                       the rest. `done_recently` lists the factory items whose interval puts them \
+                       in the manufacturer's package at that mark but that a recent service did, \
+                       with that `last_service`: tell the owner to ask the shop to leave them out \
+                       so they are not paid for twice. An item is listed whether or not a job is \
+                       planned for it, so check `planned_work` before offering to plan one. It is \
+                       null when nothing is due by the mark and nothing was done recently. Group \
+                       overdue and due-soon items into one shop trip when advising. For items \
+                       worth doing, offer to plan_work them (linked via schedule_item_id); when \
+                       recorded work satisfies an item, link it via `record_service`'s \
+                       `schedule_item_ids` so the reminder clears, or for service records that \
+                       already exist call `link_service_to_maintenance`; for an item that does \
+                       not apply to this vehicle, use `dismiss_schedule_item`."
     )]
     async fn whats_coming(
         &self,

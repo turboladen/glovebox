@@ -40,6 +40,7 @@ pub mod part_content;
 pub mod platform;
 pub mod research_finding;
 pub mod research_report;
+pub mod schedule_interval_change;
 pub mod service_recall_link;
 pub mod service_record;
 pub mod service_record_line_item;

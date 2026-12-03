@@ -5,8 +5,8 @@ use serde::Serialize;
 
 use crate::{
     entities::{
-        maintenance_schedule_item, model_template, service_record, service_schedule_link, vehicle,
-        work_item,
+        maintenance_schedule_item, model_template, schedule_interval_change, service_record,
+        service_schedule_link, vehicle, work_item,
     },
     error::{DomainError, DomainResult},
     inputs::schedule::{NewScheduleItem, UpdateScheduleItem},
@@ -34,6 +34,94 @@ pub struct ResolvedScheduleItem {
     /// For a vehicle-owned item that replaces an inherited one by name, the
     /// replaced item; `None` otherwise.
     pub overrides: Option<OverriddenItem>,
+}
+
+/// A [`ResolvedScheduleItem`] with its interval changes, as
+/// [`list_for_vehicle`] reads it.
+#[derive(Serialize)]
+pub struct ListedScheduleItem {
+    #[serde(flatten)]
+    pub resolved: ResolvedScheduleItem,
+    /// The changes to the item's intervals, newest first. Left out of the
+    /// JSON when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub interval_changes: Vec<schedule_interval_change::Model>,
+}
+
+/// A due date the owner stated for a vehicle's own item, and the day they
+/// stated it. It is the item's time due date until a service that satisfies
+/// the item is dated after `stated_on` (see `reminders`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatedDue {
+    pub due_on: chrono::NaiveDate,
+    pub stated_on: chrono::NaiveDate,
+}
+
+impl StatedDue {
+    /// The stated due date `item` holds, if any.
+    #[must_use]
+    pub fn of(item: &maintenance_schedule_item::Model) -> Option<Self> {
+        Some(Self {
+            due_on: item.next_due_on?,
+            stated_on: item.next_due_stated_on?,
+        })
+    }
+
+    // The one writer of `next_due_on` and `next_due_stated_on`, which the
+    // table's CHECK keeps set or cleared together. A sent date is stated on
+    // `today` even when the item holds it already, because a service may
+    // have taken the held one out of force.
+    fn write(
+        due_on: Option<chrono::NaiveDate>,
+        today: chrono::NaiveDate,
+        active: &mut maintenance_schedule_item::ActiveModel,
+    ) {
+        active.next_due_on = Set(due_on);
+        active.next_due_stated_on = Set(due_on.map(|_| today));
+    }
+}
+
+/// One change to the interval of one of a vehicle's schedule items, with the
+/// item's name.
+#[derive(Debug, Serialize, Clone)]
+pub struct IntervalChange {
+    pub schedule_item_name: String,
+    #[serde(flatten)]
+    pub change: schedule_interval_change::Model,
+}
+
+impl IntervalChange {
+    /// The intervals before the change, as [`interval_label`] writes them.
+    #[must_use]
+    pub fn old_text(&self) -> String {
+        interval_label(
+            self.change.old_interval_miles,
+            self.change.old_interval_months,
+        )
+    }
+
+    /// The intervals after the change, as [`interval_label`] writes them.
+    #[must_use]
+    pub fn new_text(&self) -> String {
+        interval_label(
+            self.change.new_interval_miles,
+            self.change.new_interval_months,
+        )
+    }
+}
+
+/// Says how often an item recurs: `every 5,000 mi or 6 months`,
+/// `every 5,000 mi`, `every 1 month`, or `no interval` with neither.
+#[must_use]
+pub fn interval_label(miles: Option<i32>, months: Option<i32>) -> String {
+    let miles = miles.map(|m| format!("{} mi", super::reminders::miles_label(m)));
+    let months = months.map(|m| format!("{m} {}", if m == 1 { "month" } else { "months" }));
+    let parts: Vec<String> = miles.into_iter().chain(months).collect();
+    if parts.is_empty() {
+        "no interval".to_owned()
+    } else {
+        format!("every {}", parts.join(" or "))
+    }
 }
 
 /// The inherited item a vehicle-owned item replaces.
@@ -85,12 +173,14 @@ pub async fn create(
     db: &impl ConnectionTrait,
     input: NewScheduleItem,
 ) -> DomainResult<maintenance_schedule_item::Model> {
-    insert(db, input).await
+    insert(db, input, super::today()).await
 }
 
+// `today` is the day a stated `next_due_on` is stated.
 async fn insert(
     db: &impl ConnectionTrait,
     input: NewScheduleItem,
+    today: chrono::NaiveDate,
 ) -> DomainResult<maintenance_schedule_item::Model> {
     validate_intervals(input.interval_miles, input.interval_months)?;
     validate_warnings(input.warning_miles, input.warning_days)?;
@@ -116,8 +206,20 @@ async fn insert(
             "only a vehicle's own item overrides an inherited one",
         ));
     }
+    if input.next_due_on.is_some() && input.vehicle_id.is_none() {
+        return Err(DomainError::invalid(
+            "next_due_on",
+            "only a vehicle's own item holds a due date",
+        ));
+    }
+    if input.is_renewal && input.vehicle_id.is_none() {
+        return Err(DomainError::invalid(
+            "is_renewal",
+            "only a vehicle's own item is a renewal",
+        ));
+    }
 
-    let model = maintenance_schedule_item::ActiveModel {
+    let mut model = maintenance_schedule_item::ActiveModel {
         platform_id: Set(input.platform_id),
         model_template_id: Set(input.model_template_id),
         vehicle_id: Set(input.vehicle_id),
@@ -134,15 +236,19 @@ async fn insert(
         is_factory_recommended: Set(input.is_factory_recommended),
         labor_categories: Set(input.labor_categories),
         est_cost_cents: Set(input.est_cost_cents),
+        is_renewal: Set(input.is_renewal),
         ..Default::default()
     };
+    StatedDue::write(input.next_due_on, today, &mut model);
     Ok(model.insert(db).await?)
 }
 
-pub(crate) async fn update(
+// `today` is the day a new `next_due_on` is stated.
+async fn update(
     db: &impl ConnectionTrait,
     id: i32,
     input: UpdateScheduleItem,
+    today: chrono::NaiveDate,
 ) -> DomainResult<maintenance_schedule_item::Model> {
     validate_intervals(
         input.interval_miles.flatten(),
@@ -188,6 +294,12 @@ pub(crate) async fn update(
     if let Some(v) = input.est_cost_cents {
         active.est_cost_cents = Set(v);
     }
+    if let Some(v) = input.next_due_on {
+        StatedDue::write(v, today, &mut active);
+    }
+    if let Some(v) = input.is_renewal {
+        active.is_renewal = Set(v);
+    }
 
     active.updated_at = Set(super::now());
     Ok(active.update(db).await?)
@@ -203,11 +315,27 @@ pub(crate) async fn update(
 /// and planned work linked to the inherited item count toward the new one.
 /// A name the vehicle already has its own item for is a `BadRequest`, and an
 /// interval of zero or less or a warning below zero is `Invalid`.
+///
+/// A `next_due_on` is recorded as stated today. When the new item replaces an
+/// inherited one with different intervals, the change is recorded with the
+/// inherited intervals as the ones before and `input.reason`; a `reason` with
+/// no such change is `Invalid`, and the call then writes nothing.
 pub async fn create_for_vehicle<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
-    mut input: NewScheduleItem,
+    input: NewScheduleItem,
 ) -> DomainResult<maintenance_schedule_item::Model> {
+    create_for_vehicle_on(db, vehicle_id, input, super::today()).await
+}
+
+/// [`create_for_vehicle`] on `today`, the day a `next_due_on` is stated.
+pub async fn create_for_vehicle_on<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
+    vehicle_id: i32,
+    mut input: NewScheduleItem,
+    today: chrono::NaiveDate,
+) -> DomainResult<maintenance_schedule_item::Model> {
+    let reason = clean_reason(input.reason.take());
     let txn = super::begin_write(db).await?;
     // The vehicle's template decides which inherited item the name shadows.
     let v = crate::services::vehicle::require(&txn, vehicle_id).await?;
@@ -226,11 +354,13 @@ pub async fn create_for_vehicle<C: ConnectionTrait + TransactionTrait>(
     input.vehicle_id = Some(vehicle_id);
     input.platform_id = None;
     input.model_template_id = None;
-    input.overrides_item_id = effective_inherited(&shadowed).map(|i| i.id);
-    if let Some(inherited) = effective_inherited(&shadowed) {
+    let inherited = effective_inherited(&shadowed);
+    input.overrides_item_id = inherited.map(|i| i.id);
+    if let Some(inherited) = inherited {
         fill_from_inherited(&mut input, inherited);
     }
-    let created = insert(&txn, input).await?;
+    let created = insert(&txn, input, today).await?;
+    record_interval_change(&txn, &created, inherited.map(intervals), reason, today).await?;
     drop_links_the_vehicles_jobs_bring(&txn, vehicle_id).await?;
     txn.commit().await?;
     Ok(created)
@@ -249,14 +379,38 @@ pub async fn create_for_vehicle<C: ConnectionTrait + TransactionTrait>(
 /// item for this vehicle, as [`create_for_vehicle`] does, and then keeps the
 /// name too.
 ///
+/// A change to either interval is recorded, dated today, with the intervals
+/// before and after and `input.reason`; [`list_for_vehicle`] lists it. The
+/// first change to an inherited item records the inherited interval as the
+/// one before, and a rename onto an inherited item's name records the
+/// inherited interval as the one before. A `reason` sent with no change to
+/// the interval the vehicle tracks is `Invalid`, and the call then writes
+/// nothing.
+///
+/// A sent `next_due_on` is recorded as stated today, even when the item holds
+/// that date already.
+///
 /// An interval of zero or less or a warning below zero is `Invalid`. An id that is not visible to
 /// this vehicle reads as nonexistent.
 pub async fn update_for_vehicle<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     schedule_item_id: i32,
-    mut input: UpdateScheduleItem,
+    input: UpdateScheduleItem,
 ) -> DomainResult<maintenance_schedule_item::Model> {
+    update_for_vehicle_on(db, vehicle_id, schedule_item_id, input, super::today()).await
+}
+
+/// [`update_for_vehicle`] on `today`, the day an interval change is dated and
+/// a new `next_due_on` is stated.
+pub async fn update_for_vehicle_on<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
+    vehicle_id: i32,
+    schedule_item_id: i32,
+    mut input: UpdateScheduleItem,
+    today: chrono::NaiveDate,
+) -> DomainResult<maintenance_schedule_item::Model> {
+    let reason = clean_reason(input.reason.take());
     if input.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
         return Err(DomainError::invalid("name", "must not be blank"));
     }
@@ -292,19 +446,33 @@ pub async fn update_for_vehicle<C: ConnectionTrait + TransactionTrait>(
         }
     }
 
-    let target = if owned {
-        item
+    let (target, before) = if owned {
+        let before = intervals(&item);
+        (item, before)
     } else if let Some(existing) = own_item_named(&txn, vehicle_id, &item.name).await? {
-        existing
+        let before = intervals(&existing);
+        (existing, before)
     } else {
-        copy_for_vehicle(&txn, &item, vehicle_id).await?
+        // The id may name a platform row a template row of the same name
+        // shadows, and the copy takes the named row's values. The vehicle
+        // tracked the shadowing row, so the change counts from its intervals.
+        let inherited = inherited_named(&txn, &v, &item.name).await?;
+        let tracked = effective_inherited(&inherited).map_or(intervals(&item), intervals);
+        (copy_for_vehicle(&txn, &item, vehicle_id).await?, tracked)
     };
-    let updated = update(&txn, target.id, input).await?;
+    let target_name = target.name.clone();
+    let updated = update(&txn, target.id, input, today).await?;
     let shadowed = inherited_named(&txn, &v, &updated.name).await?;
-    // An item renamed onto an inherited item's name stands in for it, as one
-    // created under that name does, so it is tied to it and keeps the name.
-    let updated = match effective_inherited(&shadowed) {
-        Some(inherited) if updated.overrides_item_id.is_none() => {
+    // An item under an inherited item's name stands in for it, as one created
+    // under that name does, so it is tied to it and keeps the name. Only a
+    // rename onto that name moves the tracked interval off the inherited
+    // item's; an item already under the name was the one tracked.
+    let takes_over = effective_inherited(&shadowed).filter(|_| updated.overrides_item_id.is_none());
+    let renamed = name_key(&target_name) != name_key(&updated.name);
+    let before = takes_over.filter(|_| renamed).map_or(before, intervals);
+    record_interval_change(&txn, &updated, Some(before), reason, today).await?;
+    let updated = match takes_over {
+        Some(inherited) => {
             let mut active: maintenance_schedule_item::ActiveModel = updated.into();
             active.overrides_item_id = Set(Some(inherited.id));
             active.update(&txn).await?
@@ -314,6 +482,105 @@ pub async fn update_for_vehicle<C: ConnectionTrait + TransactionTrait>(
     drop_links_the_vehicles_jobs_bring(&txn, vehicle_id).await?;
     txn.commit().await?;
     Ok(updated)
+}
+
+/// A schedule item's mileage and month intervals.
+fn intervals(item: &maintenance_schedule_item::Model) -> (Option<i32>, Option<i32>) {
+    (item.interval_miles, item.interval_months)
+}
+
+/// A reason with surrounding spaces trimmed, or `None` when it is blank.
+fn clean_reason(reason: Option<String>) -> Option<String> {
+    reason
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty())
+}
+
+// Stores a change row when `item`'s intervals differ from `before`, the
+// intervals the vehicle tracked under the item's name (`None` when it tracked
+// no item of that name), and refuses a reason sent with no change, which
+// rolls the caller's transaction back. The row is keyed on the vehicle's own
+// row, which is the one the vehicle tracks (see `effective_ids`), so a reader
+// needs no id mapping.
+async fn record_interval_change(
+    db: &impl ConnectionTrait,
+    item: &maintenance_schedule_item::Model,
+    before: Option<(Option<i32>, Option<i32>)>,
+    reason: Option<String>,
+    today: chrono::NaiveDate,
+) -> DomainResult<()> {
+    let Some(before) = before else {
+        if reason.is_some() {
+            return Err(DomainError::invalid(
+                "reason",
+                "a reason is kept only when the new item replaces an inherited one with different \
+                 intervals",
+            ));
+        }
+        return Ok(());
+    };
+    if before == intervals(item) {
+        if reason.is_some() {
+            return Err(DomainError::invalid(
+                "reason",
+                "a reason is kept with an interval change, and this change leaves both intervals \
+                 the vehicle tracks as they were",
+            ));
+        }
+        return Ok(());
+    }
+    schedule_interval_change::ActiveModel {
+        schedule_item_id: Set(item.id),
+        changed_on: Set(today),
+        old_interval_miles: Set(before.0),
+        old_interval_months: Set(before.1),
+        new_interval_miles: Set(item.interval_miles),
+        new_interval_months: Set(item.interval_months),
+        reason: Set(reason),
+        ..Default::default()
+    }
+    .insert(db)
+    .await?;
+    Ok(())
+}
+
+/// The interval changes of `item_ids`, newest first, read in one query.
+async fn interval_changes_of(
+    db: &impl ConnectionTrait,
+    item_ids: impl IntoIterator<Item = i32>,
+) -> DomainResult<Vec<schedule_interval_change::Model>> {
+    Ok(schedule_interval_change::Entity::find()
+        .filter(schedule_interval_change::Column::ScheduleItemId.is_in(item_ids))
+        .order_by_desc(schedule_interval_change::Column::ChangedOn)
+        .order_by_desc(schedule_interval_change::Column::Id)
+        .all(db)
+        .await?)
+}
+
+/// Every interval change of the vehicle's own schedule items, dismissed ones
+/// included, newest first.
+pub async fn interval_changes_for_vehicle(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+) -> DomainResult<Vec<IntervalChange>> {
+    let names: HashMap<i32, String> = maintenance_schedule_item::Entity::find()
+        .select_only()
+        .column(maintenance_schedule_item::Column::Id)
+        .column(maintenance_schedule_item::Column::Name)
+        .filter(maintenance_schedule_item::Column::VehicleId.eq(vehicle_id))
+        .into_tuple::<(i32, String)>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(interval_changes_of(db, names.keys().copied())
+        .await?
+        .into_iter()
+        .map(|change| IntervalChange {
+            schedule_item_name: names[&change.schedule_item_id].clone(),
+            change,
+        })
+        .collect())
 }
 
 /// The vehicle-owned item called `name` (see [`name_key`]), if the vehicle
@@ -388,7 +655,8 @@ fn effective_inherited(
 /// Fills every field of `input` that the caller left empty from the inherited
 /// item, and takes the inherited item's spelling of the name. The copy covers
 /// the description, intervals, warning window, source, notes, factory flag,
-/// labor categories and estimated cost. `enabled` is not copied.
+/// labor categories and estimated cost. `enabled`, a stated due date and the
+/// renewal flag are not copied.
 fn fill_from_inherited(input: &mut NewScheduleItem, item: &maintenance_schedule_item::Model) {
     item.name.clone_into(&mut input.name);
     input.description = input
@@ -423,7 +691,7 @@ async fn copy_for_vehicle(
         ..Default::default()
     };
     fill_from_inherited(&mut copy, item);
-    insert(db, copy).await
+    insert(db, copy, super::today()).await
 }
 
 crate::vocab::vocabulary! {
@@ -903,8 +1171,33 @@ pub async fn resolve_for_listing(
         .filter(|r| include_dismissed || r.effective_item.enabled)
         .collect();
     result.sort_by(|a, b| a.effective_item.name.cmp(&b.effective_item.name));
-
     Ok(result)
+}
+
+/// [`resolve_for_listing`] with each item's interval changes, newest first,
+/// read for every item in one query.
+pub async fn list_for_vehicle(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    include_dismissed: bool,
+) -> DomainResult<Vec<ListedScheduleItem>> {
+    let resolved = resolve_for_listing(db, vehicle_id, include_dismissed).await?;
+    let mut changes: HashMap<i32, Vec<schedule_interval_change::Model>> = HashMap::new();
+    for change in interval_changes_of(db, resolved.iter().map(|r| r.effective_item.id)).await? {
+        changes
+            .entry(change.schedule_item_id)
+            .or_default()
+            .push(change);
+    }
+    Ok(resolved
+        .into_iter()
+        .map(|resolved| ListedScheduleItem {
+            interval_changes: changes
+                .remove(&resolved.effective_item.id)
+                .unwrap_or_default(),
+            resolved,
+        })
+        .collect())
 }
 
 /// Load a schedule item only if it's within the vehicle's schedule scope:

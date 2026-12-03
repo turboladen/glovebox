@@ -138,7 +138,7 @@ functions.
 `work_item`, `appointment`, `need`, `todo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
 ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcoming` (the
 `whats_coming` answer: reminders, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
-`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary, its recent activity, its wear readings, its passed milestones and every appointment in `appointment::history` order, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
+`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary, its recent activity, its wear readings, its schedule's interval changes, its passed milestones and every appointment in `appointment::history` order, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
 unscheduled job or one job, the past decisions across vehicles, and the home page's rows; the MCP
 tools and the web page both render it), and `waiting` (what is not yet on an appointment: due
 maintenance, planned jobs, open recalls and open incidents, for the home page). `whats_coming` lists each open appointment.
@@ -218,8 +218,12 @@ while a column holds any other value, and adds a CHECK per column, and `m2026112
 `research_findings.searched_model` with a CHECK that only a recall carries it, and
 `m20261126_000001_wear_readings`, which adds `wear_readings` (component, axle, the value and unit
 as written, an optional stated limit) and the part tag `parts.wears_component` and
-`parts.wears_axle` with a CHECK that a brake tag names an axle and a tire tag none. They run on
-startup.
+`parts.wears_axle` with a CHECK that a brake tag names an axle and a tire tag none, and
+`m20261202_000001_schedule_interval_changes`, which adds `schedule_interval_changes` (a schedule
+item's old and new intervals, the day and a reason, cascading with the item) and
+`maintenance_schedule_items.next_due_on`, `next_due_stated_on` and `is_renewal`, with CHECK constraints that
+both dates are set or both NULL and that a date or the renewal flag sits only on a vehicle's own
+item. They run on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -463,7 +467,27 @@ schedule item id names a row and counts toward the item the vehicle tracks under
 so a reader that compares one with a tracked item maps it through `schedule::effective_ids`
 first, and no write moves links when a vehicle gets its own copy or changes its template; the
 planned-work list (`work_item::list_with_status`) shows the tracked id and other job reads print
-the id as stored (`docs/adr/0020-schedule-links-resolve-when-read.md`). A vehicle
+the id as stored (`docs/adr/0020-schedule-links-resolve-when-read.md`).
+`schedule::update_for_vehicle` stores a `schedule_interval_changes` row, dated `today`, when
+either interval changes (after `copy_for_vehicle`, so the first change to an inherited item
+records the inherited interval), keyed on the vehicle's own row; `create_for_vehicle_on` making
+the car's own version of an inherited item and a rename onto an inherited name store one too when
+the tracked intervals differ, with the inherited intervals as the old ones. A `reason` with no
+change to a tracked interval is `Invalid` and writes nothing. `list_schedule` shows `interval_changes`
+(`schedule::list_for_vehicle`; `resolve` and `effective_ids` never load them), and reminders use
+only the current interval (`docs/adr/0031-a-schedule-item-keeps-its-interval-changes.md`).
+A vehicle's own item may hold `next_due_on` (never a platform or template item, and
+`fill_from_inherited` does not copy it) with `next_due_stated_on`, the `today` the write was
+given; `schedule::StatedDue` is their one writer, and every send states the date that day.
+`reminders::stated_due_on` makes the stated date in force the time due date, which the reminder
+also carries as `stated_due_on`, until a service that satisfies the item (one naming it, or
+completing a job filed for it) is dated after the stated day; a service before that day never
+cancels it, and one on that day cancels it only when the date falls within half the item's
+`interval_months` of the service (its `warning_days` with no time interval). A reminder's
+`schedule_item` carries `is_renewal` when true. A vehicle's own item may be a
+renewal (`is_renewal`: registration, an inspection sticker, insurance), which
+`calculate_bundles` and `milestone::from_reminders` leave out and the reminders, forecast and
+waiting list keep (`docs/adr/0032-a-renewal-is-a-schedule-item-with-a-stated-due-date.md`). A vehicle
 created with a `model_template_id` takes the template's year, make, model, trim, body style, engine,
 transmission and drivetrain for each one left empty, with the precedence caller, then template,
 then VIN decode; `update_vehicle` setting a template fills only the empty ones.
@@ -473,11 +497,12 @@ the stored `vehicle_attributes`, which `vin_decode::list_attributes` reads. Both
 request before their transaction opens, take the lookup as a closure in their `pub(crate)` form
 so a test needs no network, and report a failed lookup as `vin_decode_error` in an `Ok` reply
 (`docs/adr/0024-vin-attributes-are-readable.md`). Each reminder
-carries a `baseline` (`last_service`, `purchase` or `none`; with no purchase date a time-based
+carries a `baseline`, what it counts from (`last_service`, `purchase` or `none`, even while a
+stated date in force is the time due date; with no purchase date a time-based
 item counts from the model year, and the mileage estimate ignores a reading dated after today:
 `docs/adr/0022-a-reminder-with-no-purchase-date-counts-from-the-model-year.md`), the forecast names the schedule items
 and planned work it left unpriced, `bundle_suggestions` is one entry listing every overdue or
-due-soon item when there are two or more, and a stored recall title is the NHTSA component in title
+due-soon item that is not a renewal when there are two or more, and a stored recall title is the NHTSA component in title
 case. `milestone::from_reminders` names the 10,000-mile mark the car is due for (`70k service`):
 the last mark passed while a factory item due by it is not done (`passed`), else the next one. It
 lists the items due by it, due now, by mileage or by the day the mileage rate reaches it, split by
@@ -615,7 +640,7 @@ A page is a view of the shared library, and a future page follows the same rules
   labeled as an estimate. Then come the cost summary (`costs::summary`) and the latest 20 records
   (`activity::recent`), each service linking to its page; a section with nothing in it is left
   out. An odometer reading's row prints its notes (`ActivityItem::reading_notes`, which is not
-  serialized) or a gray "No note". Then it lists every wear reading, newest day first and a day's readings in the order recorded. Its last section lists every appointment whatever its status (`appointment::history`: undated ones that still take work first, whether or not their jobs are done, then newest first by `AppointmentSummary::history_day`, which for a put-away one is the earlier of its planned date and the day it was put away, and its Date cell prints `history_when`, such as `Cancelled 2026-11-05` when the put-away day is the one used) in the shop page's appointment ledger (`row--appts`) with the shop in place of the vehicle, so a closed or cancelled appointment is reachable from here. An archived vehicle's page says so, shows its sale and projects no mileage. The home page
+  serialized) or a gray "No note". Then it lists every wear reading, newest day first and a day's readings in the order recorded, and then the "Schedule changes" of its own schedule items (`schedule::interval_changes_for_vehicle`, each interval written by `schedule::interval_label`), newest first. Its last section lists every appointment whatever its status (`appointment::history`: undated ones that still take work first, whether or not their jobs are done, then newest first by `AppointmentSummary::history_day`, which for a put-away one is the earlier of its planned date and the day it was put away, and its Date cell prints `history_when`, such as `Cancelled 2026-11-05` when the put-away day is the one used) in the shop page's appointment ledger (`row--appts`) with the shop in place of the vehicle, so a closed or cancelled appointment is reachable from here. An archived vehicle's page says so, shows its sale and projects no mileage. The home page
   links each vehicle's name to it, as does the name on a service, job or appointment page
   (`view::VehicleLink`).
 - **A passed milestone's page is read-only** (`/vehicles/{vid}/milestones/{mark}` from
@@ -798,7 +823,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261126_000001_wear_readings`; the
+- **Migrations**: new migrations go after `m20261202_000001_schedule_interval_changes`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

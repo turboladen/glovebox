@@ -24,6 +24,14 @@ pub struct Model {
     pub notes: Option<String>,
     pub is_factory_recommended: Option<bool>,
     pub est_cost_cents: Option<i32>,
+    /// A due date the owner stated. Written only through
+    /// `schedule::StatedDue`, together with `next_due_stated_on`.
+    pub next_due_on: Option<chrono::NaiveDate>,
+    /// The day the owner stated `next_due_on`; set exactly when it is.
+    pub next_due_stated_on: Option<chrono::NaiveDate>,
+    /// Paperwork such as registration, an inspection sticker or insurance,
+    /// not work on the car. Only a vehicle's own item is one.
+    pub is_renewal: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

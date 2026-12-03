@@ -81,7 +81,12 @@ impl GloveboxMcp {
                        the owner whether this work fixed any of them, and when it did, call \
                        `correct_service` with `resolved_incident_ids`. An empty list means none \
                        is open; the key is absent when the invoice was already recorded, because \
-                       that call did not look."
+                       that call did not look. After recording the newest renewal of a schedule \
+                       item with `is_renewal`, state the new expiry with `update_schedule_item`'s \
+                       `next_due_on`, or, when it is not known yet, clear `next_due_on` with null \
+                       so the item counts from the renewal. A renewal recorded for an earlier \
+                       period, with a later renewal or a later stated expiry already on record, \
+                       leaves `next_due_on` alone."
     )]
     async fn record_service(
         &self,

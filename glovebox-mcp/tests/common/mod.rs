@@ -208,6 +208,9 @@ pub fn schedule_item_every_12_months(vehicle_id: i32, name: &str) -> NewSchedule
         is_factory_recommended: None,
         labor_categories: None,
         est_cost_cents: None,
+        next_due_on: None,
+        is_renewal: false,
+        reason: None,
     }
 }
 
