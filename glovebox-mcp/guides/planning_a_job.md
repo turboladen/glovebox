@@ -2,13 +2,14 @@
 
 A job is one piece of planned work, such as "front and rear brakes". A shop trip is an appointment
 that groups jobs, and each job lists what it needs. Steve once researched a 60k service in a notes
-app, lost track of what was decided and ordered two wrong parts. This section exists so that every
+app, lost track of what was decided and ordered two wrong parts. This guide exists so that every
 need has a decision, every decision has a reason, and every part ordered has arrived and fits.
 
 1. Start the trip with `plan_appointment`, using Steve's own words as the `purpose`. Leave the shop
-   and date out until he knows them, and name the shop the way `record_service` does. Put each job on it with `plan_work` and `appointment_id`; a
-   job can also wait with no appointment and collect needs first, and `update_planned_work` moves
-   it later.
+   and date out until he knows them, and name the shop by `shop_id` from `list_shops`, or by
+   `shop_name` when it matches one listed shop. Put each job on it with `plan_work` and
+   `appointment_id`; a job can also wait with no appointment and collect needs first, and
+   `update_planned_work` moves it later.
 2. Add each need as the research finds it with `add_need`: "Rear rotors", "Rear pads". A need
    turns up while researching something else, so add it when you see it.
 3. Before researching a part Steve may have chosen before, call `past_decisions` with the kind of

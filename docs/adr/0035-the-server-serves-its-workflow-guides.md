@@ -37,7 +37,8 @@ instructions do. It stays within 8,000 characters, half of Desktop's limit, so a
 room, and a test fails when it grows past that or leaves a topic out.
 
 **The tool a kind of work starts with names its guide.** The descriptions of `record_service`,
-`plan_appointment`, `whats_coming` and `delete_service` each say which topic to read first, and
+`log_incident`, `plan_appointment`, `plan_work`, `whats_coming`, `add_schedule_item`,
+`correct_service` and `delete_service` each say which topic to read first, and
 the server's instructions say to call `guide` before the first task of a kind.
 
 **A workflow rule lives in its guide.** A change to what a tool asks or refuses updates the tool's
@@ -61,7 +62,7 @@ only for a rule of the opening steps.
 - A conversation makes one extra tool call for each kind of work it does, and holds that guide's
   text from then on. A conversation that only files invoices never reads the other seven.
 - Nothing forces the read. A client may call `record_service` without its guide, and the call
-  then follows only what the tool descriptions say. The cues in the four tool descriptions, the
+  then follows only what the tool descriptions say. The cues in those tool descriptions, the
   server's instructions and the prompt make that less likely.
 - A guide is part of the binary, so it describes the tools that binary offers. `just install` and
   a restart of Claude Desktop update the guidance, and the pasted prompt changes only when the

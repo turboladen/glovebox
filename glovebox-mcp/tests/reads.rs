@@ -52,13 +52,12 @@ async fn guide_answers_every_topic_with_its_file() {
         );
     }
 
-    // A file in the directory that no topic serves would never be read.
+    // A guide in the directory that no topic serves would never be read.
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
-        .map(|entry| {
-            let path = entry.unwrap().path();
-            path.file_stem().unwrap().to_string_lossy().into_owned()
-        })
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     files.sort();
     let mut topics = GUIDE_TOPICS.to_vec();
@@ -105,12 +104,30 @@ async fn guide_schema_lists_the_topics_as_a_plain_enum() {
         "topic must carry a description; got: {topic}"
     );
     assert_eq!(schema["required"], json!(["topic"]), "got: {schema}");
+}
 
+// The prompt's list and the tool's description say when to read each topic in
+// the same words, so a client that goes by either one reads the same guides.
+#[tokio::test]
+async fn the_prompt_and_the_guide_description_agree_on_when_to_read_a_topic() {
+    let t = connect().await;
+    let tools = t.tools().await;
     let description = description_of(&tools, "guide");
+    let prompt = PROJECT_PROMPT
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     for name in GUIDE_TOPICS {
+        let (_, rest) = prompt
+            .split_once(&format!("- `{name}`: "))
+            .unwrap_or_else(|| panic!("the prompt must list the topic {name}"));
+        let (when, _) = rest
+            .split_once('.')
+            .expect("a list item ends with a period");
         assert!(
-            description.contains(&format!("`{name}`")),
-            "the guide description must say when to read {name}; got: {description}"
+            description.contains(&format!("`{name}` {when}")),
+            "the guide description must say when to read {name} as the prompt does ({when}); got: \
+             {description}"
         );
     }
 }
@@ -144,8 +161,12 @@ async fn the_first_tool_of_a_workflow_names_its_guide() {
     let tools = t.tools().await;
     for (tool, topic) in [
         ("record_service", "filing_an_invoice"),
+        ("log_incident", "capturing_an_advisory"),
         ("plan_appointment", "planning_a_job"),
+        ("plan_work", "planning_a_job"),
         ("whats_coming", "whats_coming"),
+        ("add_schedule_item", "building_the_schedule"),
+        ("correct_service", "fixing_mistakes"),
         ("delete_service", "fixing_mistakes"),
     ] {
         let description = description_of(&tools, tool);

@@ -69,6 +69,9 @@
      the jobs the invoice finished in `work_item_ids`, and the parts the shop fitted in `part_ids`
      or `parts`, because a shop does not always fit everything that was brought. A part the shop
      supplied and that is not recorded yet goes in `parts` with the `need_id` it fills.
+   - A quote for work that was not done, such as a dealer's estimate printed on the invoice, is
+     planned work and never a line. After the service is recorded, file it with `plan_work`, with
+     the quoted amount in `est_cost_cents` and the service in `quote_service_id`.
 4. Read the result. `unfitted_needs` lists every need on a job the invoice completed whose part is
    linked but neither installed nor replaced. Ask Steve about every entry: was it fitted? When it was fitted, call
    `correct_service` with a `part_ids` list holding every part the service installed plus this one

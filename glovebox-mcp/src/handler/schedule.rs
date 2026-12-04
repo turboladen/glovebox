@@ -89,25 +89,27 @@ impl GloveboxMcp {
         description = "Add a maintenance item that applies to this car only, e.g. \"Smog check\" \
                        every 24 months, with `interval_miles` and/or `interval_months`, an \
                        optional `est_cost_cents` for the budget forecast, a `source` and `notes`. \
-                       Registration, a state inspection sticker and insurance are items like this \
-                       with `renewal: true` (paperwork, never bundled into a shop trip or a \
-                       milestone): give `interval_months` and, when the next date is known, \
-                       `next_due_on`. Any item of this car may hold `next_due_on`; it is the due \
-                       date until a service that satisfies the item (one naming it, or completing \
-                       a job filed for it) is dated after today, and from then on the item counts \
-                       from its latest service by `interval_months`; a service dated today counts \
-                       only when the date falls within half an `interval_months` of it, as the \
-                       expiry it renewed. An item that replaces an inherited one with different \
-                       intervals keeps that change in `interval_changes`; send `reason` to say \
-                       why. It appears in `whats_coming` and clears when a service is linked to \
-                       it. To change an item the car already has, inherited or not, use \
-                       `update_schedule_item` instead. Names are compared ignoring case and \
-                       surrounding spaces: an item named like one the car inherits (\"Cabin air \
-                       filter\" for \"Cabin Air Filter\") becomes this car's version of it, with \
-                       its history, its spelling of the name, and every detail you leave out \
-                       (notes, labor categories, source, factory-recommended flag, intervals, \
-                       warning window, estimated cost) copied from it, and a name the car already \
-                       has its own item for is an error."
+                       Before the first schedule change of a conversation, read `guide` with \
+                       `topic: \"building_the_schedule\"`. Registration, a state inspection \
+                       sticker and insurance are items like this with `renewal: true` (paperwork, \
+                       never bundled into a shop trip or a milestone): give `interval_months` \
+                       and, when the next date is known, `next_due_on`. Any item of this car may \
+                       hold `next_due_on`; it is the due date until a service that satisfies the \
+                       item (one naming it, or completing a job filed for it) is dated after \
+                       today, and from then on the item counts from its latest service by \
+                       `interval_months`; a service dated today counts only when the date falls \
+                       within half an `interval_months` of it, as the expiry it renewed. An item \
+                       that replaces an inherited one with different intervals keeps that change \
+                       in `interval_changes`; send `reason` to say why. It appears in \
+                       `whats_coming` and clears when a service is linked to it. To change an \
+                       item the car already has, inherited or not, use `update_schedule_item` \
+                       instead. Names are compared ignoring case and surrounding spaces: an item \
+                       named like one the car inherits (\"Cabin air filter\" for \"Cabin Air \
+                       Filter\") becomes this car's version of it, with its history, its spelling \
+                       of the name, and every detail you leave out (notes, labor categories, \
+                       source, factory-recommended flag, intervals, warning window, estimated \
+                       cost) copied from it, and a name the car already has its own item for is \
+                       an error."
     )]
     async fn add_schedule_item(
         &self,
