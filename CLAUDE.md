@@ -76,6 +76,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, t
 # `just ci` runs the seed tests that catch it, so read a failure there as a rule to decide and not as a count to update
 # A conflict inside a tool `description` is a rewrapped string: take one side, add the other side's sentence, and run `just fmt`
 # A new key on a serialized read fails the tests that pin the whole reply (`serde_json::json!({...})`); update them with the key
+# A script that inserts a function above another inserts it above that function's `///` lines, or the doc attaches to the new function
 ```
 
 ## Environment
@@ -482,7 +483,8 @@ records the inherited interval), keyed on the vehicle's own row; `create_for_veh
 the car's own version of an inherited item and a rename onto an inherited name store one too when
 the tracked intervals differ, with the inherited intervals as the old ones. A `reason` with no
 change to a tracked interval is `Invalid` and writes nothing. `list_schedule` shows `interval_changes`
-(`schedule::list_for_vehicle`; `resolve` and `effective_ids` never load them), and reminders use
+(`schedule::list_for_vehicle`; `resolve` and `effective_ids` never load them) and leaves the key
+out of an item with none, so a test asserts `is_null()` there and not `[]`, and reminders use
 only the current interval (`docs/adr/0031-a-schedule-item-keeps-its-interval-changes.md`).
 A vehicle's own item may hold `next_due_on` (never a platform or template item, and
 `fill_from_inherited` does not copy it) with `next_due_stated_on`, the `today` the write was
@@ -738,6 +740,10 @@ role per control style, and `YYYY-MM-DD` dates.
   `BadRequest` renders its message verbatim; `Db` and `Internal` are opaque to the client.
   A service's message reads correctly on both the web page and in a tool result, so it carries no
   argument syntax such as "send null". The MCP tool and field descriptions carry the wire syntax.
+- **A write that refuses a day after today calls `services::refuse_after_today`**, which gives
+  the one message (`must not be after today`). A new test of the refusal sends a fixed far date
+  such as `2999-01-01`: tomorrow counted from `services::today()` is no longer after today when
+  midnight passes between the test's read of the clock and the service's.
 - **A transaction that writes opens with `services::begin_write`.** It issues `BEGIN IMMEDIATE`,
   so the transaction holds SQLite's write lock before its first read, and the reads and checks
   that follow see the committed state. A transaction from plain `begin` holds a snapshot from its
