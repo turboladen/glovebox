@@ -914,6 +914,11 @@ role per control style, and `YYYY-MM-DD` dates.
 - **A change that moves prose between files proves no sentence was lost**: collapse the whitespace
   of the old text and of the new files, and list every 12-word run of the old text the new files
   lack. Only runs across a section boundary and the edits made on purpose may be missing.
+- **`Justfile` recipes**: `just --list` shows only the last comment line above a recipe, so that
+  line is a full sentence and the reasons go in comments inside the body. In a shebang recipe,
+  assign a command substitution to a variable before testing it: `set -e` ignores a command that
+  fails inside `[ … ]`, and the empty output then reads as a pass. Try a guard in a scratch clone
+  with `git checkout -B main <branch>`, a scratch `CARGO_INSTALL_ROOT` and a scratch `HOME`.
 - **Claude Desktop runs the installed `~/.cargo/bin/glovebox-mcp`**, so a prompt run there
   before the merge and `just install` exercises the build installed last. To check a branch against
   the owner's records, drive its `target/debug/glovebox-mcp` over stdio (`initialize`, then
