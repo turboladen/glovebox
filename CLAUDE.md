@@ -281,16 +281,18 @@ named as things a person would say:
 - `wear.rs`: `record_wear_reading`, `list_wear_readings`, `correct_wear_reading`,
   `delete_wear_reading`
 
-A change to what a tool asks or refuses updates every copy of the rule: the tool `description`,
-the field docs in `src/schemas*`, the guide topic under `glovebox-mcp/guides/` (which restates
-them for Desktop), the project prompt for a rule of its opening steps, and the ADR that decided it. `rg` the rule's key phrase across `glovebox-mcp`
-and `docs/` to find them. The `guide` tool serves each topic's text (`src/guide.rs`, compiled in
-with `include_str!`), and the tool a kind of work starts with names the topic to read first; the
-prompt's topic list and the `guide` description say when to read each topic in the same words.
-`docs/claude-desktop/glovebox-project-prompt.md` holds only the role, the opening steps, the
-topic list and the ground rules, within 8,000 characters, because Desktop caps project
-instructions at 16,000 (`tests/reads.rs` checks the length and the topics;
-`docs/adr/0035-the-server-serves-its-workflow-guides.md`).
+A change to what a tool asks or refuses updates every copy of the rule: the tool `description`, the
+field docs in `src/schemas*`, the guide topic under `glovebox-mcp/guides/` (which restates them for
+Desktop), the project prompt for a rule of its opening steps, and the ADR that decided it. `rg` the
+rule's key phrase across `glovebox-mcp` and `docs/` to find them. The `guide` tool serves each
+topic's text (`src/guide.rs`, compiled in with `include_str!`), and the tool a kind of work starts
+with names the topic to read first; the prompt's topic list and the `guide` description say when to
+read each topic in the same words. `docs/claude-desktop/glovebox-project-prompt.md` holds only the
+role, the opening steps, the topic list and the ground rules, within 8,000 characters, because
+Desktop caps project instructions at 16,000 (`tests/reads.rs` checks the length and the topics;
+`docs/adr/0035-the-server-serves-its-workflow-guides.md`). A conversation reads only the guide for
+its task, so a rule two kinds of work need is stated in both guides, as the quote rule is in
+`filing_an_invoice` and `fixing_mistakes`.
 
 Inputs are schemars-derived structs in `src/schemas/`, one module per handler file with the same
 name (`schemas/vehicles.rs` holds the inputs `handler/vehicles.rs` uses), and `src/schemas.rs`
