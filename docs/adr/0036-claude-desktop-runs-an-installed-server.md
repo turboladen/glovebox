@@ -13,19 +13,21 @@ changes the database before the branch is reviewed.
 
 ## Decision
 
-**`just install` installs the server outside the repository.** It runs
-`cargo install --path glovebox-mcp --locked`, which builds the release binary and puts it at
+**`just install` installs the server outside the repository.** It runs `cargo install --path
+glovebox-mcp --locked --force` with the root named, which builds the release binary and puts it at
 `~/.cargo/bin/glovebox-mcp` (under `CARGO_INSTALL_ROOT` or `CARGO_HOME` when one is set). Claude
-Desktop's config names that path, and the config snippets in `docs/claude-desktop/` do too.
+Desktop's config names that path, and the config snippets in `docs/claude-desktop/` do too. The
+recipe prints the path and says so when Claude Desktop's config does not name it.
 
 **The recipe installs only merged work.** It refuses a checkout that is on a branch other than
 `main`, on a detached HEAD, or that has an uncommitted or untracked change outside `.beads/`,
 whose export every `bd` write changes.
 
 **`just web` serves the live records only from `main`.** The page runs the checkout's code and
-migrates the database it opens, so on another branch or a detached HEAD the recipe refuses the
-live environment and names `just web test`. It does not ask for a clean checkout, so the owner
-can open the page with an edit in progress.
+migrates the database it opens, so on another branch or a detached HEAD the recipe refuses the live
+environment and names `just web test`. It refuses every environment while `GLOVEBOX_DB_PATH` is set,
+because that variable can point any of them at the live file. It does not ask for a clean checkout,
+so the owner can open the page with an edit in progress.
 
 ## Alternatives considered
 

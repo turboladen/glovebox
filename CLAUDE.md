@@ -20,7 +20,7 @@ setup and project prompt are in `docs/claude-desktop/`.
 ## Commands
 
 ```bash
-just install              # Install the MCP server as ~/.cargo/bin/glovebox-mcp, where Claude Desktop runs it (`cargo install --path glovebox-mcp --locked`)
+just install              # Install the MCP server as ~/.cargo/bin/glovebox-mcp, where Claude Desktop runs it (`cargo install --path glovebox-mcp --locked --force`)
                           # it refuses a checkout that is not `main` or has uncommitted changes outside `.beads/` (docs/adr/0036-claude-desktop-runs-an-installed-server.md)
 cargo build --workspace
 cargo test --workspace    # Unit tests live in glovebox-shared services; MCP tests in glovebox-mcp/tests
@@ -47,7 +47,7 @@ just backup               # Copy the current environment's database to data/back
 just reset-env test       # Delete the named non-live environment's database files (glovebox reset --env test)
 just seed test            # Fill the named non-live environment with made-up demo data (glovebox seed --env test)
 just web                  # Serve the live page on 127.0.0.1:4827 and open it; `just web test` serves data/glovebox-test.db on 4828
-                          # live is refused off `main`, because the page migrates the database it opens
+                          # live, or any environment with `GLOVEBOX_DB_PATH` set, is refused off `main`, because the page migrates the database it opens
 # Visual checks: `just seed <name>` then `just web <name>`; Playwright screenshots must go under .playwright-mcp/ (git-ignored), not the scratchpad
 # For an agent's check, serve without opening a tab: `GLOVEBOX_ENV=test cargo run --quiet --release -p glovebox-web` in the background,
 # and stop it with `kill $(lsof -tiTCP:4828 -sTCP:LISTEN)`

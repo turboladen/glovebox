@@ -8,16 +8,15 @@ data.
 ## Build and install
 
 1. Run `just install` from the repository root. It refuses a checkout that is not on `main` or
-   that has uncommitted changes, then builds the server, installs it as
-   `~/.cargo/bin/glovebox-mcp` and prints the path of Claude Desktop's config file. The installed
-   copy sits outside the repository, so a build in the repository never changes the server
-   Claude Desktop starts.
+   that has uncommitted or untracked changes outside `.beads/`, then builds the server, installs
+   it as `~/.cargo/bin/glovebox-mcp` and prints that path. The installed copy sits outside the
+   repository, so a build in the repository never changes the server Claude Desktop starts.
 2. Merge the `glovebox` entry from
    [`claude_desktop_config.snippet.json`](claude_desktop_config.snippet.json) into the `mcpServers`
    object of `~/Library/Application Support/Claude/claude_desktop_config.json`. Create the file with
    the snippet's contents if it does not exist. Both paths in the snippet are absolute: the command
-   is the installed server and the database path points at this repository, so change them if
-   your home directory or the repository is somewhere else.
+   is the path `just install` printed and the database path points at this repository, so change
+   them if your home directory or the repository is somewhere else.
 3. Quit and reopen Claude Desktop.
 4. Open Claude Desktop's connectors list and confirm that the `glovebox` server is connected and
    lists its tools, such as `record_service`, `whats_coming` and `plan_work`.
@@ -73,7 +72,8 @@ Claude Desktop. The page listens on `127.0.0.1` only and reads the same database
 Desktop server, so both programs can run at once.
 
 The page updates the database's structure when it opens it, so `just web` serves the live records
-only from `main` and refuses another branch. To try the page on made-up data, run `just seed test`
+only from `main` and refuses another branch, as it does any environment while `GLOVEBOX_DB_PATH` is
+set. To try the page on made-up data, run `just seed test`
 and then `just web test`. The test
 environment uses `data/glovebox-test.db` on port 4828. Every page shows its environment's name in
 the header, `live` included, and the database file's name as well when `GLOVEBOX_DB_PATH` chose
@@ -92,6 +92,8 @@ any other glovebox program has opened the database. Upgrade in this order:
 
 1. Stop the page if it is running.
 2. Run `just install`, then quit and reopen Claude Desktop, so the server it starts is the new one.
+   The `command` in Claude Desktop's config names the installed path, and `just install` says so
+   when it does not.
 3. Run `just web`, which builds the page from the same source before serving it.
 
 Step 2 also updates the workflow guides, which are part of the server. Paste the project prompt

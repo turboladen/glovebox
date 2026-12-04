@@ -11,15 +11,15 @@ reset-env env:
 seed env:
     cargo run --quiet --release -p glovebox-cli -- seed --env {{quote(env)}}
 
-# Serve the web page on 127.0.0.1 and open it in the browser. Use `just web test`
-# for the made-up data from `just seed test`. The page migrates the database it
-# opens, so the live one is served from `main` only.
+# Serve the web page on 127.0.0.1 and open it; `just web test` serves made-up data.
 web env="live":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ {{quote(env)}} = live ]; then
+    # The page migrates the database it opens, so the live one is served from
+    # `main` only. `GLOVEBOX_DB_PATH` can point any environment at that file.
+    if [ {{quote(env)}} = live ] || [ -n "${GLOVEBOX_DB_PATH:-}" ]; then
         {{quote(just_executable())}} --justfile {{quote(justfile())}} require-main web \
-            "Serve the live records from main, or run 'just web test'."
+            "Serve the live records from main, or run 'just web test' with GLOVEBOX_DB_PATH unset."
     fi
     GLOVEBOX_ENV={{quote(env)}} cargo run --quiet --release -p glovebox-web -- --open
 
@@ -77,16 +77,25 @@ ci: fmt-check check-layering typos audit ci-backend
 # --- Install ---
 
 # Install the MCP server outside the repository, where Claude Desktop runs it.
-# It refuses a checkout that is not a clean `main`, so the installed server is
-# always merged work.
 install: (require-main "install" "Install from main.")
     #!/usr/bin/env bash
     set -euo pipefail
+    # The installed server is merged work, so uncommitted changes are refused.
     # `.beads/` holds the issue export, which every `bd` write changes.
-    if [ -n "$(git status --porcelain -- . ':(exclude).beads')" ]; then
+    changes="$(git status --porcelain -- . ':(exclude).beads')"
+    if [ -n "$changes" ]; then
         echo "just install: the checkout has uncommitted changes. Commit or discard them first." >&2
         exit 1
     fi
-    cargo install --path glovebox-mcp --locked
-    echo "Claude Desktop config: $HOME/Library/Application Support/Claude/claude_desktop_config.json"
-    echo "Quit and reopen Claude Desktop so it starts the installed server."
+    # Naming the root makes the installed path the one this recipe prints.
+    root="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}"
+    cargo install --path glovebox-mcp --locked --force --root "$root"
+    server="$root/bin/glovebox-mcp"
+    config="$HOME/Library/Application Support/Claude/claude_desktop_config.json"
+    echo "Installed: $server"
+    if grep -qF "\"$server\"" "$config" 2>/dev/null; then
+        echo "Quit and reopen Claude Desktop so it starts the installed server."
+    else
+        echo "just install: $config does not start $server." >&2
+        echo "Set the glovebox server's \"command\" to that path, then quit and reopen Claude Desktop." >&2
+    fi
