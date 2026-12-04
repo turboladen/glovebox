@@ -74,7 +74,8 @@ mod tests {
     // Twenty-five migrations run before this one.
     const BEFORE: u32 = 25;
 
-    // One word per index, each stored in a column the index covers.
+    // Each index is searched for one word, which a row stores in a column
+    // the index covers.
     const FOUND: [(&str, &str); 4] = [
         ("fts_job_needs", "dogbone"),
         ("fts_need_options", "Bilstein"),

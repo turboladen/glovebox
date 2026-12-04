@@ -437,8 +437,9 @@ A `search_records` hit names its `kind`. A `research_finding` hit is read with
 `get_research_finding`. A `recall` hit is a recall: its `id` is the `finding_id` in
 `list_recalls`, and the finding tools do not find it. A match on a job's need or researched
 option is a `work_item` hit on the job, read with `get_checklist` and `work_item_id`; an
-`appointment` hit is read with `get_checklist` and `appointment_id`, and a `todo` hit shows in its
-appointment's checklist, or in `get_checklist` with neither id when it is on no appointment. A
+`appointment` hit is read with `get_checklist` and `appointment_id`. A `todo` hit carries
+`appointment_id` when the to-do is on an appointment and shows in that appointment's checklist,
+and it shows in `get_checklist` with neither id when the hit carries none. A
 `shop` hit is read with `get_shop` and belongs to no car. A part number also finds the job whose
 researched option carries it, however the number is spaced.
 

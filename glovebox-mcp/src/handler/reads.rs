@@ -47,11 +47,12 @@ impl GloveboxMcp {
                        is a `work_item` hit on its job, with the matching text as the snippet. A \
                        `work_item` hit is read with `get_checklist` and `work_item_id`, and an \
                        `appointment` hit with `get_checklist` and `appointment_id`; a `todo` hit \
-                       shows in its appointment's `get_checklist`, or with neither id when it is \
-                       on no appointment. A `shop` hit is read with `get_shop` and has a null \
+                       carries `appointment_id` when the to-do is on an appointment and shows in \
+                       that appointment's `get_checklist`, or with neither id when the hit \
+                       carries none. A `shop` hit is read with `get_shop` and has a null \
                        `vehicle_id`; a shop's name also finds its five newest services as \
-                       `service` hits. A `research_finding` hit is read with \
-                       `get_research_finding`; a `recall` hit is a recall, whose `id` is the \
+                       `service` hits, listed after the shop. A `research_finding` hit is read \
+                       with `get_research_finding`; a `recall` hit is a recall, whose `id` is the \
                        `finding_id` that `list_recalls` shows and `set_recall_status` takes, and \
                        the finding tools do not find it. The `research` scope covers both kinds. \
                        Narrow with `scope` and/or `vehicle_id`; with `vehicle_id`, a shop is \

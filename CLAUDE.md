@@ -559,8 +559,9 @@ it matches or refuses it, so a new spelling never creates a shop; a self-perform
 no shop. `docs/adr/0021-a-shop-is-one-record.md` records why.
 A `search_records` hit (`search::SearchHit`) is a `vehicle`, `service`, `incident`,
 `incident_followup`, `research_finding`, `recall`, `schedule_item`, `work_item`, `appointment`,
-`todo`, `part` or `shop`. A need's or option's match folds into its job's `work_item` hit, and a
-shop's hit, with a null `vehicle_id`, sits beside its five newest `service` hits
+`todo`, `part` or `shop`. A need's or option's match folds into its job's `work_item` hit, a
+`todo` hit names its appointment in `appointment_id`, and a shop's hit, with a null `vehicle_id`,
+leads its five newest `service` hits
 (`docs/adr/0034-search-covers-the-checklist-and-shops.md`).
 
 **Resources**: `glovebox://vehicles`, `glovebox://vehicles/{id}` and `…/{id}/activity`.

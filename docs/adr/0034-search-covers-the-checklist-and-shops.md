@@ -10,9 +10,9 @@ their followups, research findings, schedule items, jobs, parts and their kit it
 Much of what the owner writes while planning a shop visit sits in tables with no index: a job's
 needs and the reasons for their decisions, the options researched for each need with their
 sellers, numbers and rejection reasons, appointments and to-dos. A question such as "which job was
-the Bilstein shock for" or "when did I plan the alignment" found nothing. A match on a shop found
-the shop's five newest services (ADR-0021), but never the shop, so a client that wanted the shop
-had to call `list_shops` and match the name itself.
+the Bilstein shock for" or "when did I plan the alignment" finds nothing. A match on a shop finds
+the shop's five newest services (ADR-0021) and never the shop, so a client that wants the shop
+calls `list_shops` and matches the name itself.
 
 ## Decision
 
@@ -30,10 +30,12 @@ options is one hit. `get_checklist` with `work_item_id` reads the job with its n
 **An appointment and a to-do are their own kinds**, `appointment` (titled by its purpose) and
 `todo` (titled by its title), each with its vehicle. `get_checklist` with `appointment_id` reads
 an appointment, and a to-do shows in its appointment's checklist, or in the unscheduled one when it
-is on no appointment.
+is on no appointment. No tool maps a to-do's id to its appointment, so a `todo` hit names it in
+`appointment_id`, a key no other kind carries and a to-do on no appointment leaves out.
 
 **A shop is a `shop` hit beside its services.** A match on a shop's name, address or notes returns
-the shop, with a null `vehicle_id`, and still returns its five newest services as `service` hits.
+the shop, with a null `vehicle_id`, and its five newest services as `service` hits (ADR-0021).
+The shop and those services share one rank, and the shop is listed first.
 `get_shop` reads the shop. With a vehicle filter, a shop is a hit only when a service or an
 appointment of that vehicle names it, and the hit's `vehicle_id` stays null, because a shop belongs
 to no car.
@@ -44,8 +46,8 @@ That hit ranks after the three part-number ranks and ahead of every text match, 
 bought leads the job that researched it.
 
 **The scopes follow the kinds.** `todo` covers the planning records: jobs with their needs and
-options, appointments and to-dos. A new scope, `shops`, covers the `shop` kind only. `services`
-keeps finding a shop's services by its name and returns no `shop` hit. `all` covers everything.
+options, appointments and to-dos. The scope `shops` covers the `shop` kind only. `services`
+finds a shop's services by its name and returns no `shop` hit. `all` covers everything.
 
 **An appointment is not found by its shop's name.** `get_shop` lists a shop's appointments, so the
 shop hit leads to them.
@@ -62,7 +64,7 @@ shop hit leads to them.
   `get_shop` lists them, so the shop hit is enough, and the services already take the shop's rank
   five times over.
 - **A separate scope for appointments and to-dos.** The owner thinks of jobs, appointments and
-  to-dos as one plan, and the `todo` scope already named that plan.
+  to-dos as one plan, and the `todo` scope names that plan.
 
 ## Consequences
 
@@ -73,5 +75,5 @@ shop hit leads to them.
   migration.
 - A search that matches a shop returns one more hit than its services. A client that counts a
   shop's services from a search reads the `service` hits only.
-- Fifteen tables carry an FTS5 trigger. A transaction that writes still opens with
+- Fifteen tables carry an FTS5 trigger. A transaction that writes to one opens with
   `services::begin_write`, because a no-op first write does not take the lock on those tables.

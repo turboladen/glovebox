@@ -95,6 +95,7 @@ async fn search_records_finds_a_part_number_however_it_is_spaced() {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one search through every new kind")]
 async fn search_records_finds_the_checklist_and_shops() {
     let t = connect().await;
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
@@ -130,7 +131,11 @@ async fn search_records_finds_the_checklist_and_shops() {
     let todo = t
         .call(
             "add_todo",
-            json!({ "vehicle_id": v.id, "title": "Pack the Alpine chains" }),
+            json!({
+                "vehicle_id": v.id,
+                "title": "Pack the Alpine chains",
+                "appointment_id": visit["id"]
+            }),
         )
         .await;
 
@@ -168,6 +173,11 @@ async fn search_records_finds_the_checklist_and_shops() {
         .unwrap();
     assert_eq!(shop_hit["vehicle_id"], json!(null));
     assert_eq!(shop_hit["title"], "Alpine Motors");
+    // Only the to-do's hit names an appointment.
+    for hit in hits.as_array().unwrap() {
+        let named = (hit["kind"] == "todo").then_some(&visit["id"]);
+        assert_eq!(hit.get("appointment_id"), named, "{hit}");
+    }
 
     let shops = t
         .call(

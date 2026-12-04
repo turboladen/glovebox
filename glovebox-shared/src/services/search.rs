@@ -11,7 +11,7 @@
 //! callers think in domain records, not rows. A shop belongs to no vehicle,
 //! so its hit carries no `vehicle_id`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sea_orm::*;
 
@@ -64,6 +64,10 @@ pub struct SearchHit {
     /// found by its number, and then a job whose researched option carries
     /// the number, rank ahead of every text match.
     pub rank: f64,
+    /// The appointment a `todo` hit's to-do is on. The key is absent on a
+    /// to-do on no appointment and on every other kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub appointment_id: Option<i32>,
 }
 
 // A part found by its number leads the results: the owner who types a number
@@ -412,7 +416,39 @@ pub async fn search(
 
     let mut subs = text_arms(scope, vehicle_id.is_some());
     subs.extend(number_arms(db, query, scope, vehicle_id).await?);
-    ranked_hits(db, &subs, match_expr, vehicle_id).await
+    let mut hits = ranked_hits(db, &subs, match_expr, vehicle_id).await?;
+    name_todo_appointments(db, &mut hits).await?;
+    Ok(hits)
+}
+
+/// Sets `appointment_id` on each `todo` hit whose to-do is on an appointment.
+async fn name_todo_appointments(
+    db: &impl ConnectionTrait,
+    hits: &mut [SearchHit],
+) -> DomainResult<()> {
+    use crate::entities::todo;
+
+    // A to-do's appointment is the only way to read it, and no tool maps a
+    // to-do's id to one, so the hit carries it.
+    let is_todo = |hit: &SearchHit| hit.kind == "todo";
+    let ids: Vec<i32> = hits.iter().filter(|h| is_todo(h)).map(|h| h.id).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let appointments: HashMap<i32, i32> = todo::Entity::find()
+        .select_only()
+        .columns([todo::Column::Id, todo::Column::AppointmentId])
+        .filter(todo::Column::Id.is_in(ids))
+        .filter(todo::Column::AppointmentId.is_not_null())
+        .into_tuple::<(i32, i32)>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect();
+    for hit in hits.iter_mut().filter(|h| is_todo(h)) {
+        hit.appointment_id = appointments.get(&hit.id).copied();
+    }
+    Ok(())
 }
 
 /// The text-match UNION ALL arms of every kind `scope` covers; `filt` adds the
@@ -688,10 +724,14 @@ async fn ranked_hits(
     // The CTE must be MATERIALIZED: if SQLite flattens the arms into the
     // aggregate query, bm25() lands outside its FTS cursor and fails with
     // "unable to use function bm25 in the requested context".
+
+    // A shop and the services found through it share one rank, because both
+    // arms score the same `fts_shops` row. The shop sorts first among them,
+    // so the cap never keeps those services and drops the shop.
     let sql = format!(
         "WITH raw AS MATERIALIZED ({}) SELECT kind, id, vehicle_id, title, snippet, MIN(rank) AS \
-         rank FROM raw GROUP BY kind, id, vehicle_id ORDER BY rank ASC, kind ASC, id ASC, \
-         vehicle_id ASC LIMIT {LIMIT}",
+         rank FROM raw GROUP BY kind, id, vehicle_id ORDER BY rank ASC, kind = 'shop' DESC, kind \
+         ASC, id ASC, vehicle_id ASC LIMIT {LIMIT}",
         subs.join(" UNION ALL ")
     );
     let values: Vec<Value> = match vehicle_id {
@@ -715,6 +755,7 @@ async fn ranked_hits(
             title: row.try_get("", "title")?,
             snippet: row.try_get("", "snippet")?,
             rank: row.try_get("", "rank")?,
+            appointment_id: None,
         });
     }
     Ok(hits)
@@ -1868,7 +1909,8 @@ mod tests {
         id
     }
 
-    // Kinds and ids, sorted, so a test compares sets of records.
+    // The pairs are sorted, so a test compares two sets of records whatever
+    // order they come in.
     fn records(list: &[(&str, i32)]) -> Vec<(String, i32)> {
         let mut found: Vec<(String, i32)> =
             list.iter().map(|(k, i)| ((*k).to_owned(), *i)).collect();
@@ -1954,9 +1996,110 @@ mod tests {
             kinds_and_ids(&hits),
             records(&[("service", service), ("shop", shop)])
         );
-        let hit = hits.iter().find(|h| h.kind == "shop").unwrap();
+        // The shop and its service share one rank, and the shop leads.
+        let hit = &hits[0];
+        assert_eq!(hit.kind, "shop");
         assert_eq!(hit.vehicle_id, None);
         assert_eq!(hit.title, "Clovis Volkswagen");
+    }
+
+    #[tokio::test]
+    async fn a_todo_hit_names_its_appointment() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Golf R").await;
+        let visit = seed_appointment(&db, v, "Spring service", None, None).await;
+        let on_visit = crate::services::todo::add(
+            &db,
+            v,
+            crate::inputs::todo::NewTodo {
+                title: "Bring the spare key".into(),
+                appointment_id: Some(visit),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+        let loose = seed_todo(&db, v, "Find the spare wheel lock").await;
+
+        let hits = search(&db, "spare", SearchScope::Todo, None).await.unwrap();
+        let appointment_of = |id| hits.iter().find(|h| h.id == id).unwrap().appointment_id;
+        assert_eq!(appointment_of(on_visit), Some(visit));
+        assert_eq!(appointment_of(loose), None);
+        // Only a to-do on an appointment serializes the key.
+        let keyed: Vec<bool> = [on_visit, loose]
+            .into_iter()
+            .map(|id| {
+                let hit = hits.iter().find(|h| h.id == id).unwrap();
+                serde_json::to_value(hit)
+                    .unwrap()
+                    .get("appointment_id")
+                    .is_some()
+            })
+            .collect();
+        assert_eq!(keyed, [true, false]);
+
+        // An appointment hit is not a to-do and carries no such key.
+        let hits = search(&db, "spring", SearchScope::Todo, None)
+            .await
+            .unwrap();
+        assert_eq!(kinds_and_ids(&hits), records(&[("appointment", visit)]));
+        assert_eq!(hits[0].appointment_id, None);
+    }
+
+    // The update triggers keep each index in step: the old words leave it and
+    // the new ones enter.
+    #[tokio::test]
+    async fn an_edited_option_appointment_or_todo_is_found_by_its_new_text() {
+        use sea_orm::sea_query::Expr;
+
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Golf R").await;
+        let job = seed_work_item(&db, v, "Mounts").await;
+        let need = seed_need(&db, v, job, "Insert").await;
+        let option = seed_option(&db, v, need, "Motorsport puck", None).await;
+        let visit = seed_appointment(&db, v, "Service", Some("Drop off Saturday"), None).await;
+        let todo = seed_todo(&db, v, "Bring the receipt").await;
+
+        entities::need_option::Entity::update_many()
+            .col_expr(
+                entities::need_option::Column::Description,
+                Expr::value("Billet bushing"),
+            )
+            .filter(entities::need_option::Column::Id.eq(option))
+            .exec(&db)
+            .await
+            .unwrap();
+        entities::appointment::Entity::update_many()
+            .col_expr(
+                entities::appointment::Column::Notes,
+                Expr::value("Collect on Tuesday"),
+            )
+            .filter(entities::appointment::Column::Id.eq(visit))
+            .exec(&db)
+            .await
+            .unwrap();
+        entities::todo::Entity::update_many()
+            .col_expr(
+                entities::todo::Column::Title,
+                Expr::value("Bring the voucher"),
+            )
+            .filter(entities::todo::Column::Id.eq(todo))
+            .exec(&db)
+            .await
+            .unwrap();
+
+        for gone in ["motorsport", "saturday", "receipt"] {
+            assert_empty(&search(&db, gone, SearchScope::All, None).await.unwrap());
+        }
+        for (word, record) in [
+            ("billet", ("work_item", job)),
+            ("tuesday", ("appointment", visit)),
+            ("voucher", ("todo", todo)),
+        ] {
+            let hits = search(&db, word, SearchScope::All, None).await.unwrap();
+            assert_eq!(kinds_and_ids(&hits), records(&[record]), "{word}");
+        }
     }
 
     #[tokio::test]
