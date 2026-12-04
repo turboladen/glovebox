@@ -35,6 +35,14 @@ crate::vocab::vocabulary! {
     }
 }
 
+impl SearchScope {
+    /// True when this scope includes the records of `kind`; `all` includes
+    /// every kind.
+    fn covers(self, kind: SearchScope) -> bool {
+        self == SearchScope::All || self == kind
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SearchHit {
     /// Domain record kind: `vehicle`, `service`, `incident`,
@@ -114,10 +122,10 @@ async fn number_arms(
         return Ok(Vec::new());
     }
     let mut arms = Vec::new();
-    if scope == SearchScope::All || scope == SearchScope::Parts {
+    if scope.covers(SearchScope::Parts) {
         arms.extend(part_number_arms(db, &keys, vehicle_id).await?);
     }
-    if scope == SearchScope::All || scope == SearchScope::Todo {
+    if scope.covers(SearchScope::Todo) {
         arms.extend(option_number_arm(db, &keys, vehicle_id).await?);
     }
     Ok(arms)
@@ -128,29 +136,52 @@ fn number_matches(keys: &HashSet<String>, number: Option<&str>) -> bool {
     number.is_some_and(|n| keys.contains(&number_key(n)))
 }
 
-/// One arm that returns the records of `kind` with the given ids, each with
-/// `snippet` as its matching text. `record` is the alias of the table that
-/// holds the record's id, `vehicle_id` and `title_col`.
+/// The record a number hit names: its kind, the alias of the table that
+/// holds its `id` and `vehicle_id`, and the expression for its title.
+struct NumberHit {
+    kind: &'static str,
+    record: &'static str,
+    title: &'static str,
+}
+
+const PART_HIT: NumberHit = NumberHit {
+    kind: "part",
+    record: "p",
+    title: "p.name",
+};
+
+const JOB_HIT: NumberHit = NumberHit {
+    kind: "work_item",
+    record: "wi",
+    title: "wi.title",
+};
+
+/// One arm that returns the records `hit` describes for the rows of `from`
+/// whose `id_col` is one of `ids`, each with `snippet` as its matching text.
 //
 // The ids were read from the database, already limited to the vehicle, and
 // are integers, so formatting them into the SQL is safe.
 fn number_arm(
-    (kind, record, title_col): (&str, &str, &str),
+    hit: &NumberHit,
     snippet: &str,
     from: &str,
     id_col: &str,
     ids: &[i32],
     rank: f64,
 ) -> String {
+    let NumberHit {
+        kind,
+        record,
+        title,
+    } = hit;
     let list = ids
         .iter()
         .map(i32::to_string)
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "SELECT '{kind}' AS kind, {record}.id AS id, {record}.vehicle_id AS vehicle_id, \
-         {title_col} AS title, {snippet} AS snippet, {rank:.1} AS rank FROM {from} WHERE {id_col} \
-         IN ({list})"
+        "SELECT '{kind}' AS kind, {record}.id AS id, {record}.vehicle_id AS vehicle_id, {title} \
+         AS title, {snippet} AS snippet, {rank:.1} AS rank FROM {from} WHERE {id_col} IN ({list})"
     )
 }
 
@@ -187,7 +218,7 @@ async fn option_number_arm(
     // An option's number ranks after every number a part records, so a part
     // already bought leads the job that researched it.
     Ok(Some(number_arm(
-        ("work_item", "wi", "wi.title"),
+        &JOB_HIT,
         "o.part_number",
         "need_options o JOIN job_needs n ON n.id = o.need_id JOIN work_items wi ON wi.id = \
          n.work_item_id",
@@ -205,8 +236,6 @@ async fn part_number_arms(
     vehicle_id: Option<i32>,
 ) -> DomainResult<Vec<String>> {
     use crate::entities::{part, part_content};
-
-    let matches = |number: &Option<String>| number_matches(keys, number.as_deref());
 
     let mut parts = part::Entity::find()
         .select_only()
@@ -237,9 +266,9 @@ async fn part_number_arms(
         .all(db)
         .await?
     {
-        if matches(&number) {
+        if number_matches(keys, number.as_deref()) {
             by_number.push(id);
-        } else if matches(&oe) {
+        } else if number_matches(keys, oe.as_deref()) {
             by_oe.push(id);
         }
     }
@@ -248,7 +277,7 @@ async fn part_number_arms(
         .all(db)
         .await?
     {
-        if matches(&number) {
+        if number_matches(keys, number.as_deref()) {
             by_item.push(id);
         }
     }
@@ -256,7 +285,7 @@ async fn part_number_arms(
     // The ranks differ so that a part found several ways shows its own number
     // before its replaced number before a kit item's number.
     let arm = |snippet: &str, from: &str, id_col: &str, ids: &[i32], rank: f64| {
-        number_arm(("part", "p", "p.name"), snippet, from, id_col, ids, rank)
+        number_arm(&PART_HIT, snippet, from, id_col, ids, rank)
     };
     let mut arms = Vec::new();
     if !by_number.is_empty() {
@@ -321,13 +350,33 @@ fn subquery(
     title_expr: &str,
     vehicle_filter: bool,
 ) -> String {
-    let filter = if vehicle_filter {
-        format!(" AND {vehicle_col} = ?2")
-    } else {
-        String::new()
-    };
+    let condition = vehicle_filter.then(|| format!("{vehicle_col} = ?2"));
+    match_arm(
+        kind,
+        fts,
+        joins,
+        id_col,
+        vehicle_col,
+        title_expr,
+        condition.as_deref(),
+    )
+}
+
+/// The arm [`subquery`] builds, with the vehicle condition written by the
+/// caller: `vehicle_expr` is the hit's `vehicle_id`, and `condition`, when
+/// given, is what a hit must also meet, with `?2` as the vehicle id.
+fn match_arm(
+    kind: &str,
+    fts: &str,
+    joins: &str,
+    id_col: &str,
+    vehicle_expr: &str,
+    title_expr: &str,
+    condition: Option<&str>,
+) -> String {
+    let filter = condition.map_or_else(String::new, |c| format!(" AND {c}"));
     format!(
-        "SELECT '{kind}' AS kind, {id_col} AS id, {vehicle_col} AS vehicle_id, {title_expr} AS \
+        "SELECT '{kind}' AS kind, {id_col} AS id, {vehicle_expr} AS vehicle_id, {title_expr} AS \
          title, COALESCE(snippet({fts}, -1, '[', ']', '\u{2026}', 16), '') AS snippet, \
          bm25({fts}) AS rank FROM {fts} {joins} WHERE {fts} MATCH ?1{filter}"
     )
@@ -369,7 +418,7 @@ pub async fn search(
 /// The text-match UNION ALL arms of every kind `scope` covers; `filt` adds the
 /// vehicle filter to each.
 fn text_arms(scope: SearchScope, filt: bool) -> Vec<String> {
-    let want = |s: SearchScope| scope == SearchScope::All || scope == s;
+    let want = |kind: SearchScope| scope.covers(kind);
     let mut subs: Vec<String> = Vec::new();
 
     if want(SearchScope::Vehicles) {
@@ -482,23 +531,19 @@ fn checklist_arms(filt: bool) -> Vec<String> {
 /// on, a shop is found only when a service or an appointment of that vehicle
 /// names it.
 fn shop_arm(filt: bool) -> String {
-    // The filter sits in the join, because `subquery` compares the vehicle
-    // column with `?2` and a shop's is the null literal.
-    let joins = if filt {
-        "JOIN shops sh ON sh.id = fts_shops.rowid AND (EXISTS (SELECT 1 FROM service_records r \
-         WHERE r.shop_id = sh.id AND r.vehicle_id = ?2) OR EXISTS (SELECT 1 FROM appointments ap \
-         WHERE ap.shop_id = sh.id AND ap.vehicle_id = ?2))"
-    } else {
-        "JOIN shops sh ON sh.id = fts_shops.rowid"
-    };
-    subquery(
+    // A shop has no vehicle column to compare, so the condition asks whether
+    // a record of the vehicle names the shop.
+    let used_by_vehicle = "(EXISTS (SELECT 1 FROM service_records r WHERE r.shop_id = sh.id AND \
+                           r.vehicle_id = ?2) OR EXISTS (SELECT 1 FROM appointments ap WHERE \
+                           ap.shop_id = sh.id AND ap.vehicle_id = ?2))";
+    match_arm(
         "shop",
         "fts_shops",
-        joins,
+        "JOIN shops sh ON sh.id = fts_shops.rowid",
         "sh.id",
         "NULL",
         "sh.name",
-        false,
+        filt.then_some(used_by_vehicle),
     )
 }
 
@@ -1823,18 +1868,17 @@ mod tests {
         id
     }
 
-    // The hits' kinds and ids, sorted, so a test compares sets of records.
-    fn kinds_and_ids(hits: &[SearchHit]) -> Vec<(String, i32)> {
-        let mut found: Vec<(String, i32)> = hits.iter().map(|h| (h.kind.clone(), h.id)).collect();
-        found.sort_unstable();
-        found
-    }
-
+    // Kinds and ids, sorted, so a test compares sets of records.
     fn records(list: &[(&str, i32)]) -> Vec<(String, i32)> {
         let mut found: Vec<(String, i32)> =
             list.iter().map(|(k, i)| ((*k).to_owned(), *i)).collect();
         found.sort_unstable();
         found
+    }
+
+    fn kinds_and_ids(hits: &[SearchHit]) -> Vec<(String, i32)> {
+        let found: Vec<(&str, i32)> = hits.iter().map(|h| (h.kind.as_str(), h.id)).collect();
+        records(&found)
     }
 
     #[tokio::test]

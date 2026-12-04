@@ -74,13 +74,6 @@ mod tests {
     // Twenty-five migrations run before this one.
     const BEFORE: u32 = 25;
 
-    const INDEXES: [&str; 4] = [
-        "fts_job_needs",
-        "fts_need_options",
-        "fts_appointments",
-        "fts_todos",
-    ];
-
     // One word per index, each stored in a column the index covers.
     const FOUND: [(&str, &str); 4] = [
         ("fts_job_needs", "dogbone"),
@@ -88,6 +81,10 @@ mod tests {
         ("fts_appointments", "Saturday"),
         ("fts_todos", "receipt"),
     ];
+
+    async fn integrity(db: &sea_orm::DatabaseConnection) {
+        fts_integrity(db, &FOUND.map(|(fts, _)| fts)).await;
+    }
 
     async fn counts(db: &sea_orm::DatabaseConnection) -> Vec<i64> {
         let mut found = Vec::new();
@@ -141,7 +138,7 @@ mod tests {
 
         Migrator::up(&db, Some(1)).await.unwrap();
         assert_eq!(counts(&db).await, [1, 1, 1, 1]);
-        fts_integrity(&db, &INDEXES).await;
+        integrity(&db).await;
 
         Migrator::down(&db, Some(1)).await.unwrap();
         Migrator::up(&db, Some(1)).await.unwrap();
@@ -161,6 +158,6 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(counts(&db).await, [0, 0, 0, 0]);
-        fts_integrity(&db, &INDEXES).await;
+        integrity(&db).await;
     }
 }
