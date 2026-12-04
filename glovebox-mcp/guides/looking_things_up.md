@@ -1,0 +1,39 @@
+# Looking things up
+
+A `search_records` hit names its `kind`. A `research_finding` hit is read with
+`get_research_finding`. A `recall` hit is a recall: its `id` is the `finding_id` in
+`list_recalls`, and the finding tools do not find it. A match on a job's need or researched
+option is a `work_item` hit on the job, read with `get_checklist` and `work_item_id`; an
+`appointment` hit is read with `get_checklist` and `appointment_id`. A `todo` hit carries
+`appointment_id` when the to-do is on an appointment and shows in that appointment's checklist,
+and it shows in `get_checklist` with neither id when the hit carries none. A
+`shop` hit is read with `get_shop` and belongs to no car. A part number also finds the job whose
+researched option carries it, however the number is spaced.
+
+`summarize_recent_activity` gives recent history in one call. `get_vehicle` reads one car's full
+record (VIN, engine, transmission, purchase details, plate). `list_vehicle_attributes` lists
+everything NHTSA decoded from the VIN (plant, doors, airbags, displacement and the rest, about 140 values in all), so
+call it only when a question needs such a detail; an empty list means the car has no stored decode,
+and `decode_vin` fetches one. `list_services`, `list_parts` and
+`list_incidents` list records, and `get_service` and `get_incident` read one in full.
+Each list is newest first (services by service date, incidents by when they happened, parts by
+when they were recorded) and takes `limit` (at least 1), so ask for what the question needs: "the last three
+services" is `limit: 3`. An incident dated only to the day sorts as the end of that day. `list_services` also narrows by `from` and `to`, by `shop_id` and by
+`work_kind`, which matches a service with any line of that kind, and `list_incidents` by
+`category` and `resolved`.
+When a part fails or Steve asks what a warranty still covers, call `list_parts` with
+`under_warranty: true`. It lists the purchased and installed parts whose warranty is in force. A
+part's `warranty` in any `list_parts` reply gives `in_force`, `days_left` and `miles_left`; a
+warranty with both a date and a mileage ends at whichever comes first, so report `in_force` and
+never the more generous bound.
+`search_records` searches everything (the `todo` scope covers jobs, appointments and to-dos, and
+`shops` covers shops), and `cost_summary` reports what the car has cost. For
+"what did I spend this year", pass `from` and `to` (inclusive dates); the reply then counts only
+the services and parts dated inside the range. Its cost per 1,000 miles is the range's cost over
+the miles from the latest odometer reading on or before `from` to the highest reading on or before
+`to`. `history_starts_on` dates the starting reading: when it is after `from`, no reading was that
+early, the miles before it are missing and the rate reads high, so say so. `by_work_kind` splits the lines into maintenance, repairs, mods
+and the rest, each with what Steve paid and what someone else covered. That split is by line, so do not compare
+it with the summary's own `out_of_pocket_cents` and `covered_cents` or present it as a share of
+them. `save_note`
+keeps a plain fact worth remembering.

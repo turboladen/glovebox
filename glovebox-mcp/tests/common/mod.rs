@@ -69,6 +69,19 @@ impl TestClient {
         }
     }
 
+    /// Calls a tool and returns its first text block as the tool wrote it.
+    /// Panics on any error.
+    pub async fn call_text(&self, tool: &str, args: Value) -> String {
+        match self.raw_call(tool, args).await {
+            Ok(result) if result["isError"] != true => result["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{tool} must answer with a text block; got: {result}"))
+                .to_owned(),
+            Ok(result) => panic!("{tool} returned a tool error: {result}"),
+            Err(e) => panic!("{tool} failed at the protocol level: {e}"),
+        }
+    }
+
     /// Calls a tool that must fail and returns the error text. Panics if the
     /// call succeeds.
     pub async fn call_err(&self, tool: &str, args: Value) -> String {

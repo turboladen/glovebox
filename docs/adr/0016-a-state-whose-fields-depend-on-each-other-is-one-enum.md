@@ -57,8 +57,8 @@ another field becomes a variant of that command. A column that depends on nothin
 `Option<Option<T>>` field.
 
 **Output stays flat.** A summary serializes the same keys it does now, filled from the enum. The
-MCP replies, the tool descriptions, the Claude Desktop project prompt and the web templates do
-not change when an area converts.
+MCP replies, the tool descriptions, the workflow guides, the Claude Desktop project prompt and the
+web templates do not change when an area converts.
 
 **Each converted area adds CHECK constraints to its table.** One migration per area refuses to
 finish while a row breaks a rule, as `m20261115_000001_vocabulary_values` does, and then adds the
@@ -113,8 +113,8 @@ These have no rule between their columns and stay as they are:
 ## Alternatives considered
 
 - **Serialize the enum as a tagged object.** Each reply would carry only the fields its state
-  has, but every MCP test that reads a key, every tool description that names one and the project
-  prompt would change with each area.
+  has, but every MCP test that reads a key and every tool description and workflow guide that
+  names one would change with each area.
 - **Store the enum in the entity.** SeaORM maps a field to one column. An enum with data in its
   variants spans several, so every read and write would need hand-written conversion in the
   entity, which is the service's job here.

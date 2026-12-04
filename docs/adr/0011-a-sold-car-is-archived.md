@@ -46,5 +46,5 @@ full record set rather than the garage.
 
 - Claude Desktop does not offer an archived car in the garage, so it does not plan work for it
   unless the owner asks about it by name.
-- `whats_coming` for an archived car still answers. The project prompt tells Claude not to plan
-  work for one.
+- `whats_coming` for an archived car still answers. The `fixing_mistakes` workflow guide tells
+  Claude not to plan work for one.

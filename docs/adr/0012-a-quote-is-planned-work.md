@@ -25,12 +25,12 @@ They are never copied from the service, so correcting the service cannot leave t
 clears its `quote_service_id` in the same transaction (the `ON DELETE SET NULL` key does the same
 for any other writer), and lists it in `quotes_unlinked`.
 
-**The project prompt tells Claude Desktop** to file a quote this way and never as a zero-cost
-service line.
+**The `fixing_mistakes` workflow guide tells Claude Desktop** to file a quote this way and never
+as a zero-cost service line.
 
 ## Alternatives considered
 
-- **A project-prompt instruction alone** (`plan_work` with the source in the notes). That changes
+- **A workflow-guide instruction alone** (`plan_work` with the source in the notes). That changes
   no code, but the source of a quote stays free text, and the invoice cannot list its quotes.
 - **A separate quote table.** It would duplicate the job's estimate and need its own tools. It
   pays off only for quotes with several lines or competing quotes for one job, which nothing asks

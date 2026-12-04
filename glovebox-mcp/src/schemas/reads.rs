@@ -4,6 +4,16 @@ use glovebox_shared::{dates, error::DomainResult, services::costs::CostRange};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::guide::GuideTopic;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GuideInput {
+    /// The kind of work to read the guide for. Read a topic before the first task of that
+    /// kind in a conversation. The tool's description says when each topic applies.
+    pub topic: GuideTopic,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GetServiceInput {
