@@ -386,11 +386,8 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
 // A purchase reading dated ahead would be the newest one, and every mileage
 // estimate would start from it.
 fn validate_purchase(date: Option<chrono::NaiveDate>, mileage: Option<i32>) -> DomainResult<()> {
-    if date.is_some_and(|day| day > super::today()) {
-        return Err(DomainError::invalid(
-            "purchase_date",
-            "must not be after today",
-        ));
+    if let Some(day) = date {
+        super::refuse_after_today("purchase_date", day)?;
     }
     if mileage.is_some_and(|miles| miles < 0) {
         return Err(DomainError::invalid(

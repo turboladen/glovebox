@@ -1721,51 +1721,6 @@ async fn the_first_change_to_an_inherited_item_records_the_inherited_interval() 
     assert_eq!(listed[0].interval_changes.len(), 1);
 }
 
-// The vehicle tracks the template's 5,000 mi row, which shadows the
-// platform's 10,000 mi row of the same name, so the change counts from 5,000.
-#[tokio::test]
-async fn a_change_sent_with_a_shadowed_platform_id_counts_from_the_tracked_interval() {
-    let db = test_db().await;
-    let (pid, template_id, vid) = seed_chain(&db).await;
-    let platform = create(
-        &db,
-        NewScheduleItem {
-            platform_id: Some(pid),
-            interval_miles: Some(10_000),
-            ..item_named("Oil change")
-        },
-    )
-    .await
-    .unwrap();
-    create(
-        &db,
-        NewScheduleItem {
-            model_template_id: Some(template_id),
-            ..item_named("Oil change")
-        },
-    )
-    .await
-    .unwrap();
-
-    update_for_vehicle_on(
-        &db,
-        vid,
-        platform.id,
-        UpdateScheduleItem {
-            interval_miles: Some(Some(6000)),
-            ..Default::default()
-        },
-        day("2026-11-20"),
-    )
-    .await
-    .unwrap();
-
-    let changes = all_changes(&db).await;
-    assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].old_interval_miles, Some(5000));
-    assert_eq!(changes[0].new_interval_miles, Some(6000));
-}
-
 // Seeds a platform row (10,000 mi) and the template row (5,000 mi) that
 // shadows it, and returns the platform row, the template row and the vehicle.
 async fn shadowed_oil_change(
@@ -1796,6 +1751,32 @@ async fn shadowed_oil_change(
     .await
     .unwrap();
     (platform, template, vid)
+}
+
+// The vehicle tracks the template's 5,000 mi row, which shadows the
+// platform's 10,000 mi row of the same name, so the change counts from 5,000.
+#[tokio::test]
+async fn a_change_sent_with_a_shadowed_platform_id_counts_from_the_tracked_interval() {
+    let db = test_db().await;
+    let (platform, _, vid) = shadowed_oil_change(&db).await;
+
+    update_for_vehicle_on(
+        &db,
+        vid,
+        platform.id,
+        UpdateScheduleItem {
+            interval_miles: Some(Some(6000)),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+
+    let changes = all_changes(&db).await;
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].old_interval_miles, Some(5000));
+    assert_eq!(changes[0].new_interval_miles, Some(6000));
 }
 
 // The copy starts from the template row the vehicle tracks, not from the
