@@ -12,6 +12,7 @@
 //! start the process can read and write every vehicle record, so access
 //! control is the operating system's file permissions on the database.
 
+mod guide;
 mod handler;
 mod schemas;
 

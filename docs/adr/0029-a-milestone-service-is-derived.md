@@ -108,7 +108,7 @@ read when a conversation needs it.
 - **Seeding VW's milestone checklists.** The seed holds only items with real intervals, not the
   manufacturer's inspection checklist ("inspect brake pads", "check tire pressure"), and copying
   that list into a migration would invent intervals for items that have none. The milestone means
-  "the tracked items due by 70k", and the project prompt tells Claude to say so.
+  "the tracked items due by 70k", and the `whats_coming` workflow guide tells Claude to say so.
 - **Always naming the next mark.** A car at 64,500 that has not had its 60k service would read
   `70k service`, with the overdue 60k items under it, while the owner and the shop call the visit
   the 60k service.

@@ -1,6 +1,10 @@
 //! Tools for the reads area.
 
-use rmcp::{ErrorData as McpError, model::CallToolResult, tool, tool_router};
+use rmcp::{
+    ErrorData as McpError,
+    model::{CallToolResult, ContentBlock},
+    tool, tool_router,
+};
 
 use super::{GloveboxMcp, Parameters, domain_result};
 use glovebox_shared::services::{
@@ -10,11 +14,45 @@ use glovebox_shared::services::{
 };
 
 use crate::schemas::{
-    CostSummaryInput, GetIncidentInput, GetServiceInput, SearchRecordsInput, SummarizeActivityInput,
+    CostSummaryInput, GetIncidentInput, GetServiceInput, GuideInput, SearchRecordsInput,
+    SummarizeActivityInput,
 };
 
 #[tool_router(router = reads_router, vis = "pub(super)")]
 impl GloveboxMcp {
+    #[tool(
+        name = "guide",
+        description = "The workflow guide for one kind of work, as markdown: the steps to follow, \
+                       what to ask the owner and how to read each reply. Read a topic before the \
+                       first task of that kind in a conversation, and follow it as you follow the \
+                       project instructions; one read per conversation is enough. It reads no \
+                       record and takes no vehicle. The topics: `filing_an_invoice` before the \
+                       first `record_service`, for an invoice, a repair order or self-performed \
+                       work; `capturing_an_advisory` when a shop flagged something it did not \
+                       fix, and before logging an incident, linking a job to one or logging a \
+                       followup; `planning_a_job` before planning an appointment or a job, adding \
+                       needs and options, recording a decision, an order, a received or returned \
+                       part or a to-do, and before showing a work sheet; `whats_coming` before \
+                       answering what the car needs, what to do while it is in the shop, what the \
+                       work may cost or whether the car's warranty still covers it, and before \
+                       saving a research finding; `building_the_schedule` before adding, changing \
+                       or dismissing a schedule item, changing an interval, or filing a renewal \
+                       such as registration, an inspection sticker or insurance; \
+                       `fixing_mistakes` before correcting or deleting any record, archiving a \
+                       sold car, setting a recall's or a research finding's status, filing a \
+                       quote for work that was not done, or marking planned work done without an \
+                       invoice; `looking_things_up` before searching, listing records, reading \
+                       what a part's warranty covers or reporting what the car has cost; `shops` \
+                       before adding, merging, correcting or deleting a shop, and before \
+                       answering from a shop's history."
+    )]
+    fn guide(params: Parameters<GuideInput>) -> Result<CallToolResult, McpError> {
+        let p = tool_input!(params, "guide");
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            p.topic.text(),
+        )]))
+    }
+
     #[tool(
         name = "summarize_recent_activity",
         description = "The vehicle's recent history in one call: services, incidents, and \

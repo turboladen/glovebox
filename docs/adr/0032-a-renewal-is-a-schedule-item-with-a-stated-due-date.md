@@ -82,22 +82,22 @@ flat, and `list_schedule` shows all three columns.
   schedule item's interval, warning window, estimate and service links, and a second reminder path
   would have to be merged into `whats_coming`, the forecast and the home page.
 - **A to-do with a due date.** To-dos belong to appointments and do not recur.
-- **Prompt guidance only.** Without a stored date, a renewal not yet recorded reads due from the
+- **Workflow guidance only.** Without a stored date, a renewal not yet recorded reads due from the
   purchase date, which is wrong for most cars.
 
 ## Consequences
 
 - After an early renewal the item counts from the renewal by the interval until the owner states
   the new expiry, so a renewal recorded weeks early reads due a little early until then. The
-  project prompt tells the client to send the new expiry after recording a renewal when the
-  paperwork gives one.
+  `building_the_schedule` workflow guide tells the client to send the new expiry after recording
+  a renewal when the paperwork gives one.
 - After recording an item's newest renewal the client states the new expiry or, when that is not
   known yet, clears `next_due_on` with `null` so the item counts from the renewal. A renewal filed
   for an earlier period, with a later renewal or a later stated expiry on record, leaves
   `next_due_on` alone, so backfilling history never replaces the current expiry. `record_service`,
-  `update_schedule_item` and the project prompt say so. Without that, a date stated before the
-  renewal stays in force only while the renewal is dated on or before the stated day and the date
-  lies more than half an interval after it.
+  `update_schedule_item` and the `building_the_schedule` workflow guide say so. Without that, a
+  date stated before the renewal stays in force only while the renewal is dated on or before the
+  stated day and the date lies more than half an interval after it.
 - A reminder's `schedule_item` carries `is_renewal: true` for a renewal, so the client can leave it
   out of a shop trip, and an overdue reminder with `stated_due_on` is late by that date, whatever
   `baseline` says, only when its `days_remaining` is negative, because a reminder can be overdue

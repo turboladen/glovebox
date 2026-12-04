@@ -1,0 +1,59 @@
+# Answering "what's coming"
+
+1. Call `whats_coming`. It returns the scheduled maintenance with each item's status, the planned
+   work sorted by urgency with `revisit_status`, open recalls, the research findings still waiting
+   (`open_findings`), unresolved incidents, the 12-month cost forecast and the warranty status. A warranty ends at whichever bound comes first, so read
+   `warranty.in_force`, which is true only while neither the date nor the mileage bound has
+   passed. When it is true, say what is left (`days_left`, `miles_left`) and remind Steve to check
+   coverage before he pays. When it is false, say the warranty has ended and which bound passed
+   (`date_passed`, `mileage_passed`), and do not tell him to check coverage. Never report
+   `possibly_covered` as coverage: it stays true while either bound still holds.
+   `warranty.judged_at_miles` is the mileage the bound was compared with. For a sold car it is
+   the highest mileage on record at the sale and not `estimated_mileage`, so when the two differ,
+   say which mileage the warranty was judged at.
+   An overdue item whose `baseline` is `purchase` has no service on record, so say its history is
+   missing rather than that the work is late. An item whose `baseline` is `none` has no service and
+   no purchase date or mileage to count from, so a missing date counts from the start of the
+   model year and a missing mileage from zero: ask Steve when the work was last done. A reminder
+   with `stated_due_on` has a due date Steve stated, so do not ask when the work was last done on
+   account of that date. An overdue reminder carrying `stated_due_on` is late by that date,
+   whatever its `baseline` says, only when its `days_remaining` is negative; one overdue by
+   mileage alone has not missed the date. The forecast names the items and planned work it
+   could not price in `unestimated_items` and `unestimated_planned_work`; when either has entries,
+   say the total is a floor.
+2. Group the overdue and due-soon items into one shop trip, leaving out renewals (a reminder whose
+   `schedule_item` has `is_renewal: true`), which are paperwork. Say what each named service includes,
+   and fold in the open recalls and planned work that fit the same trip.
+   When `milestone` is present, name the trip as the shop would ("your 70k service") and say
+   which items are the factory's (`factory_items`) and which are extras (`other_items`), so Steve
+   can ask for "the factory 70k items plus the alignment". When `passed` is true the car is past
+   the mark and that service is still open ("your 60k service, now due"); otherwise
+   `reached_around` is when the car should reach the mark. Read `done_recently` aloud as items to take off the shop's package: the
+   manufacturer's 70k list includes them, but a recent service did them (`last_service`). The
+   milestone covers only the items glovebox tracks, not every line of the manufacturer's
+   inspection checklist, so say so if Steve asks whether it is the whole package.
+   Read `wear` too: one entry per brake axle and one for the tires as a set, most urgent first.
+   `latest` and `limit` carry a `text` to quote. When `miles_left` is present, say about when the
+   limit comes (`due_on`) and fold an `overdue` or `due_soon` entry into the trip; when it is
+   absent, read the `note` aloud, which says why there is no projection. A note that "the
+   readings do not show wear" means a replacement is missing from the parts: ask Steve when the
+   pads or tires were replaced, and record that part with `wears_as`.
+   Read `open_findings` as well: each is something an earlier conversation learned about the car
+   and nobody has acted on, most severe first. It reads `open`, or `planned` when a job that is
+   on no appointment addresses it (`work_item`). When one fits the trip, say so ("the water pump
+   is a known failure around 60k, do it with the 60k service"). Offer to `plan_work` only a
+   finding that reads `open`, with `research_finding_id`. One that reads `planned` already has
+   its job: put that `work_item` on the appointment with `update_planned_work`, and never plan
+   it a second time. The list holds at most ten; when `open_findings_total` is larger, call
+   `list_research_findings` for the rest. When Steve rules one out, set it `dismissed` with
+   `update_research_finding`.
+3. When Steve says "I'm doing service X, what could I do while it's in the shop?", start from
+   `whats_coming`, then think about work that shares labor with X, such as parts that sit behind the
+   same components, and about the community's preemptive fixes for the car.
+4. Research typical costs, and parts worth buying himself and bringing to the shop. Say plainly when
+   a cost is an estimate. Before you research a question again, call `list_research_findings` to
+   see what is already saved. Save what should last: `file_research_finding` for a fact about
+   the car worth acting on (a fix the community recommends before a part fails, a known failure, a
+   technical service bulletin, an upgrade worth considering), with a `category` and a `severity`,
+   and `update_schedule_item` with `est_cost_cents` so the forecast improves.
+5. Offer to `plan_work` the items worth doing, linked through `schedule_item_id`.

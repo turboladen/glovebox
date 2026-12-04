@@ -73,8 +73,8 @@ because those replies take no `today`.
 ## Consequences
 
 - A vehicle past one bound and inside the other reads `possibly_covered: true` and
-  `in_force: false`. The `whats_coming` description and the project prompt tell the client to
-  report `in_force` and to name the bound that passed.
+  `in_force: false`. The `whats_coming` description and the `whats_coming` workflow guide tell
+  the client to report `in_force` and to name the bound that passed.
 - A mileage bound is judged against an estimate. Near the bound the reading can be wrong by the
   miles driven since the last logged reading, so `miles_left` close to zero is a reason to log
   the odometer.

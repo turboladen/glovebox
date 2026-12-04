@@ -39,12 +39,16 @@ pub async fn connect() -> TestClient {
     TestClient { db, client }
 }
 
-/// The first text block of a tool result, parsed as JSON when it is JSON and
-/// kept as a plain string otherwise.
-fn first_text(result: &Value) -> Value {
-    let text = result["content"][0]["text"]
+/// The first text block of a tool result, as the tool wrote it.
+fn text_block(result: &Value) -> &str {
+    result["content"][0]["text"]
         .as_str()
-        .unwrap_or_else(|| panic!("tool result must carry a text block; got: {result}"));
+        .unwrap_or_else(|| panic!("tool result must carry a text block; got: {result}"))
+}
+
+/// A text block parsed as JSON when it is JSON and kept as a plain string
+/// otherwise.
+fn parsed(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
 }
 
@@ -62,8 +66,14 @@ impl TestClient {
 
     /// Calls a tool and returns its payload. Panics on any error.
     pub async fn call(&self, tool: &str, args: Value) -> Value {
+        parsed(&self.call_text(tool, args).await)
+    }
+
+    /// Calls a tool and returns its first text block as the tool wrote it.
+    /// Panics on any error.
+    pub async fn call_text(&self, tool: &str, args: Value) -> String {
         match self.raw_call(tool, args).await {
-            Ok(result) if result["isError"] != true => first_text(&result),
+            Ok(result) if result["isError"] != true => text_block(&result).to_owned(),
             Ok(result) => panic!("{tool} returned a tool error: {result}"),
             Err(e) => panic!("{tool} failed at the protocol level: {e}"),
         }
@@ -73,7 +83,7 @@ impl TestClient {
     /// call succeeds.
     pub async fn call_err(&self, tool: &str, args: Value) -> String {
         match self.raw_call(tool, args).await {
-            Ok(result) if result["isError"] == true => match first_text(&result) {
+            Ok(result) if result["isError"] == true => match parsed(text_block(&result)) {
                 Value::String(s) => s,
                 other => other.to_string(),
             },

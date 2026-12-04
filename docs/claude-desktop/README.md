@@ -35,6 +35,12 @@ Create a Claude Desktop project and paste the contents of
 [`glovebox-project-prompt.md`](glovebox-project-prompt.md) as the project instructions. Have every
 glovebox conversation inside that project so the instructions apply.
 
+Claude Desktop limits a project's instructions to 16,000 characters, and the prompt stays under
+8,000. It holds Claude's role, the steps that open a conversation, the ground rules and a list of
+workflow guides. The steps for each kind of work, such as filing an invoice or planning a job, are
+built into the server, and Claude reads them through the `guide` tool when the work starts, so
+they are not pasted anywhere.
+
 ## First conversation
 
 - [ ] Ask Claude to add the car. It calls `list_model_templates` and then `add_vehicle` with the
@@ -81,6 +87,9 @@ any other glovebox program has opened the database. Upgrade in this order:
 1. Stop the page if it is running.
 2. Run `just install`, then quit and reopen Claude Desktop, so the server it starts is the new one.
 3. Run `just web`, which builds the page from the same source before serving it.
+
+Step 2 also updates the workflow guides, which are part of the server. Paste the project prompt
+into the project again only when `glovebox-project-prompt.md` itself changed.
 
 ## Environment
 

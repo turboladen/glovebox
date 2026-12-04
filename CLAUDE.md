@@ -275,16 +275,22 @@ named as things a person would say:
 - `recalls.rs`: `check_recalls`, `list_recalls`, `set_recall_status`, `file_research_finding`,
   `list_research_findings`, `get_research_finding`, `update_research_finding`,
   `delete_research_finding`
-- `reads.rs`: `summarize_recent_activity`, `search_records`, `cost_summary`, `get_service`,
-  `get_incident`
+- `reads.rs`: `guide`, `summarize_recent_activity`, `search_records`, `cost_summary`,
+  `get_service`, `get_incident`
 - `shops.rs`: `list_shops`, `add_shop`, `get_shop`, `update_shop`, `merge_shops`, `delete_shop`
 - `wear.rs`: `record_wear_reading`, `list_wear_readings`, `correct_wear_reading`,
   `delete_wear_reading`
 
 A change to what a tool asks or refuses updates every copy of the rule: the tool `description`,
-the field docs in `src/schemas*`, `docs/claude-desktop/glovebox-project-prompt.md` (which restates
-them for Desktop) and the ADR that decided it. `rg` the rule's key phrase across `glovebox-mcp/src`
-and `docs/` to find them.
+the field docs in `src/schemas*`, the guide topic under `glovebox-mcp/guides/` (which restates
+them for Desktop), the project prompt for a rule of its opening steps, and the ADR that decided it. `rg` the rule's key phrase across `glovebox-mcp`
+and `docs/` to find them. The `guide` tool serves each topic's text (`src/guide.rs`, compiled in
+with `include_str!`), and the tool a kind of work starts with names the topic to read first; the
+prompt's topic list and the `guide` description say when to read each topic in the same words.
+`docs/claude-desktop/glovebox-project-prompt.md` holds only the role, the opening steps, the
+topic list and the ground rules, within 8,000 characters, because Desktop caps project
+instructions at 16,000 (`tests/reads.rs` checks the length and the topics;
+`docs/adr/0035-the-server-serves-its-workflow-guides.md`).
 
 Inputs are schemars-derived structs in `src/schemas/`, one module per handler file with the same
 name (`schemas/vehicles.rs` holds the inputs `handler/vehicles.rs` uses), and `src/schemas.rs`
@@ -304,7 +310,7 @@ and `remove_contents`, is a plain `Option<Vec<T>>`, and `null` there changes not
 `#[serde(deny_unknown_fields)]`, so an argument the tool does not define is a tool error that names
 it. Serde does not support it together with `#[serde(flatten)]`, so input structs never flatten.
 A reply list the client is told to ask the owner about (`open_incidents`) is an `Option<Vec<T>>`:
-`[]` when the call looked and found none, and absent when it did not look. A description or prompt
+`[]` when the call looked and found none, and absent when it did not look. A description or guide
 that tells the client to add to a list an update REPLACES says to send every stored value plus the
 new one.
 

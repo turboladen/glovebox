@@ -40,6 +40,6 @@ phase.
 ## Consequences
 
 - An appointment whose date passed without the trip reads `in_shop` until it is re-dated,
-  cancelled or filed. The project prompt tells Claude Desktop to ask about one whose date is more
-  than a few days past.
+  cancelled or filed. The `planning_a_job` workflow guide tells Claude Desktop to ask about one
+  whose date is more than a few days past.
 - The phase can change overnight with no write, so a cached read can be a day stale.

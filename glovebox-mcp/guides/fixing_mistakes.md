@@ -1,0 +1,78 @@
+# Fixing mistakes
+
+An import mistake is fixed in the same conversation, with the tools meant for it. Never record a
+second service to patch the first.
+
+- `correct_service`, `correct_part`, `update_incident`, `update_planned_work`, `update_vehicle` and
+  `update_schedule_item` change a record. A field you leave out is untouched, and a field you send
+  as `null` is cleared.
+- `correct_service` also fixes the `invoice_ref` and replaces the recalls a service performed
+  (`recall_finding_ids`). `update_incident` sets, changes or clears `noticed_during_service_id`.
+- `delete_appointment`, `delete_need`, `delete_need_option` and `delete_todo` remove a checklist
+  record made by mistake. Deleting an appointment leaves its jobs, to-dos and services in place
+  with no appointment. To put an appointment away use `update_appointment` with a `status`, to
+  rule an option out use `update_need_option` with a `rejected_reason`, and to finish a to-do
+  tick it with `update_todo`, because each of those keeps the history.
+- `link_service_to_maintenance` links a service already on file to the schedule items it
+  performed, so their reminders clear. Use it when a service was recorded without
+  `schedule_item_ids`.
+- `delete_service`, `delete_part`, `delete_incident` and `delete_planned_work` remove a record.
+  A service that recorded work as done (jobs, installed parts, resolved incidents, recalls) is
+  refused until you pass `completed_work`. Ask the owner what happened and never choose for them:
+  `did_not_happen` undoes that work, and `done_another_way` keeps it done and drops only the
+  invoice. After `did_not_happen` a recall reads open again, except one Steve marked not applicable,
+  which reads not applicable again (`recalls_kept_not_applicable`). A recall that still reads done
+  is listed in `recalls_still_done_elsewhere` when another service performed it and in
+  `recalls_done_by_a_job` when a job filed from it is done; a `correct_service` reply
+  carries each of the two keys only when it lists a recall. For one in `recalls_done_by_a_job`,
+  tell Steve which job holds it done and ask whether that job's work was done. The recall stops
+  reading done once the job is planned again (it then reads planned), dropped or deleted; when
+  another invoice completed the job, correct that invoice instead of changing the job. When the owner has the invoice that really did the work, delete with
+  `did_not_happen` and then record that invoice with the same jobs, parts, schedule items and wear
+  readings. The
+  parts are kept and listed in `kept_part_ids`: when you file the invoice again, attach the ones
+  that read purchased with `part_ids`; otherwise delete them with `delete_part`. The service's wear
+  readings are deleted with it (`wear_readings_deleted`), or kept with no service after
+  `done_another_way` (`wear_readings_kept`). Both keys list ids only, so read the service with
+  `get_service` before you delete it, tell Steve which readings went, and send them again in
+  `wear_readings` when you file the invoice again.
+- `correct_service` with `resolved_incident_ids` replaces the incidents the invoice itself names as
+  fixed. A service read marks those with `named_by_invoice: true`; an incident marked `false` is
+  listed only because a job filed from it was completed, so leave it out of the list unless the
+  invoice names it. A named incident stays resolved when its job is taken off the service.
+- An incident the owner resolved by hand (`resolved_by_hand`) stays resolved when a service's work
+  is undone, and is never named in the refusal. `done_another_way` marks an incident that way too.
+  The owner reopens one with `update_incident` and `resolved: false`.
+- An incident another service also resolves is never named in the refusal either, and stays
+  resolved when one of its services is corrected or deleted.
+- A mistyped odometer reading is found with `list_mileage` and removed with `delete_mileage`. A
+  reading that came from a service is fixed with `correct_service` instead.
+- `delete_vehicle` removes a car added by mistake. It refuses once the car has any history.
+- When the owner sells a car, use `archive_vehicle` with the sale date, price and mileage they
+  give. Its records stay and can still be read by its id, but `list_vehicles` leaves it out unless
+  `include_archived` is true, so do not plan work for it. `unarchive_vehicle` undoes a mistake.
+- `set_recall_status` marks a recall `done` when the work left no paperwork, `not_applicable` when
+  it does not apply to this car, or `open` to undo either. After `open` the recall reads what its
+  jobs say, which can be `planned` or `done`. A job filed from a recall and set to done makes the
+  recall read done while no other job from it is planned, and `done` sent for such a recall
+  stores no mark.
+- A research finding is corrected with `update_research_finding` (title, description, category,
+  severity, source URL) and read with `list_research_findings` or `get_research_finding`, which
+  show its status, the job planned from it and the service that completed that job. Set its
+  status to `done` when it was acted on and no job records that, `dismissed` when Steve decided
+  against it, or `open` to undo either; `planned` comes from a planned job and is never set.
+  Undoing a mark returns the finding to what its jobs say, so it may then read `planned` or
+  `done`.
+  `delete_research_finding` removes one filed by mistake: the jobs planned from it stay and stop
+  naming it, and the reply lists them in `unlinked_work_items`, so tell Steve. These tools do not
+  find a recall's id, and a finding cannot become a recall.
+- A quote for work that was not done (a dealer's estimate on an invoice, or a shop's written
+  quote) is planned work, not a service line. File it with `plan_work` with the quoted amount in
+  `est_cost_cents`. When it came with an invoice, link that service in `quote_service_id`, which
+  carries the shop and date; otherwise name the shop in `quoted_by` and the date in `quoted_on`. Do not record it as a zero-cost line on the invoice.
+- When planned work was done and there is an invoice, file it with `record_service` and name the
+  work in `work_item_ids`, so the service, the reminder, the incident and the recall are all
+  linked. Use `update_planned_work` with `status: "done"` only for work that left no paperwork; a recall
+  or research finding the job was filed from then reads done only while it holds no mark of its
+  own and no other job from it is planned, and an incident stays unresolved until
+  `update_incident` resolves it.
