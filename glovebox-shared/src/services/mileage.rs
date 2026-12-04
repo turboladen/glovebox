@@ -138,8 +138,9 @@ mod tests {
     async fn a_reading_dated_after_today_is_refused() {
         let db = test_db().await;
         let vid = seed_vehicle(&db).await;
-        let tomorrow = crate::services::today() + chrono::Duration::days(1);
-        let err = create(&db, vid, dated(tomorrow)).await.unwrap_err();
+        let err = create(&db, vid, dated(date("2999-01-01")))
+            .await
+            .unwrap_err();
         assert_eq!(err.to_string(), "recorded_at: must not be after today");
         assert_empty(&list(&db, vid).await.unwrap());
         create(&db, vid, dated(crate::services::today()))
