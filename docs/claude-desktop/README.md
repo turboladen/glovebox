@@ -7,11 +7,11 @@ data.
 
 ## Build and install
 
-1. Run `just install` from the repository root, on `main` with nothing uncommitted. It builds the
-   server and installs it as `~/.cargo/bin/glovebox-mcp`, then prints that path and the path of
-   Claude Desktop's config file. The installed copy sits outside the repository, so a build in
-   the repository never changes the server Claude Desktop starts. The recipe refuses a checkout
-   on another branch or with uncommitted changes.
+1. Run `just install` from the repository root. It refuses a checkout that is not on `main` or
+   that has uncommitted changes, then builds the server, installs it as
+   `~/.cargo/bin/glovebox-mcp` and prints the path of Claude Desktop's config file. The installed
+   copy sits outside the repository, so a build in the repository never changes the server
+   Claude Desktop starts.
 2. Merge the `glovebox` entry from
    [`claude_desktop_config.snippet.json`](claude_desktop_config.snippet.json) into the `mcpServers`
    object of `~/Library/Application Support/Claude/claude_desktop_config.json`. Create the file with
@@ -72,7 +72,9 @@ delete to-dos. Everything else, such as creating appointments, jobs, needs and o
 Claude Desktop. The page listens on `127.0.0.1` only and reads the same database as the Claude
 Desktop server, so both programs can run at once.
 
-To try the page on made-up data, run `just seed test` and then `just web test`. The test
+The page updates the database's structure when it opens it, so `just web` serves the live records
+only from `main` and refuses another branch. To try the page on made-up data, run `just seed test`
+and then `just web test`. The test
 environment uses `data/glovebox-test.db` on port 4828. Every page shows its environment's name in
 the header, `live` included, and the database file's name as well when `GLOVEBOX_DB_PATH` chose
 the file.

@@ -12,9 +12,27 @@ seed env:
     cargo run --quiet --release -p glovebox-cli -- seed --env {{quote(env)}}
 
 # Serve the web page on 127.0.0.1 and open it in the browser. Use `just web test`
-# for the made-up data from `just seed test`.
+# for the made-up data from `just seed test`. The page migrates the database it
+# opens, so the live one is served from `main` only.
 web env="live":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ {{quote(env)}} = live ]; then
+        {{quote(just_executable())}} --justfile {{quote(justfile())}} require-main web \
+            "Serve the live records from main, or run 'just web test'."
+    fi
     GLOVEBOX_ENV={{quote(env)}} cargo run --quiet --release -p glovebox-web -- --open
+
+# Fail unless the checkout is on `main`. `recipe` and `advice` word the refusal.
+[private]
+require-main recipe advice:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    branch="$(git branch --show-current)"
+    if [ "$branch" != main ]; then
+        echo "just {{recipe}}: this checkout is on '${branch:-a detached HEAD}'. {{advice}}" >&2
+        exit 1
+    fi
 
 # --- CI ---
 # These recipes are what GitHub Actions runs, so `just ci` reproduces CI locally.
@@ -61,20 +79,14 @@ ci: fmt-check check-layering typos audit ci-backend
 # Install the MCP server outside the repository, where Claude Desktop runs it.
 # It refuses a checkout that is not a clean `main`, so the installed server is
 # always merged work.
-install:
+install: (require-main "install" "Install from main.")
     #!/usr/bin/env bash
     set -euo pipefail
-    branch="$(git branch --show-current)"
-    if [ "$branch" != "main" ]; then
-        echo "just install: this checkout is on '${branch:-a detached HEAD}'. Install from main." >&2
-        exit 1
-    fi
     # `.beads/` holds the issue export, which every `bd` write changes.
     if [ -n "$(git status --porcelain -- . ':(exclude).beads')" ]; then
         echo "just install: the checkout has uncommitted changes. Commit or discard them first." >&2
         exit 1
     fi
     cargo install --path glovebox-mcp --locked
-    echo "Installed: ${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/glovebox-mcp"
     echo "Claude Desktop config: $HOME/Library/Application Support/Claude/claude_desktop_config.json"
     echo "Quit and reopen Claude Desktop so it starts the installed server."

@@ -21,7 +21,7 @@ setup and project prompt are in `docs/claude-desktop/`.
 
 ```bash
 just install              # Install the MCP server as ~/.cargo/bin/glovebox-mcp, where Claude Desktop runs it (`cargo install --path glovebox-mcp --locked`)
-                          # it refuses a checkout that is not `main` or has uncommitted changes outside `.beads/`; a build in the repo never changes what Desktop runs
+                          # it refuses a checkout that is not `main` or has uncommitted changes outside `.beads/` (docs/adr/0036-claude-desktop-runs-an-installed-server.md)
 cargo build --workspace
 cargo test --workspace    # Unit tests live in glovebox-shared services; MCP tests in glovebox-mcp/tests
 cargo test -p glovebox-shared test_name           # One service-level test
@@ -47,6 +47,7 @@ just backup               # Copy the current environment's database to data/back
 just reset-env test       # Delete the named non-live environment's database files (glovebox reset --env test)
 just seed test            # Fill the named non-live environment with made-up demo data (glovebox seed --env test)
 just web                  # Serve the live page on 127.0.0.1:4827 and open it; `just web test` serves data/glovebox-test.db on 4828
+                          # live is refused off `main`, because the page migrates the database it opens
 # Visual checks: `just seed <name>` then `just web <name>`; Playwright screenshots must go under .playwright-mcp/ (git-ignored), not the scratchpad
 # For an agent's check, serve without opening a tab: `GLOVEBOX_ENV=test cargo run --quiet --release -p glovebox-web` in the background,
 # and stop it with `kill $(lsof -tiTCP:4828 -sTCP:LISTEN)`
@@ -893,7 +894,8 @@ role per control style, and `YYYY-MM-DD` dates.
   breaking rows first. A CHECK passes on NULL, so compare a nullable column with `IS`
   (`source IS 'service'`), not `=`.
 - **Verify data-moving migrations against a populated copy of `data/glovebox.db`**, not just
-  `test_db()`. To migrate a copy, run `GLOVEBOX_DB_PATH=<copy> target/release/glovebox-mcp < /dev/null`
+  `test_db()`. To migrate a copy, build with `cargo build --release --locked -p glovebox-mcp` and run
+  `GLOVEBOX_DB_PATH=<copy> target/release/glovebox-mcp < /dev/null`
   (it migrates at start and exits at end of input; `glovebox backup` does not migrate). The newest
   `data/backups/glovebox-<date>-<time>.db` is a ready populated copy; copy it to a scratch
   directory first, because opening it writes a `backups/` directory beside it. Compare

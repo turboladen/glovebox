@@ -22,6 +22,11 @@ Desktop's config names that path, and the config snippets in `docs/claude-deskto
 `main`, on a detached HEAD, or that has an uncommitted or untracked change outside `.beads/`,
 whose export every `bd` write changes.
 
+**`just web` serves the live records only from `main`.** The page runs the checkout's code and
+migrates the database it opens, so on another branch or a detached HEAD the recipe refuses the
+live environment and names `just web test`. It does not ask for a clean checkout, so the owner
+can open the page with an edit in progress.
+
 ## Alternatives considered
 
 - **Keeping the binary in `target/release/` and relying on worktrees.** Branch work in a worktree
@@ -36,6 +41,9 @@ whose export every `bd` write changes.
 
 - Building, testing or serving the web page from the repository never changes the server Claude
   Desktop starts. Only `just install` does, followed by a restart of Claude Desktop.
+- The recipes are the guard. `cargo run -p glovebox-web` typed by hand on a branch, or an
+  uncommitted migration on `main` served by `just web`, still opens the live database with
+  unmerged code.
 - A branch is tried against the owner's records by running its own build over a scratch copy of
   a backup, never by installing it.
 - The database stays in the repository's `data/` directory, and the config names it by an
