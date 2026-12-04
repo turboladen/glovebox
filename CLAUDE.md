@@ -31,8 +31,11 @@ just ci                   # Everything CI runs: nightly fmt-check, layering, typ
                           # the docs step denies warnings: a public doc linking to a private item fails it
 just ci > target/ci.log 2>&1; echo exit=$?   # keep the real exit code; a pipe reports the last command's
 cargo test --workspace --locked 2>&1 | rg 'test result' | awk '{p+=$4; f+=$6} END{print p, f}'   # passed and failed totals
+rg 'test result' target/ci.log | awk '{p+=$4; f+=$6} END{print p, f}'   # the same totals from the CI log; a second test run in one Bash call passes the 600 s limit
 just fmt                  # cargo +nightly fmt — rustfmt.toml uses nightly-only options (it also rewraps `///` text, so run it after editing docs); plain `cargo fmt` passes locally but CI's format job will fail
                           # it rewraps long string literals too (`format_strings`): re-read a tool `description` before editing it again
+                          # to script an edit of a `description`: join the literal (drop each ` \`-newline and the indent after it), edit, write it back on one line, run `just fmt`
+                          # to prove a `description` changed by one sentence only, compare the joined text of `git show main:<file>` and the working file; `--word-diff` is unreadable there
                           # it runs `cargo +$GLOVEBOX_NIGHTLY` (plain `nightly` when unset); CI sets a dated nightly in ci.yml and installs it
                           # through dtolnay/rust-toolchain@master with a `toolchain:` input, because that action has no dated ref
 just check-layering       # Layering gate only (scripts/check-layering.sh)
@@ -897,6 +900,9 @@ role per control style, and `YYYY-MM-DD` dates.
 - **When a read starts deriving a value from existing rows**, query a backup copy for the rows
   the new derivation counts that the stored data did not (a completed job with an incident and
   no `resolved` link), and state in the ADR how those records read after the upgrade.
+- **A change that moves prose between files proves no sentence was lost**: collapse the whitespace
+  of the old text and of the new files, and list every 12-word run of the old text the new files
+  lack. Only runs across a section boundary and the edits made on purpose may be missing.
 - **Claude Desktop runs the main checkout's `target/release/glovebox-mcp`**, so a prompt run
   there before the merge and `just install` exercises `main`'s build. To check a branch against
   the owner's records, drive its `target/debug/glovebox-mcp` over stdio (`initialize`, then
