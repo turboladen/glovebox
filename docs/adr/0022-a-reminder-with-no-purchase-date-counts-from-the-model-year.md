@@ -30,7 +30,7 @@ interval. Otherwise it reads `none`, which tells the client that part of the due
 stand-in and that it should ask when the work was last done.
 
 **A reading below zero or dated after today is refused** by `log_mileage`, and a service or a
-vehicle's purchase record refuses a mileage below zero. A service dated ahead can still log a
+vehicle's purchase record refuses a mileage below zero and a purchase date after today. A service dated ahead can still log a
 reading dated ahead, so the mileage estimate ignores every reading dated after today.
 
 **Of a day's readings the latest is the one with the latest time**, where a reading with no time

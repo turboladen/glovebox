@@ -242,8 +242,12 @@ impl GloveboxMcp {
                        quote but no longer name it (`quotes_unlinked`). `schedule_items_released` \
                        lists the schedule items that stopped counting from the service, after \
                        either answer; their reminders count from another service or from none, so \
-                       tell the owner. To change a record rather than remove it, use \
-                       `correct_service`."
+                       tell the owner. The service's wear readings are deleted with it and listed \
+                       in `wear_readings_deleted`; after `done_another_way` they are kept with no \
+                       service and listed in `wear_readings_kept`. Both keys list ids only, so \
+                       read the service with `get_service` first when the owner should hear which \
+                       readings go or the invoice will be recorded again. To change a record \
+                       rather than remove it, use `correct_service`."
     )]
     async fn delete_service(
         &self,
@@ -267,6 +271,8 @@ impl GloveboxMcp {
                         "jobs_unassigned": out.unassigned_job_ids,
                         "quotes_unlinked": out.unlinked_quote_ids,
                         "schedule_items_released": out.released_schedule_item_ids,
+                        "wear_readings_deleted": out.deleted_wear_reading_ids,
+                        "wear_readings_kept": out.kept_wear_reading_ids,
                     })
                 }),
         )

@@ -446,20 +446,10 @@ pub async fn update_for_vehicle_on<C: ConnectionTrait + TransactionTrait>(
         }
     }
 
-    let (target, before) = if owned {
-        let before = intervals(&item);
-        (item, before)
-    } else if let Some(existing) = own_item_named(&txn, vehicle_id, &item.name).await? {
-        let before = intervals(&existing);
-        (existing, before)
-    } else {
-        // The id may name a platform row a template row of the same name
-        // shadows, and the copy takes the named row's values. The vehicle
-        // tracked the shadowing row, so the change counts from its intervals.
-        let inherited = inherited_named(&txn, &v, &item.name).await?;
-        let tracked = effective_inherited(&inherited).map_or(intervals(&item), intervals);
-        (copy_for_vehicle(&txn, &item, vehicle_id).await?, tracked)
-    };
+    // A new copy holds the intervals of the row the vehicle tracked, so the
+    // change counts from the target's intervals either way.
+    let target = own_row_for(&txn, &v, item).await?;
+    let before = intervals(&target);
     let target_name = target.name.clone();
     let updated = update(&txn, target.id, input, today).await?;
     let shadowed = inherited_named(&txn, &v, &updated.name).await?;
@@ -613,6 +603,7 @@ async fn inherited_named(
     let key = name_key(name);
     Ok(maintenance_schedule_item::Entity::find()
         .filter(owner)
+        .order_by_asc(maintenance_schedule_item::Column::Id)
         .all(db)
         .await?
         .into_iter()
@@ -677,20 +668,40 @@ fn fill_from_inherited(input: &mut NewScheduleItem, item: &maintenance_schedule_
     input.est_cost_cents = input.est_cost_cents.or(item.est_cost_cents);
 }
 
-/// Stores a vehicle-owned copy of an inherited item's full definition,
-/// pointing back at it through `overrides_item_id`.
+/// The vehicle's own row for `item`: `item` when the vehicle owns it, else
+/// the vehicle's row of that name, else a new copy of the inherited row.
+async fn own_row_for(
+    db: &impl ConnectionTrait,
+    v: &vehicle::Model,
+    item: maintenance_schedule_item::Model,
+) -> DomainResult<maintenance_schedule_item::Model> {
+    if item.vehicle_id == Some(v.id) {
+        return Ok(item);
+    }
+    if let Some(existing) = own_item_named(db, v.id, &item.name).await? {
+        return Ok(existing);
+    }
+    copy_for_vehicle(db, v, &item).await
+}
+
+/// Stores a vehicle-owned copy of the inherited row the vehicle tracks under
+/// `item`'s name, pointing back at it through `overrides_item_id`.
 async fn copy_for_vehicle(
     db: &impl ConnectionTrait,
+    v: &vehicle::Model,
     item: &maintenance_schedule_item::Model,
-    vehicle_id: i32,
 ) -> DomainResult<maintenance_schedule_item::Model> {
+    // `item` may be a platform row a template row of the same name shadows,
+    // and the vehicle tracks the template's.
+    let inherited = inherited_named(db, v, &item.name).await?;
+    let tracked = effective_inherited(&inherited).unwrap_or(item);
     let mut copy = NewScheduleItem {
-        vehicle_id: Some(vehicle_id),
-        overrides_item_id: Some(item.id),
-        enabled: Some(item.enabled),
+        vehicle_id: Some(v.id),
+        overrides_item_id: Some(tracked.id),
+        enabled: Some(tracked.enabled),
         ..Default::default()
     };
-    fill_from_inherited(&mut copy, item);
+    fill_from_inherited(&mut copy, tracked);
     insert(db, copy, super::today()).await
 }
 
@@ -1262,16 +1273,10 @@ pub async fn dismiss_for_vehicle<C: ConnectionTrait + TransactionTrait>(
 ) -> DomainResult<maintenance_schedule_item::Model> {
     let txn = super::begin_write(db).await?;
     let item = require_in_vehicle_scope(&txn, vehicle_id, schedule_item_id).await?;
+    let v = crate::services::vehicle::require(&txn, vehicle_id).await?;
 
-    // Re-dismissing an inherited item reuses the vehicle's existing copy
-    // rather than stacking a second one.
-    let target = if item.vehicle_id == Some(vehicle_id) {
-        item
-    } else if let Some(existing) = own_item_named(&txn, vehicle_id, &item.name).await? {
-        existing
-    } else {
-        copy_for_vehicle(&txn, &item, vehicle_id).await?
-    };
+    // Dismissing an inherited item again reuses the vehicle's existing copy.
+    let target = own_row_for(&txn, &v, item).await?;
 
     let notes = append_dismiss_reason(target.notes.clone(), reason.as_deref());
     let mut active: maintenance_schedule_item::ActiveModel = target.into();

@@ -2,7 +2,7 @@ mod common;
 
 use common::{connect, new_vehicle, reminder, schedule_item_every_12_months};
 use glovebox_shared::{
-    inputs::vehicle::NewVehicle,
+    inputs::{schedule::NewScheduleItem, vehicle::NewVehicle},
     services::{schedule as schedule_svc, vehicle},
 };
 use serde_json::json;
@@ -384,6 +384,84 @@ async fn schedule_svc_template(t: &common::TestClient) -> i32 {
         .await
         .unwrap()[0]
         .id
+}
+
+// The platform's row is shadowed by the template's row of the same name, and
+// a change or a dismissal sent with the platform row's id lands on a copy of
+// the template's row, the one the vehicle tracks.
+#[tokio::test]
+async fn a_shadowed_platform_id_changes_a_copy_of_the_tracked_item() {
+    let t = connect().await;
+    let template = glovebox_shared::services::model_template::list(&t.db)
+        .await
+        .unwrap()
+        .remove(0);
+    let inherited = |name: &str, miles: i32| NewScheduleItem {
+        vehicle_id: None,
+        interval_miles: Some(miles),
+        ..schedule_item_every_12_months(0, name)
+    };
+    let mut ids = Vec::new();
+    for name in ["Shadowed check", "Shadowed flush"] {
+        let platform = schedule_svc::create(
+            &t.db,
+            NewScheduleItem {
+                platform_id: template.platform_id,
+                ..inherited(name, 10_000)
+            },
+        )
+        .await
+        .unwrap();
+        let tracked = schedule_svc::create(
+            &t.db,
+            NewScheduleItem {
+                model_template_id: Some(template.id),
+                ..inherited(name, 5000)
+            },
+        )
+        .await
+        .unwrap();
+        ids.push((platform.id, tracked.id));
+    }
+    let v = vehicle::create(
+        &t.db,
+        NewVehicle {
+            model_template_id: Some(template.id),
+            ..new_vehicle("Golf")
+        },
+    )
+    .await
+    .unwrap();
+
+    let updated = t
+        .call(
+            "update_schedule_item",
+            json!({ "vehicle_id": v.id, "schedule_item_id": ids[0].0, "est_cost_cents": 9000 }),
+        )
+        .await;
+    assert_eq!(updated["interval_miles"], 5000);
+    assert_eq!(updated["overrides_item_id"], ids[0].1);
+
+    let dismissed = t
+        .call(
+            "dismiss_schedule_item",
+            json!({ "vehicle_id": v.id, "schedule_item_id": ids[1].0 }),
+        )
+        .await;
+    assert_eq!(dismissed["interval_miles"], 5000);
+    assert_eq!(dismissed["overrides_item_id"], ids[1].1);
+
+    let listed = t.call("list_schedule", json!({ "vehicle_id": v.id })).await;
+    let check = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["effective_item"]["name"] == "Shadowed check")
+        .unwrap();
+    assert_eq!(check["effective_item"]["id"], updated["id"]);
+    assert_eq!(check["overrides"]["id"], ids[0].1);
+    // The cost change moved no interval, so the item lists no interval change.
+    assert!(check["interval_changes"].is_null(), "got: {check}");
 }
 
 #[tokio::test]

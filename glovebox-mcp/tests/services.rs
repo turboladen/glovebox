@@ -2269,3 +2269,74 @@ async fn list_services_filters_by_shop_and_work_kind_and_keeps_the_newest() {
     )
     .await;
 }
+
+// Records a service that took two wear readings and nothing else, and returns
+// its id and the ids of its readings.
+async fn service_with_wear_readings(
+    t: &common::TestClient,
+    vehicle_id: i32,
+) -> (i64, Vec<serde_json::Value>) {
+    let reading = |component: &str, value: f64| {
+        json!({ "component": component, "axle": "front",
+                "reading": { "value": value, "unit": "mm" } })
+    };
+    let recorded = t
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": vehicle_id, "service_date": "2025-10-21", "mileage": 57_151,
+                "wear_readings": [reading("brake_pads", 8.0), reading("brake_rotors", 24.0)],
+            }),
+        )
+        .await;
+    let ids = recorded["wear_readings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].clone())
+        .collect();
+    (recorded["id"].as_i64().unwrap(), ids)
+}
+
+#[tokio::test]
+async fn deleting_a_service_names_the_wear_readings_it_deleted() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let (service_id, ids) = service_with_wear_readings(&t, v.id).await;
+
+    let deleted = t
+        .call(
+            "delete_service",
+            json!({ "vehicle_id": v.id, "service_id": service_id }),
+        )
+        .await;
+
+    assert_eq!(deleted["wear_readings_deleted"], json!(ids));
+    assert_eq!(deleted["wear_readings_kept"], json!([]));
+    let left = t
+        .call("list_wear_readings", json!({ "vehicle_id": v.id }))
+        .await;
+    assert_eq!(left.as_array().map(Vec::len), Some(0), "got: {left}");
+}
+
+#[tokio::test]
+async fn deleting_a_service_names_the_wear_readings_it_kept() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let (service_id, ids) = service_with_wear_readings(&t, v.id).await;
+
+    let deleted = t
+        .call(
+            "delete_service",
+            json!({ "vehicle_id": v.id, "service_id": service_id,
+                    "completed_work": "done_another_way" }),
+        )
+        .await;
+
+    assert_eq!(deleted["wear_readings_deleted"], json!([]));
+    assert_eq!(deleted["wear_readings_kept"], json!(ids));
+    let left = t
+        .call("list_wear_readings", json!({ "vehicle_id": v.id }))
+        .await;
+    assert_eq!(left.as_array().map(Vec::len), Some(2), "got: {left}");
+}

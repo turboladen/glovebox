@@ -105,13 +105,7 @@ fn validate_measure(field: &str, measure: Measure) -> DomainResult<()> {
 fn validate_day(measured_on: NaiveDate) -> DomainResult<()> {
     // A reading dated ahead would be the newest of its series and every
     // projection would start from it.
-    if measured_on > super::today() {
-        return Err(DomainError::invalid(
-            "measured_on",
-            "must not be after today",
-        ));
-    }
-    Ok(())
+    super::refuse_after_today("measured_on", measured_on)
 }
 
 fn validate_odometer(odometer: Option<i32>) -> DomainResult<()> {

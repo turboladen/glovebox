@@ -47,14 +47,8 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
     }
     // A reading dated ahead would be the newest one, and every estimate
     // would start from it.
-    if input
-        .recorded_at
-        .is_some_and(|at| at.day() > super::today())
-    {
-        return Err(DomainError::invalid(
-            "recorded_at",
-            "must not be after today",
-        ));
+    if let Some(at) = input.recorded_at {
+        super::refuse_after_today("recorded_at", at.day())?;
     }
     let txn = super::begin_write(db).await?;
     let db = &txn;

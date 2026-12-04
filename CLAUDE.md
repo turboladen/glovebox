@@ -463,7 +463,8 @@ is the newest one a shop stated in the series, else `wear::default_limit` (none 
 nothing from a flat or rising series, saying why in `note`. `record_service` writes inline
 `wear_readings` with its date and mileage (`correct_service` moves the ones that took them,
 `wear::follow_service`), every service read lists them, and `delete_service`
-deletes them unless the work was done another way. Readings do not count as work done.
+deletes them unless the work was done another way, and its reply names them
+(`wear_readings_deleted`, `wear_readings_kept`). Readings do not count as work done.
 
 **Schedule names** compare through `schedule::name_key` (ASCII case and surrounding spaces do not
 matter), so a vehicle's "Cabin air filter" shadows the inherited "Cabin Air Filter". A new item that shadows an inherited one takes that
@@ -506,7 +507,7 @@ so a test needs no network, and report a failed lookup as `vin_decode_error` in 
 (`docs/adr/0024-vin-attributes-are-readable.md`). Each reminder
 carries a `baseline`, what it counts from (`last_service`, `purchase` or `none`, even while a
 stated date in force is the time due date; with no purchase date a time-based
-item counts from the model year, and the mileage estimate ignores a reading dated after today:
+item counts from the model year, a purchase date after today is refused, and the mileage estimate ignores a reading dated after today:
 `docs/adr/0022-a-reminder-with-no-purchase-date-counts-from-the-model-year.md`), the forecast names the schedule items
 and planned work it left unpriced, `bundle_suggestions` is one entry listing every overdue or
 due-soon item that is not a renewal when there are two or more, and a stored recall title is the NHTSA component in title
