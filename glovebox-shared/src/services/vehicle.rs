@@ -114,7 +114,7 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     mut input: NewVehicle,
 ) -> DomainResult<vehicle::Model> {
-    validate_purchase_mileage(input.purchase_mileage)?;
+    validate_purchase(input.purchase_date, input.purchase_mileage)?;
     let txn = super::begin_write(db).await?;
     let db = &txn;
     fill_new_from_template(db, &mut input).await?;
@@ -193,7 +193,7 @@ where
     // Each refusal `create` can give comes before the request, so a bad input
     // costs no lookup. The request runs outside any transaction, and `create`
     // checks again inside its own.
-    validate_purchase_mileage(input.purchase_mileage)?;
+    validate_purchase(input.purchase_date, input.purchase_mileage)?;
     require_template(db, input.model_template_id).await?;
     let mut input = input;
     input.vin = input
@@ -291,7 +291,10 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         input.sold_price_cents.flatten(),
         input.sold_mileage.flatten(),
     )?;
-    validate_purchase_mileage(input.purchase_mileage.flatten())?;
+    validate_purchase(
+        input.purchase_date.flatten(),
+        input.purchase_mileage.flatten(),
+    )?;
     let txn = super::begin_write(db).await?;
     let db = &txn;
     let existing = require(db, id).await?;
@@ -380,7 +383,15 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     Ok(out)
 }
 
-fn validate_purchase_mileage(mileage: Option<i32>) -> DomainResult<()> {
+// A purchase reading dated ahead would be the newest one, and every mileage
+// estimate would start from it.
+fn validate_purchase(date: Option<chrono::NaiveDate>, mileage: Option<i32>) -> DomainResult<()> {
+    if date.is_some_and(|day| day > super::today()) {
+        return Err(DomainError::invalid(
+            "purchase_date",
+            "must not be after today",
+        ));
+    }
     if mileage.is_some_and(|miles| miles < 0) {
         return Err(DomainError::invalid(
             "purchase_mileage",
@@ -649,6 +660,52 @@ mod tests {
         .unwrap();
         assert_eq!(updated.name, "New");
         assert_eq!(updated.make.as_deref(), Some("Toyota"));
+    }
+
+    fn new_on(purchase_date: chrono::NaiveDate) -> NewVehicle {
+        NewVehicle {
+            name: "Bought".into(),
+            purchase_date: Some(purchase_date),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn create_refuses_a_purchase_date_after_today_and_accepts_today() {
+        let db = test_db().await;
+        let today = crate::services::today();
+
+        let err = create(&db, new_on(today.succ_opt().unwrap()))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "purchase_date: must not be after today");
+        crate::test_support::assert_empty(&list(&db, true).await.unwrap());
+
+        let v = create(&db, new_on(today)).await.unwrap();
+        assert_eq!(v.purchase_date, Some(today));
+    }
+
+    #[tokio::test]
+    async fn update_refuses_a_purchase_date_after_today_and_writes_nothing() {
+        let db = test_db().await;
+        let v = seed(&db, "Old").await;
+        let tomorrow = crate::services::today().succ_opt().unwrap();
+
+        let err = update(
+            &db,
+            v.id,
+            UpdateVehicle {
+                name: Some("New".into()),
+                purchase_date: Some(Some(tomorrow)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.to_string(), "purchase_date: must not be after today");
+        let stored = require(&db, v.id).await.unwrap();
+        assert_eq!((stored.name.as_str(), stored.purchase_date), ("Old", None));
     }
 
     #[tokio::test]

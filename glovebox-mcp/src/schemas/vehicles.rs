@@ -139,7 +139,7 @@ pub struct AddVehicleInput {
     pub license_plate: Option<String>,
     /// Color.
     pub color: Option<String>,
-    /// Purchase date, `YYYY-MM-DD`.
+    /// Purchase date, `YYYY-MM-DD`. A date after today is refused.
     pub purchase_date: Option<String>,
     /// Purchase price, integer cents.
     pub purchase_price_cents: Option<i32>,
@@ -261,7 +261,7 @@ pub struct UpdateVehicleInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<String>")]
     pub color: Option<Option<String>>,
-    /// Purchase date, `YYYY-MM-DD`.
+    /// Purchase date, `YYYY-MM-DD`. A date after today is refused.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
     #[serde(default, deserialize_with = "nullable")]

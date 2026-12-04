@@ -769,3 +769,36 @@ async fn get_vehicle_says_where_the_vin_attributes_are() {
         "got: {description}"
     );
 }
+
+#[tokio::test]
+async fn a_purchase_date_after_today_is_refused() {
+    let t = connect().await;
+
+    let added = t
+        .call_err(
+            "add_vehicle",
+            json!({ "name": "Daily", "purchase_date": "2999-01-01" }),
+        )
+        .await;
+    assert!(
+        added.contains("purchase_date: must not be after today"),
+        "{added}"
+    );
+    assert_eq!(
+        t.call("list_vehicles", json!({})).await,
+        json!([]),
+        "a refused add stores nothing"
+    );
+
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let updated = t
+        .call_err(
+            "update_vehicle",
+            json!({ "vehicle_id": v.id, "purchase_date": "2999-01-01" }),
+        )
+        .await;
+    assert!(
+        updated.contains("purchase_date: must not be after today"),
+        "{updated}"
+    );
+}

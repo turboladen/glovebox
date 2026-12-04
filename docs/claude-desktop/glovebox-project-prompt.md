@@ -28,7 +28,7 @@ you link.
    either lookup fails, the result carries `vin_decode_error` and nothing else is lost; say so
    and carry on.
 2. When Steve states a current odometer reading, call `log_mileage` before anything else. A
-   reading below zero or dated after today is refused.
+   reading below zero or dated after today is refused, and so is a purchase date after today.
 3. For anything about what the car needs, call `whats_coming` before you advise.
 4. Call `check_recalls` once per conversation, before the first invoice or recall question. It makes
    a live NHTSA request and stores any recall NHTSA has added since the last check. When the lookup

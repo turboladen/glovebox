@@ -506,7 +506,7 @@ so a test needs no network, and report a failed lookup as `vin_decode_error` in 
 (`docs/adr/0024-vin-attributes-are-readable.md`). Each reminder
 carries a `baseline`, what it counts from (`last_service`, `purchase` or `none`, even while a
 stated date in force is the time due date; with no purchase date a time-based
-item counts from the model year, and the mileage estimate ignores a reading dated after today:
+item counts from the model year, a purchase date after today is refused, and the mileage estimate ignores a reading dated after today:
 `docs/adr/0022-a-reminder-with-no-purchase-date-counts-from-the-model-year.md`), the forecast names the schedule items
 and planned work it left unpriced, `bundle_suggestions` is one entry listing every overdue or
 due-soon item that is not a renewal when there are two or more, and a stored recall title is the NHTSA component in title
