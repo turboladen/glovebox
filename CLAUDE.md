@@ -562,7 +562,10 @@ A `search_records` hit (`search::SearchHit`) is a `vehicle`, `service`, `inciden
 `todo`, `part` or `shop`. A need's or option's match folds into its job's `work_item` hit, a
 `todo` hit names its appointment in `appointment_id`, and a shop's hit, with a null `vehicle_id`,
 leads its five newest `service` hits
-(`docs/adr/0034-search-covers-the-checklist-and-shops.md`).
+(`docs/adr/0034-search-covers-the-checklist-and-shops.md`). A new hit kind carries the keys a
+tool reads its record by, since a hit with only its own id can be a dead end (no tool reads a
+to-do by id). Two arms over one FTS table tie on rank, so `ranked_hits` orders the tie itself and
+the 50-hit cap cannot drop the one that must stay.
 
 **Resources**: `glovebox://vehicles`, `glovebox://vehicles/{id}` and `…/{id}/activity`.
 `list_resources` enumerates concrete URIs from the database and `read_resource` parses them.
@@ -894,6 +897,11 @@ role per control style, and `YYYY-MM-DD` dates.
 - **When a read starts deriving a value from existing rows**, query a backup copy for the rows
   the new derivation counts that the stored data did not (a completed job with an incident and
   no `resolved` link), and state in the ADR how those records read after the upgrade.
+- **Claude Desktop runs the main checkout's `target/release/glovebox-mcp`**, so a prompt run
+  there before the merge and `just install` exercises `main`'s build. To check a branch against
+  the owner's records, drive its `target/debug/glovebox-mcp` over stdio (`initialize`, then
+  `tools/call`) with `GLOVEBOX_DB_PATH` naming a scratch copy of a backup. Pick the words of a
+  check prompt by querying the backup for text only the new code can find.
 - **`tokio::fs::File` buffers**: always `.flush().await` before the handle drops, or a pending write
   can be silently lost under load.
 - **Entity field order**: must match physical DB column order. ALTER TABLE appends columns to the
