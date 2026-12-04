@@ -244,8 +244,10 @@ impl GloveboxMcp {
                        either answer; their reminders count from another service or from none, so \
                        tell the owner. The service's wear readings are deleted with it and listed \
                        in `wear_readings_deleted`; after `done_another_way` they are kept with no \
-                       service and listed in `wear_readings_kept`. To change a record rather than \
-                       remove it, use `correct_service`."
+                       service and listed in `wear_readings_kept`. Both keys list ids only, so \
+                       read the service with `get_service` first when the owner should hear which \
+                       readings go or the invoice will be recorded again. To change a record \
+                       rather than remove it, use `correct_service`."
     )]
     async fn delete_service(
         &self,

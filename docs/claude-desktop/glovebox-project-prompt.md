@@ -382,11 +382,14 @@ second service to patch the first.
   tell Steve which job holds it done and ask whether that job's work was done. The recall stops
   reading done once the job is planned again (it then reads planned), dropped or deleted; when
   another invoice completed the job, correct that invoice instead of changing the job. When the owner has the invoice that really did the work, delete with
-  `did_not_happen` and then record that invoice with the same jobs, parts and schedule items. The
+  `did_not_happen` and then record that invoice with the same jobs, parts, schedule items and wear
+  readings. The
   parts are kept and listed in `kept_part_ids`: when you file the invoice again, attach the ones
-  that read purchased with `part_ids`; otherwise delete them with `delete_part`. Tell Steve which
-  of the service's wear readings were deleted (`wear_readings_deleted`) or kept with no service
-  after `done_another_way` (`wear_readings_kept`).
+  that read purchased with `part_ids`; otherwise delete them with `delete_part`. The service's wear
+  readings are deleted with it (`wear_readings_deleted`), or kept with no service after
+  `done_another_way` (`wear_readings_kept`). Both keys list ids only, so read the service with
+  `get_service` before you delete it, tell Steve which readings went, and send them again in
+  `wear_readings` when you file the invoice again.
 - `correct_service` with `resolved_incident_ids` replaces the incidents the invoice itself names as
   fixed. A service read marks those with `named_by_invoice: true`; an incident marked `false` is
   listed only because a job filed from it was completed, so leave it out of the list unless the

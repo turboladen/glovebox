@@ -88,8 +88,6 @@ pub(crate) fn validate_not_blank(field: &str, value: &str) -> crate::error::Doma
     Ok(())
 }
 
-/// Checks that a list's `limit`, when given, asks for at least one row. An
-/// empty reply would read the same as a vehicle with no records.
 /// Refuses a day after [`today`] as the value of `field`.
 pub(crate) fn refuse_after_today(
     field: &str,
@@ -104,6 +102,8 @@ pub(crate) fn refuse_after_today(
     Ok(())
 }
 
+/// Checks that a list's `limit`, when given, asks for at least one row. An
+/// empty reply would read the same as a vehicle with no records.
 pub(crate) fn validate_limit(limit: Option<u32>) -> crate::error::DomainResult<()> {
     if limit == Some(0) {
         return Err(crate::error::DomainError::invalid(

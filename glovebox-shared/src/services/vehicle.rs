@@ -166,8 +166,9 @@ pub struct CreatedVehicle {
 /// and the result carries `vin_decode_error`.
 ///
 /// # Errors
-/// `Invalid` for a negative purchase mileage and `NotFound` for an unknown
-/// model template, both before any request is made.
+/// `Invalid` for a negative purchase mileage or a purchase date after today,
+/// and `NotFound` for an unknown model template, all before any request is
+/// made.
 pub async fn create_with_vin<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     input: NewVehicle,
@@ -672,7 +673,7 @@ mod tests {
         let db = test_db().await;
         let today = crate::services::today();
 
-        let err = create(&db, new_on(today.succ_opt().unwrap()))
+        let err = create(&db, new_on(crate::test_support::date("2999-01-01")))
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "purchase_date: must not be after today");
@@ -686,14 +687,14 @@ mod tests {
     async fn update_refuses_a_purchase_date_after_today_and_writes_nothing() {
         let db = test_db().await;
         let v = seed(&db, "Old").await;
-        let tomorrow = crate::services::today().succ_opt().unwrap();
+        let ahead = crate::test_support::date("2999-01-01");
 
         let err = update(
             &db,
             v.id,
             UpdateVehicle {
                 name: Some("New".into()),
-                purchase_date: Some(Some(tomorrow)),
+                purchase_date: Some(Some(ahead)),
                 ..Default::default()
             },
         )
