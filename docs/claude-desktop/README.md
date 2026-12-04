@@ -89,8 +89,7 @@ any other glovebox program has opened the database. Upgrade in this order:
 3. Run `just web`, which builds the page from the same source before serving it.
 
 Step 2 also updates the workflow guides, which are part of the server. Paste the project prompt
-into the project again only when `glovebox-project-prompt.md` itself changed, which happens when
-Claude's role, the opening steps, the ground rules or the list of guide topics changes.
+into the project again only when `glovebox-project-prompt.md` itself changed.
 
 ## Environment
 

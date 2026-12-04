@@ -104,7 +104,6 @@ async fn tools_list_advertises_the_remaining_verb_set() {
         "link_service_to_maintenance",
         "get_service",
         "get_incident",
-        "guide",
     ] {
         assert!(
             names.contains(&tool.to_string()),

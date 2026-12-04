@@ -65,7 +65,7 @@ only for a rule of the opening steps.
   server's instructions and the prompt make that less likely.
 - A guide is part of the binary, so it describes the tools that binary offers. `just install` and
   a restart of Claude Desktop update the guidance, and the pasted prompt changes only when the
-  role, the opening steps or the list of topics changes.
+  role, the opening steps, the ground rules or the list of topics changes.
 - A new kind of work is a new file under `glovebox-mcp/guides/`, a new `GuideTopic` value, and a
-  line in the `guide` description and in the prompt's list. The tests pin the topics against all
-  three.
+  line in the `guide` description and in the prompt's list. The tests fail when the files, the
+  topic values, the description and the prompt's list disagree.

@@ -2,14 +2,14 @@
 //! work, compiled into the binary from `glovebox-mcp/guides/`.
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// A kind of work that has a workflow guide. Each value is written as its
 /// snake case name, such as `filing_an_invoice`.
 // A variant carries no doc comment, because one turns the `enum` list of the
 // argument's schema into `oneOf`. `vocab::vocabulary!` is private to
 // `glovebox-shared` and derives a column type, which no guide topic needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GuideTopic {
     FilingAnInvoice,
@@ -23,18 +23,6 @@ pub enum GuideTopic {
 }
 
 impl GuideTopic {
-    /// Every topic, in the order the `guide` tool lists them.
-    pub const ALL: [Self; 8] = [
-        Self::FilingAnInvoice,
-        Self::CapturingAnAdvisory,
-        Self::PlanningAJob,
-        Self::WhatsComing,
-        Self::BuildingTheSchedule,
-        Self::FixingMistakes,
-        Self::LookingThingsUp,
-        Self::Shops,
-    ];
-
     /// The topic's guide as markdown, which opens with a `# ` heading.
     #[must_use]
     pub const fn text(self) -> &'static str {

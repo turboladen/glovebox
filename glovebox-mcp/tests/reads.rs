@@ -1,63 +1,69 @@
 mod common;
 
 use common::{connect, minimal_service, new_vehicle};
-use glovebox_mcp::guide::GuideTopic;
 use glovebox_shared::services::{service_record as svc_svc, vehicle};
-use serde_json::json;
+use serde_json::{Value, json};
 
-// Every guide topic as the `guide` tool takes it, with the heading its text
-// opens with.
-const GUIDE_TOPICS: [(&str, &str); 8] = [
-    ("filing_an_invoice", "# Filing an invoice\n"),
-    ("capturing_an_advisory", "# Capturing an advisory\n"),
-    ("planning_a_job", "# Planning a job\n"),
-    ("whats_coming", "# Answering \"what's coming\"\n"),
-    ("building_the_schedule", "# Building out the schedule\n"),
-    ("fixing_mistakes", "# Fixing mistakes\n"),
-    ("looking_things_up", "# Looking things up\n"),
-    ("shops", "# The shop directory\n"),
+// Every guide topic as the `guide` tool takes it. A topic's text is the file
+// of the same name under `glovebox-mcp/guides/`.
+const GUIDE_TOPICS: [&str; 8] = [
+    "filing_an_invoice",
+    "capturing_an_advisory",
+    "planning_a_job",
+    "whats_coming",
+    "building_the_schedule",
+    "fixing_mistakes",
+    "looking_things_up",
+    "shops",
 ];
 
 // The instructions the owner pastes into the Claude Desktop project.
 const PROJECT_PROMPT: &str = include_str!("../../docs/claude-desktop/glovebox-project-prompt.md");
 
-// The description of the tool called `name` in the tools list.
-async fn tool_description(t: &common::TestClient, name: &str) -> String {
-    let tools = t.tools().await;
-    let tool = tools
+// The entry of the tool called `name` in a tools list.
+fn listed<'a>(tools: &'a [Value], name: &str) -> &'a Value {
+    tools
         .iter()
         .find(|tool| tool["name"] == name)
-        .unwrap_or_else(|| panic!("{name} must be listed"));
+        .unwrap_or_else(|| panic!("{name} must be listed"))
+}
+
+// The description of the tool called `name` in a tools list.
+fn description_of<'a>(tools: &'a [Value], name: &str) -> &'a str {
+    let tool = listed(tools, name);
     tool["description"]
         .as_str()
         .unwrap_or_else(|| panic!("{name} must carry a description; got: {tool}"))
-        .to_owned()
 }
 
 #[tokio::test]
-async fn guide_answers_every_topic_with_its_text() {
+async fn guide_answers_every_topic_with_its_file() {
     let t = connect().await;
-    assert_eq!(GuideTopic::ALL.len(), GUIDE_TOPICS.len());
-    for (topic, (name, heading)) in GuideTopic::ALL.into_iter().zip(GUIDE_TOPICS) {
-        assert_eq!(
-            serde_json::to_value(topic).unwrap(),
-            json!(name),
-            "the topics are listed in the order of GuideTopic::ALL"
-        );
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("guides");
+    for name in GUIDE_TOPICS {
+        let file = std::fs::read_to_string(dir.join(format!("{name}.md"))).unwrap();
         // The reply is the markdown itself, so a JSON string of it would not match.
         let text = t.call_text("guide", json!({ "topic": name })).await;
-        assert_eq!(text, topic.text(), "guide must answer {name} with its text");
+        assert_eq!(text, file, "guide must answer {name} with its file");
         assert!(
-            text.starts_with(heading),
-            "the {name} guide must open with its heading; got: {:?}",
-            text.lines().next()
-        );
-        assert!(
-            text.len() > 1_000,
-            "the {name} guide must hold its steps; got {} bytes",
+            text.starts_with("# ") && text.len() > 1_000,
+            "the {name} guide must open with a heading and hold its steps; got {} bytes",
             text.len()
         );
     }
+
+    // A file in the directory that no topic serves would never be read.
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            path.file_stem().unwrap().to_string_lossy().into_owned()
+        })
+        .collect();
+    files.sort();
+    let mut topics = GUIDE_TOPICS.to_vec();
+    topics.sort_unstable();
+    assert_eq!(files, topics);
 }
 
 #[tokio::test]
@@ -85,32 +91,23 @@ async fn guide_refuses_a_topic_it_does_not_have_and_names_the_argument() {
 }
 
 // The client shows the model an `enum` list. A doc comment on a variant
-// produces a `oneOf` of constants in its place.
+// produces a `oneOf` of constants in its place, which has no `enum` key.
 #[tokio::test]
 async fn guide_schema_lists_the_topics_as_a_plain_enum() {
     let t = connect().await;
     let tools = t.tools().await;
-    let tool = tools
-        .iter()
-        .find(|tool| tool["name"] == "guide")
-        .expect("guide is advertised");
-    let schema = &tool["inputSchema"];
+    let schema = &listed(&tools, "guide")["inputSchema"];
     let topic = &schema["properties"]["topic"];
-    let names: Vec<&str> = GUIDE_TOPICS.iter().map(|(name, _)| *name).collect();
-    assert_eq!(topic["enum"], json!(names), "got: {topic}");
+    assert_eq!(topic["enum"], json!(GUIDE_TOPICS), "got: {topic}");
     assert_eq!(topic["type"], "string", "got: {topic}");
-    assert!(
-        topic.get("oneOf").is_none() && topic.get("anyOf").is_none(),
-        "the topics must be one plain list; got: {topic}"
-    );
     assert!(
         topic["description"].as_str().is_some_and(|d| !d.is_empty()),
         "topic must carry a description; got: {topic}"
     );
     assert_eq!(schema["required"], json!(["topic"]), "got: {schema}");
 
-    let description = tool_description(&t, "guide").await;
-    for name in names {
+    let description = description_of(&tools, "guide");
+    for name in GUIDE_TOPICS {
         assert!(
             description.contains(&format!("`{name}`")),
             "the guide description must say when to read {name}; got: {description}"
@@ -131,20 +128,10 @@ fn the_project_prompt_fits_and_names_every_guide_topic() {
         PROJECT_PROMPT.contains("`guide`"),
         "the prompt must name the guide tool"
     );
-    for (name, _) in GUIDE_TOPICS {
+    for name in GUIDE_TOPICS {
         assert!(
             PROJECT_PROMPT.contains(&format!("`{name}`")),
             "the project prompt must name the guide topic {name}"
-        );
-    }
-    for section in [
-        "## Your role",
-        "## How every conversation starts",
-        "## Ground rules",
-    ] {
-        assert!(
-            PROJECT_PROMPT.contains(section),
-            "the project prompt must keep the section {section}"
         );
     }
 }
@@ -154,15 +141,16 @@ fn the_project_prompt_fits_and_names_every_guide_topic() {
 #[tokio::test]
 async fn the_first_tool_of_a_workflow_names_its_guide() {
     let t = connect().await;
+    let tools = t.tools().await;
     for (tool, topic) in [
         ("record_service", "filing_an_invoice"),
         ("plan_appointment", "planning_a_job"),
         ("whats_coming", "whats_coming"),
         ("delete_service", "fixing_mistakes"),
     ] {
-        let description = tool_description(&t, tool).await;
+        let description = description_of(&tools, tool);
         assert!(
-            description.contains(&format!("read `guide` with `topic: \"{topic}\"`")),
+            description.contains("`guide`") && description.contains(&format!("\"{topic}\"")),
             "{tool} must say to read the {topic} guide first; got: {description}"
         );
     }

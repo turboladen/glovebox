@@ -28,20 +28,21 @@ impl GloveboxMcp {
                        project instructions; one read per conversation is enough. It reads no \
                        record and takes no vehicle. The topics: `filing_an_invoice` before \
                        recording a service from an invoice or other paperwork; \
-                       `capturing_an_advisory` when a shop flagged something it did not fix, or \
-                       before logging an incident's followup or planning its repair; \
+                       `capturing_an_advisory` when a shop flagged something it did not fix, and \
+                       before logging an incident, linking a job to one or logging a followup; \
                        `planning_a_job` before planning an appointment or a job, adding its needs \
                        and options, recording a decision, an order, a received or returned part, \
                        or showing a work sheet; `whats_coming` before answering what the car \
-                       needs, what a shop trip should include or whether the warranty still \
-                       covers it; `building_the_schedule` before adding, changing or dismissing a \
-                       schedule item, an interval or a renewal such as registration; \
-                       `fixing_mistakes` before correcting or deleting any record, archiving a \
-                       sold car, setting a recall's or a research finding's status, filing a \
-                       quote for work not done, or marking planned work done without an invoice; \
-                       `looking_things_up` before searching, listing records, reading a part's \
-                       warranty or reporting costs; `shops` before adding, merging, correcting or \
-                       deleting a shop."
+                       needs, what to do while it is in the shop, what the work may cost or \
+                       whether the warranty still covers it; `building_the_schedule` before \
+                       adding, changing or dismissing a schedule item, an interval or a renewal \
+                       such as registration; `fixing_mistakes` before correcting or deleting any \
+                       record, archiving a sold car, setting a recall's or a research finding's \
+                       status, filing a quote for work not done, or marking planned work done \
+                       without an invoice; `looking_things_up` before searching, listing records, \
+                       reading a part's warranty or reporting costs; `shops` before adding, \
+                       merging, correcting or deleting a shop, and before answering from a shop's \
+                       history."
     )]
     fn guide(params: Parameters<GuideInput>) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "guide");

@@ -110,13 +110,11 @@ impl ServerHandler for GloveboxMcp {
                 "glovebox MCP: car maintenance tracking, driven entirely through these tools. \
                  Start with `list_vehicles` for ids (`add_vehicle` for a new car, \
                  `list_model_templates` to give it an inherited schedule). Before the first task \
-                 of a kind in a conversation, call `guide` with its `topic` (`filing_an_invoice`, \
-                 `capturing_an_advisory`, `planning_a_job`, `whats_coming`, \
-                 `building_the_schedule`, `fixing_mistakes`, `looking_things_up` or `shops`) and \
-                 follow the steps it returns. Four loops cover almost everything. (1) FILE AN \
-                 INVOICE: `record_service` once per invoice, with `invoice_ref`, `line_items` \
-                 (each with a `work_kind`), `parts`, the brake and tire `wear_readings`, and the \
-                 ids of anything the work closes: `schedule_item_ids` from `whats_coming`, \
+                 of a kind in a conversation, call `guide` with its `topic` and follow the steps \
+                 it returns. Four loops cover almost everything. (1) FILE AN INVOICE: \
+                 `record_service` once per invoice, with `invoice_ref`, `line_items` (each with a \
+                 `work_kind`), `parts`, the brake and tire `wear_readings`, and the ids of \
+                 anything the work closes: `schedule_item_ids` from `whats_coming`, \
                  `work_item_ids` from `list_planned_work`, `resolved_incident_ids`, \
                  `recall_finding_ids` from the `recalls` in `whats_coming`. Filing the same \
                  `invoice_ref` again returns the existing record; fix a record with \
