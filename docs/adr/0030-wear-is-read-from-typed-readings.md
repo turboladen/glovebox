@@ -64,7 +64,8 @@ page lists every reading and a service's page lists the readings it took
 
 **A reading belongs to its service's record.** Readings on an invoice go in `record_service`'s
 `wear_readings` and take its date and mileage. Deleting the service deletes them, except after
-`done_another_way`, which keeps them with no service. A reading never makes a service count as
+`done_another_way`, which keeps them with no service. The `delete_service` reply lists them
+under `wear_readings_deleted` or `wear_readings_kept`. A reading never makes a service count as
 work done, so it does not change when `delete_service` asks what happened.
 
 Percentages are not recorded; they stay in the notes.

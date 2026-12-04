@@ -642,7 +642,8 @@ async fn record_service_writes_its_readings_and_delete_asks_what_happened() {
     let deleted = service_record::delete(&db, vid, created.record.id, None)
         .await
         .unwrap();
-    assert_eq!(deleted.wear_reading_ids, ids);
+    assert_eq!(deleted.deleted_wear_reading_ids, ids);
+    crate::test_support::assert_empty(&deleted.kept_wear_reading_ids);
     crate::test_support::assert_empty(&list(&db, vid, WearFilter::default()).await.unwrap());
 
     // Work done another way keeps the readings, with no service.
@@ -657,7 +658,11 @@ async fn record_service_writes_its_readings_and_delete_asks_what_happened() {
     )
     .await
     .unwrap();
-    assert_eq!(deleted.wear_reading_ids, vec![kept.wear_readings[0].id]);
+    assert_eq!(
+        deleted.kept_wear_reading_ids,
+        vec![kept.wear_readings[0].id]
+    );
+    crate::test_support::assert_empty(&deleted.deleted_wear_reading_ids);
     let left = list(&db, vid, WearFilter::default()).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].service_id, None);

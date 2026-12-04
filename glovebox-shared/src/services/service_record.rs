@@ -1832,9 +1832,11 @@ pub struct DeletedService {
     /// Ids of the schedule items the service satisfied, in ascending order.
     /// Their reminders count from another service or from none.
     pub released_schedule_item_ids: Vec<i32>,
-    /// Ids of the wear readings the service took. They are deleted with it,
-    /// except after `done_another_way`, which keeps them with no service.
-    pub wear_reading_ids: Vec<i32>,
+    /// Ids of the wear readings the service took that were deleted with it.
+    pub deleted_wear_reading_ids: Vec<i32>,
+    /// Ids of the wear readings the service took that stay with no service
+    /// after `done_another_way`.
+    pub kept_wear_reading_ids: Vec<i32>,
 }
 
 /// Deletes a service record and its owned rows.
@@ -1900,11 +1902,15 @@ pub async fn delete<C: ConnectionTrait + TransactionTrait>(
         ..Default::default()
     };
     part_svc::release_from_service(&txn, work.parts, choice).await?;
-    outcome.wear_reading_ids = super::wear::ids_of_service(&txn, existing.id).await?;
+    let wear_reading_ids = super::wear::ids_of_service(&txn, existing.id).await?;
     match choice {
-        CompletedWork::DidNotHappen => super::wear::delete_for_service(&txn, existing.id).await?,
+        CompletedWork::DidNotHappen => {
+            super::wear::delete_for_service(&txn, existing.id).await?;
+            outcome.deleted_wear_reading_ids = wear_reading_ids;
+        }
         CompletedWork::DoneAnotherWay => {
             super::wear::unlink_from_service(&txn, existing.id).await?;
+            outcome.kept_wear_reading_ids = wear_reading_ids;
         }
     }
 

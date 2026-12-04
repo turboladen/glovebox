@@ -463,7 +463,8 @@ is the newest one a shop stated in the series, else `wear::default_limit` (none 
 nothing from a flat or rising series, saying why in `note`. `record_service` writes inline
 `wear_readings` with its date and mileage (`correct_service` moves the ones that took them,
 `wear::follow_service`), every service read lists them, and `delete_service`
-deletes them unless the work was done another way. Readings do not count as work done.
+deletes them unless the work was done another way, and its reply names them
+(`wear_readings_deleted`, `wear_readings_kept`). Readings do not count as work done.
 
 **Schedule names** compare through `schedule::name_key` (ASCII case and surrounding spaces do not
 matter), so a vehicle's "Cabin air filter" shadows the inherited "Cabin Air Filter". A new item that shadows an inherited one takes that
