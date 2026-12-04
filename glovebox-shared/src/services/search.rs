@@ -1,16 +1,17 @@
-//! Full-text search across vehicle, event, planning and part text — one
-//! domain operation over the FTS5 indexes, plus a spacing-free comparison of
-//! part numbers.
+//! Full-text search across vehicle, event, planning, checklist, part and shop
+//! text — one domain operation over the FTS5 indexes, plus a spacing-free
+//! comparison of part numbers.
 //!
 //! Each FTS5 table is external-content (index only), so every subquery joins
 //! back to its content table to produce domain-shaped hits: `vehicle_id` is
 //! derived through parents where needed (line item → service record,
 //! followup → incident, finding → report, schedule item → owning
-//! platform/template/vehicle, kit item → part), and line-item and kit-item
-//! hits fold into their parent record so callers think in domain records, not
-//! rows.
+//! platform/template/vehicle, kit item → part, need and option → job), and
+//! line-item, kit-item, need and option hits fold into their parent record so
+//! callers think in domain records, not rows. A shop belongs to no vehicle,
+//! so its hit carries no `vehicle_id`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sea_orm::*;
 
@@ -30,6 +31,15 @@ crate::vocab::vocabulary! {
         Maintenance => "maintenance",
         Todo => "todo",
         Parts => "parts",
+        Shops => "shops",
+    }
+}
+
+impl SearchScope {
+    /// True when this scope includes the records of `kind`; `all` includes
+    /// every kind.
+    fn covers(self, kind: SearchScope) -> bool {
+        self == SearchScope::All || self == kind
     }
 }
 
@@ -37,10 +47,13 @@ crate::vocab::vocabulary! {
 pub struct SearchHit {
     /// Domain record kind: `vehicle`, `service`, `incident`,
     /// `incident_followup`, `research_finding`, `recall`,
-    /// `schedule_item`, `work_item`, or `part`. A finding whose category is
-    /// `recall` is a `recall` hit, and its `id` is the recall's finding id.
+    /// `schedule_item`, `work_item`, `appointment`, `todo`, `part` or `shop`.
+    /// A finding whose category is `recall` is a `recall` hit, and its `id` is
+    /// the recall's finding id. A match on a job's need or researched option
+    /// is a `work_item` hit on that job.
     pub kind: String,
     pub id: i32,
+    /// The vehicle the record belongs to; null on a `shop` hit.
     pub vehicle_id: Option<i32>,
     pub title: String,
     /// The matching text. A hit found by a number carries the stored number.
@@ -48,8 +61,13 @@ pub struct SearchHit {
     /// Relevance — lower (more negative) is a better match. Scores are bm25
     /// per-FTS-table statistics, so ranks are only strictly comparable within a
     /// `kind`; cross-kind ordering in `all`-scope results is heuristic. A part
-    /// found by its number ranks ahead of every text match.
+    /// found by its number, and then a job whose researched option carries
+    /// the number, rank ahead of every text match.
     pub rank: f64,
+    /// The appointment a `todo` hit's to-do is on. The key is absent on a
+    /// to-do on no appointment and on every other kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub appointment_id: Option<i32>,
 }
 
 // A part found by its number leads the results: the owner who types a number
@@ -90,26 +108,138 @@ fn query_number_keys(query: &str) -> HashSet<String> {
     keys
 }
 
-/// UNION ALL arms for the parts whose number equals one of the query's keys.
+/// UNION ALL arms for the records whose number equals one of the query's
+/// keys: parts when `scope` covers parts, and the jobs whose researched
+/// options carry the number when it covers the planning records.
 async fn number_arms(
     db: &impl ConnectionTrait,
     query: &str,
+    scope: SearchScope,
     vehicle_id: Option<i32>,
 ) -> DomainResult<Vec<String>> {
-    use crate::entities::{part, part_content};
-
     // The FTS tokenizer splits a number at its spaces and punctuation, so
-    // `06K 115 562 LM` and `06K115562LM` share no token. The parts tables are
-    // small, so the stored numbers are compared in Rust instead.
+    // `06K 115 562 LM` and `06K115562LM` share no token. The parts and
+    // options tables are small, so the stored numbers are compared in Rust
+    // instead.
     let keys = query_number_keys(query);
     if keys.is_empty() {
         return Ok(Vec::new());
     }
-    let matches = |number: &Option<String>| {
-        number
-            .as_deref()
-            .is_some_and(|n| keys.contains(&number_key(n)))
-    };
+    let mut arms = Vec::new();
+    if scope.covers(SearchScope::Parts) {
+        arms.extend(part_number_arms(db, &keys, vehicle_id).await?);
+    }
+    if scope.covers(SearchScope::Todo) {
+        arms.extend(option_number_arm(db, &keys, vehicle_id).await?);
+    }
+    Ok(arms)
+}
+
+/// True when the stored number reduces to one of the query's keys.
+fn number_matches(keys: &HashSet<String>, number: Option<&str>) -> bool {
+    number.is_some_and(|n| keys.contains(&number_key(n)))
+}
+
+/// The record a number hit names: its kind, the alias of the table that
+/// holds its `id` and `vehicle_id`, and the expression for its title.
+struct NumberHit {
+    kind: &'static str,
+    record: &'static str,
+    title: &'static str,
+}
+
+const PART_HIT: NumberHit = NumberHit {
+    kind: "part",
+    record: "p",
+    title: "p.name",
+};
+
+const JOB_HIT: NumberHit = NumberHit {
+    kind: "work_item",
+    record: "wi",
+    title: "wi.title",
+};
+
+/// One arm that returns the records `hit` describes for the rows of `from`
+/// whose `id_col` is one of `ids`, each with `snippet` as its matching text.
+//
+// The ids were read from the database, already limited to the vehicle, and
+// are integers, so formatting them into the SQL is safe.
+fn number_arm(
+    hit: &NumberHit,
+    snippet: &str,
+    from: &str,
+    id_col: &str,
+    ids: &[i32],
+    rank: f64,
+) -> String {
+    let NumberHit {
+        kind,
+        record,
+        title,
+    } = hit;
+    let list = ids
+        .iter()
+        .map(i32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT '{kind}' AS kind, {record}.id AS id, {record}.vehicle_id AS vehicle_id, {title} \
+         AS title, {snippet} AS snippet, {rank:.1} AS rank FROM {from} WHERE {id_col} IN ({list})"
+    )
+}
+
+/// The arm for the jobs whose researched option carries one of the keys as
+/// its part number, or `None` when no option does.
+async fn option_number_arm(
+    db: &impl ConnectionTrait,
+    keys: &HashSet<String>,
+    vehicle_id: Option<i32>,
+) -> DomainResult<Option<String>> {
+    use crate::entities::{job_need, need_option, work_item};
+
+    let mut options = need_option::Entity::find()
+        .select_only()
+        .columns([need_option::Column::Id, need_option::Column::PartNumber])
+        .filter(need_option::Column::PartNumber.is_not_null());
+    if let Some(v) = vehicle_id {
+        options = options
+            .join(JoinType::InnerJoin, need_option::Relation::Need.def())
+            .join(JoinType::InnerJoin, job_need::Relation::WorkItem.def())
+            .filter(work_item::Column::VehicleId.eq(v));
+    }
+    let ids: Vec<i32> = options
+        .into_tuple::<(i32, Option<String>)>()
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|(_, number)| number_matches(keys, number.as_deref()))
+        .map(|(id, _)| id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    // An option's number ranks after every number a part records, so a part
+    // already bought leads the job that researched it.
+    Ok(Some(number_arm(
+        &JOB_HIT,
+        "o.part_number",
+        "need_options o JOIN job_needs n ON n.id = o.need_id JOIN work_items wi ON wi.id = \
+         n.work_item_id",
+        "o.id",
+        &ids,
+        NUMBER_MATCH_RANK + 3.0,
+    )))
+}
+
+/// The arms for the parts whose number, replaced OE number or kit item's
+/// number equals one of the keys.
+async fn part_number_arms(
+    db: &impl ConnectionTrait,
+    keys: &HashSet<String>,
+    vehicle_id: Option<i32>,
+) -> DomainResult<Vec<String>> {
+    use crate::entities::{part, part_content};
 
     let mut parts = part::Entity::find()
         .select_only()
@@ -140,9 +270,9 @@ async fn number_arms(
         .all(db)
         .await?
     {
-        if matches(&number) {
+        if number_matches(keys, number.as_deref()) {
             by_number.push(id);
-        } else if matches(&oe) {
+        } else if number_matches(keys, oe.as_deref()) {
             by_oe.push(id);
         }
     }
@@ -151,25 +281,15 @@ async fn number_arms(
         .all(db)
         .await?
     {
-        if matches(&number) {
+        if number_matches(keys, number.as_deref()) {
             by_item.push(id);
         }
     }
 
-    // The ids were read from the database above, already limited to the
-    // vehicle, and are integers, so formatting them into the SQL is safe. The
-    // ranks differ so that a part found several ways shows its own number
+    // The ranks differ so that a part found several ways shows its own number
     // before its replaced number before a kit item's number.
     let arm = |snippet: &str, from: &str, id_col: &str, ids: &[i32], rank: f64| {
-        let list = ids
-            .iter()
-            .map(i32::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "SELECT 'part' AS kind, p.id AS id, p.vehicle_id AS vehicle_id, p.name AS title, \
-             {snippet} AS snippet, {rank:.1} AS rank FROM {from} WHERE {id_col} IN ({list})"
-        )
+        number_arm(&PART_HIT, snippet, from, id_col, ids, rank)
     };
     let mut arms = Vec::new();
     if !by_number.is_empty() {
@@ -234,13 +354,33 @@ fn subquery(
     title_expr: &str,
     vehicle_filter: bool,
 ) -> String {
-    let filter = if vehicle_filter {
-        format!(" AND {vehicle_col} = ?2")
-    } else {
-        String::new()
-    };
+    let condition = vehicle_filter.then(|| format!("{vehicle_col} = ?2"));
+    match_arm(
+        kind,
+        fts,
+        joins,
+        id_col,
+        vehicle_col,
+        title_expr,
+        condition.as_deref(),
+    )
+}
+
+/// The arm [`subquery`] builds, with the vehicle condition written by the
+/// caller: `vehicle_expr` is the hit's `vehicle_id`, and `condition`, when
+/// given, is what a hit must also meet, with `?2` as the vehicle id.
+fn match_arm(
+    kind: &str,
+    fts: &str,
+    joins: &str,
+    id_col: &str,
+    vehicle_expr: &str,
+    title_expr: &str,
+    condition: Option<&str>,
+) -> String {
+    let filter = condition.map_or_else(String::new, |c| format!(" AND {c}"));
     format!(
-        "SELECT '{kind}' AS kind, {id_col} AS id, {vehicle_col} AS vehicle_id, {title_expr} AS \
+        "SELECT '{kind}' AS kind, {id_col} AS id, {vehicle_expr} AS vehicle_id, {title_expr} AS \
          title, COALESCE(snippet({fts}, -1, '[', ']', '\u{2026}', 16), '') AS snippet, \
          bm25({fts}) AS rank FROM {fts} {joins} WHERE {fts} MATCH ?1{filter}"
     )
@@ -254,7 +394,10 @@ fn subquery(
 /// parts are in scope (`parts` or `all`), a run of query words that equals a
 /// part's number, its replaced OE number or a kit item's number, ignoring case,
 /// spacing and punctuation, also finds that part, and such a hit ranks ahead of
-/// every text match.
+/// every text match. When the planning records are in scope (`todo` or
+/// `all`), a researched option's part number finds its job the same way,
+/// ranked after the parts. With the vehicle filter, a shop is found only when
+/// a service or an appointment of that vehicle names it.
 pub async fn search(
     db: &impl ConnectionTrait,
     query: &str,
@@ -272,16 +415,46 @@ pub async fn search(
     };
 
     let mut subs = text_arms(scope, vehicle_id.is_some());
-    if scope == SearchScope::All || scope == SearchScope::Parts {
-        subs.extend(number_arms(db, query, vehicle_id).await?);
+    subs.extend(number_arms(db, query, scope, vehicle_id).await?);
+    let mut hits = ranked_hits(db, &subs, match_expr, vehicle_id).await?;
+    name_todo_appointments(db, &mut hits).await?;
+    Ok(hits)
+}
+
+/// Sets `appointment_id` on each `todo` hit whose to-do is on an appointment.
+async fn name_todo_appointments(
+    db: &impl ConnectionTrait,
+    hits: &mut [SearchHit],
+) -> DomainResult<()> {
+    use crate::entities::todo;
+
+    // A to-do's appointment is the only way to read it, and no tool maps a
+    // to-do's id to one, so the hit carries it.
+    let is_todo = |hit: &SearchHit| hit.kind == "todo";
+    let ids: Vec<i32> = hits.iter().filter(|h| is_todo(h)).map(|h| h.id).collect();
+    if ids.is_empty() {
+        return Ok(());
     }
-    ranked_hits(db, &subs, match_expr, vehicle_id).await
+    let appointments: HashMap<i32, i32> = todo::Entity::find()
+        .select_only()
+        .columns([todo::Column::Id, todo::Column::AppointmentId])
+        .filter(todo::Column::Id.is_in(ids))
+        .filter(todo::Column::AppointmentId.is_not_null())
+        .into_tuple::<(i32, i32)>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect();
+    for hit in hits.iter_mut().filter(|h| is_todo(h)) {
+        hit.appointment_id = appointments.get(&hit.id).copied();
+    }
+    Ok(())
 }
 
 /// The text-match UNION ALL arms of every kind `scope` covers; `filt` adds the
 /// vehicle filter to each.
 fn text_arms(scope: SearchScope, filt: bool) -> Vec<String> {
-    let want = |s: SearchScope| scope == SearchScope::All || scope == s;
+    let want = |kind: SearchScope| scope.covers(kind);
     let mut subs: Vec<String> = Vec::new();
 
     if want(SearchScope::Vehicles) {
@@ -326,20 +499,88 @@ fn text_arms(scope: SearchScope, filt: bool) -> Vec<String> {
         subs.push(schedule_item_arm(filt));
     }
     if want(SearchScope::Todo) {
-        subs.push(subquery(
-            "work_item",
-            "fts_work_items",
-            "JOIN work_items wi ON wi.id = fts_work_items.rowid",
-            "wi.id",
-            "wi.vehicle_id",
-            "wi.title",
-            filt,
-        ));
+        subs.extend(checklist_arms(filt));
     }
     if want(SearchScope::Parts) {
         subs.extend(part_text_arms(filt));
     }
+    if want(SearchScope::Shops) {
+        subs.push(shop_arm(filt));
+    }
     subs
+}
+
+/// The arms that find a job by its own text, a need's or a researched
+/// option's, an appointment and a to-do.
+fn checklist_arms(filt: bool) -> Vec<String> {
+    let job = |fts: &str, joins: &str| {
+        subquery(
+            "work_item",
+            fts,
+            joins,
+            "wi.id",
+            "wi.vehicle_id",
+            "wi.title",
+            filt,
+        )
+    };
+    vec![
+        job(
+            "fts_work_items",
+            "JOIN work_items wi ON wi.id = fts_work_items.rowid",
+        ),
+        // A need's and an option's hits fold into their job, as a line
+        // item's does into its service: no tool reads a single need.
+        job(
+            "fts_job_needs",
+            "JOIN job_needs n ON n.id = fts_job_needs.rowid JOIN work_items wi ON wi.id = \
+             n.work_item_id",
+        ),
+        job(
+            "fts_need_options",
+            "JOIN need_options o ON o.id = fts_need_options.rowid JOIN job_needs n ON n.id = \
+             o.need_id JOIN work_items wi ON wi.id = n.work_item_id",
+        ),
+        subquery(
+            "appointment",
+            "fts_appointments",
+            "JOIN appointments a ON a.id = fts_appointments.rowid",
+            "a.id",
+            "a.vehicle_id",
+            "a.purpose",
+            filt,
+        ),
+        subquery(
+            "todo",
+            "fts_todos",
+            "JOIN todos t ON t.id = fts_todos.rowid",
+            "t.id",
+            "t.vehicle_id",
+            "t.title",
+            filt,
+        ),
+    ]
+}
+
+/// The arm that finds a shop by its name, address or notes. A shop belongs
+/// to no vehicle, so its hit's `vehicle_id` is null; with the vehicle filter
+/// on, a shop is found only when a service or an appointment of that vehicle
+/// names it.
+fn shop_arm(filt: bool) -> String {
+    // A shop has no vehicle column to compare, so the condition asks whether
+    // a record of the vehicle names the shop.
+    let used_by_vehicle = "(EXISTS (SELECT 1 FROM service_records r WHERE r.shop_id = sh.id AND \
+                           r.vehicle_id = ?2) OR EXISTS (SELECT 1 FROM appointments ap WHERE \
+                           ap.shop_id = sh.id AND ap.vehicle_id = ?2))";
+    match_arm(
+        "shop",
+        "fts_shops",
+        "JOIN shops sh ON sh.id = fts_shops.rowid",
+        "sh.id",
+        "NULL",
+        "sh.name",
+        filt.then_some(used_by_vehicle),
+    )
 }
 
 /// The arms that find a research finding and a recall. Both are rows of one
@@ -483,10 +724,14 @@ async fn ranked_hits(
     // The CTE must be MATERIALIZED: if SQLite flattens the arms into the
     // aggregate query, bm25() lands outside its FTS cursor and fails with
     // "unable to use function bm25 in the requested context".
+
+    // A shop and the services found through it share one rank, because both
+    // arms score the same `fts_shops` row. The shop sorts first among them,
+    // so the cap never keeps those services and drops the shop.
     let sql = format!(
         "WITH raw AS MATERIALIZED ({}) SELECT kind, id, vehicle_id, title, snippet, MIN(rank) AS \
-         rank FROM raw GROUP BY kind, id, vehicle_id ORDER BY rank ASC, kind ASC, id ASC, \
-         vehicle_id ASC LIMIT {LIMIT}",
+         rank FROM raw GROUP BY kind, id, vehicle_id ORDER BY rank ASC, kind = 'shop' DESC, kind \
+         ASC, id ASC, vehicle_id ASC LIMIT {LIMIT}",
         subs.join(" UNION ALL ")
     );
     let values: Vec<Value> = match vehicle_id {
@@ -510,6 +755,7 @@ async fn ranked_hits(
             title: row.try_get("", "title")?,
             snippet: row.try_get("", "snippet")?,
             rank: row.try_get("", "rank")?,
+            appointment_id: None,
         });
     }
     Ok(hits)
@@ -1574,5 +1820,454 @@ mod tests {
                 .await
                 .unwrap(),
         );
+    }
+
+    async fn seed_need(db: &DatabaseConnection, vehicle_id: i32, job: i32, name: &str) -> i32 {
+        crate::services::need::add(
+            db,
+            vehicle_id,
+            job,
+            crate::inputs::need::NewNeed {
+                name: name.into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id
+    }
+
+    async fn seed_option(
+        db: &DatabaseConnection,
+        vehicle_id: i32,
+        need: i32,
+        description: &str,
+        number: Option<&str>,
+    ) -> i32 {
+        crate::services::need::add_option(
+            db,
+            vehicle_id,
+            need,
+            crate::inputs::need::NewOption {
+                description: description.into(),
+                part_number: number.map(Into::into),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id
+    }
+
+    async fn seed_appointment(
+        db: &DatabaseConnection,
+        vehicle_id: i32,
+        purpose: &str,
+        notes: Option<&str>,
+        shop: Option<i32>,
+    ) -> i32 {
+        crate::services::appointment::create(
+            db,
+            vehicle_id,
+            crate::inputs::appointment::NewAppointment {
+                purpose: purpose.into(),
+                notes: notes.map(Into::into),
+                shop: shop.map(crate::inputs::shop::ShopChoice::Id),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id
+    }
+
+    async fn seed_todo(db: &DatabaseConnection, vehicle_id: i32, title: &str) -> i32 {
+        crate::services::todo::add(
+            db,
+            vehicle_id,
+            crate::inputs::todo::NewTodo {
+                title: title.into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id
+    }
+
+    async fn seed_shop_service(db: &DatabaseConnection, vehicle_id: i32, shop: i32) -> i32 {
+        let id = seed_service(db, vehicle_id, "visit").await;
+        entities::service_record::Entity::update_many()
+            .col_expr(
+                entities::service_record::Column::ShopId,
+                sea_orm::sea_query::Expr::value(shop),
+            )
+            .filter(entities::service_record::Column::Id.eq(id))
+            .exec(db)
+            .await
+            .unwrap();
+        id
+    }
+
+    // The pairs are sorted, so a test compares two sets of records whatever
+    // order they come in.
+    fn records(list: &[(&str, i32)]) -> Vec<(String, i32)> {
+        let mut found: Vec<(String, i32)> =
+            list.iter().map(|(k, i)| ((*k).to_owned(), *i)).collect();
+        found.sort_unstable();
+        found
+    }
+
+    fn kinds_and_ids(hits: &[SearchHit]) -> Vec<(String, i32)> {
+        let found: Vec<(&str, i32)> = hits.iter().map(|h| (h.kind.as_str(), h.id)).collect();
+        records(&found)
+    }
+
+    #[tokio::test]
+    async fn a_needs_name_its_reason_and_an_options_text_find_the_job() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Golf R").await;
+        let job = seed_work_item(&db, v, "Engine mounts").await;
+        let need = seed_need(&db, v, job, "Dogbone insert").await;
+        crate::services::need::update(
+            &db,
+            v,
+            need,
+            crate::inputs::need::UpdateNeed {
+                supplied_by: Some(Some(entities::part::Supplier::Shop)),
+                decision_reason: Some(Some("the shop keeps it in stock".into())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        seed_option(&db, v, need, "Motorsport dogbone insert", None).await;
+
+        for query in ["dogbone", "stock", "motorsport"] {
+            let hits = search(&db, query, SearchScope::All, None).await.unwrap();
+            assert_eq!(hits.len(), 1, "query {query:?}: {hits:?}");
+            assert_eq!(
+                (hits[0].kind.as_str(), hits[0].id, hits[0].vehicle_id),
+                ("work_item", job, Some(v))
+            );
+            assert_eq!(hits[0].title, "Engine mounts");
+            assert!(
+                hits[0].snippet.to_lowercase().contains(query),
+                "query {query:?}: {hits:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_appointment_is_found_by_its_purpose_and_notes_and_a_todo_by_its_title() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Golf R").await;
+        let visit =
+            seed_appointment(&db, v, "Spring service", Some("drop off Saturday"), None).await;
+        let todo = seed_todo(&db, v, "Bring the spare key").await;
+
+        for query in ["spring", "saturday"] {
+            let hits = search(&db, query, SearchScope::All, None).await.unwrap();
+            assert_eq!(
+                kinds_and_ids(&hits),
+                records(&[("appointment", visit)]),
+                "{query:?}"
+            );
+            assert_eq!(hits[0].title, "Spring service");
+            assert_eq!(hits[0].vehicle_id, Some(v));
+        }
+        let hits = search(&db, "spare key", SearchScope::All, None)
+            .await
+            .unwrap();
+        assert_eq!(kinds_and_ids(&hits), records(&[("todo", todo)]));
+        assert_eq!(hits[0].title, "Bring the spare key");
+        assert_eq!(hits[0].vehicle_id, Some(v));
+    }
+
+    #[tokio::test]
+    async fn a_shops_name_finds_the_shop_beside_its_services() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Golf R").await;
+        let shop = crate::test_support::add_shop(&db, "Clovis Volkswagen").await;
+        let service = seed_shop_service(&db, v, shop).await;
+
+        let hits = search(&db, "clovis", SearchScope::All, None).await.unwrap();
+        assert_eq!(
+            kinds_and_ids(&hits),
+            records(&[("service", service), ("shop", shop)])
+        );
+        // The shop and its service share one rank, and the shop leads.
+        let hit = &hits[0];
+        assert_eq!(hit.kind, "shop");
+        assert_eq!(hit.vehicle_id, None);
+        assert_eq!(hit.title, "Clovis Volkswagen");
+    }
+
+    #[tokio::test]
+    async fn a_todo_hit_names_its_appointment() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Golf R").await;
+        let visit = seed_appointment(&db, v, "Spring service", None, None).await;
+        let on_visit = crate::services::todo::add(
+            &db,
+            v,
+            crate::inputs::todo::NewTodo {
+                title: "Bring the spare key".into(),
+                appointment_id: Some(visit),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+        let loose = seed_todo(&db, v, "Find the spare wheel lock").await;
+
+        let hits = search(&db, "spare", SearchScope::Todo, None).await.unwrap();
+        let appointment_of = |id| hits.iter().find(|h| h.id == id).unwrap().appointment_id;
+        assert_eq!(appointment_of(on_visit), Some(visit));
+        assert_eq!(appointment_of(loose), None);
+        // Only a to-do on an appointment serializes the key.
+        let keyed: Vec<bool> = [on_visit, loose]
+            .into_iter()
+            .map(|id| {
+                let hit = hits.iter().find(|h| h.id == id).unwrap();
+                serde_json::to_value(hit)
+                    .unwrap()
+                    .get("appointment_id")
+                    .is_some()
+            })
+            .collect();
+        assert_eq!(keyed, [true, false]);
+
+        // An appointment hit is not a to-do and carries no such key.
+        let hits = search(&db, "spring", SearchScope::Todo, None)
+            .await
+            .unwrap();
+        assert_eq!(kinds_and_ids(&hits), records(&[("appointment", visit)]));
+        assert_eq!(hits[0].appointment_id, None);
+    }
+
+    // The update triggers keep each index in step: the old words leave it and
+    // the new ones enter.
+    #[tokio::test]
+    async fn an_edited_option_appointment_or_todo_is_found_by_its_new_text() {
+        use sea_orm::sea_query::Expr;
+
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Golf R").await;
+        let job = seed_work_item(&db, v, "Mounts").await;
+        let need = seed_need(&db, v, job, "Insert").await;
+        let option = seed_option(&db, v, need, "Motorsport puck", None).await;
+        let visit = seed_appointment(&db, v, "Service", Some("Drop off Saturday"), None).await;
+        let todo = seed_todo(&db, v, "Bring the receipt").await;
+
+        entities::need_option::Entity::update_many()
+            .col_expr(
+                entities::need_option::Column::Description,
+                Expr::value("Billet bushing"),
+            )
+            .filter(entities::need_option::Column::Id.eq(option))
+            .exec(&db)
+            .await
+            .unwrap();
+        entities::appointment::Entity::update_many()
+            .col_expr(
+                entities::appointment::Column::Notes,
+                Expr::value("Collect on Tuesday"),
+            )
+            .filter(entities::appointment::Column::Id.eq(visit))
+            .exec(&db)
+            .await
+            .unwrap();
+        entities::todo::Entity::update_many()
+            .col_expr(
+                entities::todo::Column::Title,
+                Expr::value("Bring the voucher"),
+            )
+            .filter(entities::todo::Column::Id.eq(todo))
+            .exec(&db)
+            .await
+            .unwrap();
+
+        for gone in ["motorsport", "saturday", "receipt"] {
+            assert_empty(&search(&db, gone, SearchScope::All, None).await.unwrap());
+        }
+        for (word, record) in [
+            ("billet", ("work_item", job)),
+            ("tuesday", ("appointment", visit)),
+            ("voucher", ("todo", todo)),
+        ] {
+            let hits = search(&db, word, SearchScope::All, None).await.unwrap();
+            assert_eq!(kinds_and_ids(&hits), records(&[record]), "{word}");
+        }
+    }
+
+    #[tokio::test]
+    async fn each_scope_keeps_its_own_kinds_of_the_checklist_and_shops() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Golf R").await;
+        let shop = crate::test_support::add_shop(&db, "Alpine Motors").await;
+        let service = seed_shop_service(&db, v, shop).await;
+        let job = seed_work_item(&db, v, "Alpine trip prep").await;
+        let visit = seed_appointment(&db, v, "Alpine trip check", None, Some(shop)).await;
+        let todo = seed_todo(&db, v, "Alpine chains").await;
+
+        for (scope, want) in [
+            (SearchScope::Shops, records(&[("shop", shop)])),
+            (
+                SearchScope::Todo,
+                records(&[("appointment", visit), ("todo", todo), ("work_item", job)]),
+            ),
+            (SearchScope::Services, records(&[("service", service)])),
+            (
+                SearchScope::All,
+                records(&[
+                    ("appointment", visit),
+                    ("service", service),
+                    ("shop", shop),
+                    ("todo", todo),
+                    ("work_item", job),
+                ]),
+            ),
+        ] {
+            let hits = search(&db, "alpine", scope, None).await.unwrap();
+            assert_eq!(kinds_and_ids(&hits), want, "scope {scope:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_vehicle_filter_keeps_another_cars_checklist_out() {
+        let db = test_db().await;
+        let mine = seed_vehicle(&db, "Golf R").await;
+        let other = seed_vehicle(&db, "Jetta").await;
+        for v in [mine, other] {
+            let job = seed_work_item(&db, v, "Mounts").await;
+            let need = seed_need(&db, v, job, "Dogbone insert").await;
+            seed_option(&db, v, need, "Motorsport insert", None).await;
+            seed_appointment(&db, v, "Dogbone visit", None, None).await;
+            seed_todo(&db, v, "Order the dogbone").await;
+        }
+
+        for query in ["dogbone", "motorsport"] {
+            let hits = search(&db, query, SearchScope::All, Some(mine))
+                .await
+                .unwrap();
+            assert!(!hits.is_empty(), "{query:?}");
+            assert!(
+                hits.iter().all(|h| h.vehicle_id == Some(mine)),
+                "{query:?}: {hits:?}"
+            );
+        }
+        let hits = search(&db, "dogbone", SearchScope::Todo, Some(mine))
+            .await
+            .unwrap();
+        let mut kinds: Vec<&str> = hits.iter().map(|h| h.kind.as_str()).collect();
+        kinds.sort_unstable();
+        assert_eq!(kinds, ["appointment", "todo", "work_item"]);
+    }
+
+    #[tokio::test]
+    async fn with_a_vehicle_filter_a_shop_is_found_only_through_that_cars_records() {
+        let db = test_db().await;
+        let mine = seed_vehicle(&db, "Golf R").await;
+        let other = seed_vehicle(&db, "Jetta").await;
+        let serviced = crate::test_support::add_shop(&db, "Garage Serviced").await;
+        let booked = crate::test_support::add_shop(&db, "Garage Booked").await;
+        let theirs = crate::test_support::add_shop(&db, "Garage Theirs").await;
+        seed_shop_service(&db, mine, serviced).await;
+        seed_appointment(&db, mine, "Inspection", None, Some(booked)).await;
+        seed_shop_service(&db, other, theirs).await;
+        seed_appointment(&db, other, "Inspection", None, Some(theirs)).await;
+
+        let hits = search(&db, "garage", SearchScope::Shops, Some(mine))
+            .await
+            .unwrap();
+        assert_eq!(
+            kinds_and_ids(&hits),
+            records(&[("shop", serviced), ("shop", booked)])
+        );
+        assert!(hits.iter().all(|h| h.vehicle_id.is_none()), "{hits:?}");
+
+        let hits = search(&db, "garage", SearchScope::Shops, Some(other))
+            .await
+            .unwrap();
+        assert_eq!(kinds_and_ids(&hits), records(&[("shop", theirs)]));
+
+        let hits = search(&db, "garage", SearchScope::Shops, None)
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 3, "{hits:?}");
+    }
+
+    #[tokio::test]
+    async fn an_options_number_finds_the_job_after_a_part_and_ahead_of_text() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Daily").await;
+        let part = seed_part(&db, v, "Oil filter", "06K115562LM", None).await;
+        let job = seed_work_item(&db, v, "Oil change").await;
+        let need = seed_need(&db, v, job, "Filter").await;
+        seed_option(&db, v, need, "OEM filter", Some("06K 115 562 LM")).await;
+        let service = seed_service(&db, v, "fitted 06K115562LM").await;
+
+        let hits = search(&db, "06K115562LM", SearchScope::All, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            hits.iter()
+                .map(|h| (h.kind.as_str(), h.id))
+                .collect::<Vec<_>>(),
+            [("part", part), ("work_item", job), ("service", service)],
+            "{hits:?}"
+        );
+        assert!((hits[1].rank - (NUMBER_MATCH_RANK + 3.0)).abs() < f64::EPSILON);
+        assert_eq!(hits[1].snippet, "06K 115 562 LM");
+        assert_eq!(hits[1].title, "Oil change");
+
+        // The todo scope finds the job by the number, and the parts scope
+        // does not.
+        let todo = search(&db, "06K115562LM", SearchScope::Todo, None)
+            .await
+            .unwrap();
+        assert_eq!(kinds_and_ids(&todo), records(&[("work_item", job)]));
+        let parts = search(&db, "06K115562LM", SearchScope::Parts, None)
+            .await
+            .unwrap();
+        assert_eq!(kinds_and_ids(&parts), records(&[("part", part)]));
+    }
+
+    #[tokio::test]
+    async fn an_options_number_respects_the_vehicle_filter() {
+        let db = test_db().await;
+        let mine = seed_vehicle(&db, "Daily").await;
+        let other = seed_vehicle(&db, "Other").await;
+        let mut jobs = Vec::new();
+        for v in [mine, other] {
+            let job = seed_work_item(&db, v, "Oil change").await;
+            let need = seed_need(&db, v, job, "Filter").await;
+            seed_option(&db, v, need, "OEM filter", Some("06K 115 562 LM")).await;
+            jobs.push(job);
+        }
+
+        let hits = search(&db, "06K115562LM", SearchScope::Todo, Some(mine))
+            .await
+            .unwrap();
+        assert_eq!(kinds_and_ids(&hits), records(&[("work_item", jobs[0])]));
+        assert_eq!(hits[0].vehicle_id, Some(mine));
+    }
+
+    #[tokio::test]
+    async fn a_deleted_need_or_todo_leaves_the_index() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db, "Golf R").await;
+        let job = seed_work_item(&db, v, "Mounts").await;
+        let need = seed_need(&db, v, job, "Dogbone insert").await;
+        seed_option(&db, v, need, "Motorsport insert", None).await;
+        let todo = seed_todo(&db, v, "Bring the spare key").await;
+
+        crate::services::need::delete(&db, v, need).await.unwrap();
+        crate::services::todo::delete(&db, v, todo).await.unwrap();
+        for query in ["dogbone", "motorsport", "spare"] {
+            assert_empty(&search(&db, query, SearchScope::All, None).await.unwrap());
+        }
     }
 }

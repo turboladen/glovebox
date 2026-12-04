@@ -95,6 +95,119 @@ async fn search_records_finds_a_part_number_however_it_is_spaced() {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one search through every new kind")]
+async fn search_records_finds_the_checklist_and_shops() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let shop = t.call("add_shop", json!({ "name": "Alpine Motors" })).await;
+    let job = t
+        .call(
+            "plan_work",
+            json!({ "vehicle_id": v.id, "title": "Engine mounts" }),
+        )
+        .await;
+    let need = t
+        .call(
+            "add_need",
+            json!({ "vehicle_id": v.id, "work_item_id": job["id"], "name": "Alpine insert" }),
+        )
+        .await;
+    t.call(
+        "add_need_option",
+        json!({
+            "vehicle_id": v.id,
+            "need_id": need["id"],
+            "description": "Dogbone insert",
+            "part_number": "5Q0 199 855 AJ"
+        }),
+    )
+    .await;
+    let visit = t
+        .call(
+            "plan_appointment",
+            json!({ "vehicle_id": v.id, "purpose": "Alpine trip check", "shop_id": shop["id"] }),
+        )
+        .await;
+    let todo = t
+        .call(
+            "add_todo",
+            json!({
+                "vehicle_id": v.id,
+                "title": "Pack the Alpine chains",
+                "appointment_id": visit["id"]
+            }),
+        )
+        .await;
+
+    let kinds = |hits: &serde_json::Value| {
+        let mut found: Vec<(String, serde_json::Value)> = hits
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| (h["kind"].as_str().unwrap().to_owned(), h["id"].clone()))
+            .collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    };
+    let hits = t
+        .call(
+            "search_records",
+            json!({ "query": "alpine", "vehicle_id": v.id }),
+        )
+        .await;
+    assert_eq!(
+        kinds(&hits),
+        [
+            ("appointment".to_owned(), visit["id"].clone()),
+            ("shop".to_owned(), shop["id"].clone()),
+            ("todo".to_owned(), todo["id"].clone()),
+            ("work_item".to_owned(), job["id"].clone()),
+        ],
+        "got: {hits}"
+    );
+    let shop_hit = hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["kind"] == "shop")
+        .unwrap();
+    assert_eq!(shop_hit["vehicle_id"], json!(null));
+    assert_eq!(shop_hit["title"], "Alpine Motors");
+    // Only the to-do's hit names an appointment.
+    for hit in hits.as_array().unwrap() {
+        let named = (hit["kind"] == "todo").then_some(&visit["id"]);
+        assert_eq!(hit.get("appointment_id"), named, "{hit}");
+    }
+
+    let shops = t
+        .call(
+            "search_records",
+            json!({ "query": "alpine", "scope": "shops" }),
+        )
+        .await;
+    assert_eq!(
+        kinds(&shops),
+        [("shop".to_owned(), shop["id"].clone())],
+        "got: {shops}"
+    );
+
+    // An option's number finds its job, however the number is spaced.
+    let by_number = t
+        .call(
+            "search_records",
+            json!({ "query": "5Q0199855AJ", "scope": "todo" }),
+        )
+        .await;
+    assert_eq!(
+        kinds(&by_number),
+        [("work_item".to_owned(), job["id"].clone())],
+        "got: {by_number}"
+    );
+    assert_eq!(by_number[0]["title"], "Engine mounts");
+    assert_eq!(by_number[0]["snippet"], "5Q0 199 855 AJ");
+}
+
+#[tokio::test]
 async fn cost_summary_reports_integer_cents() {
     let t = connect().await;
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();

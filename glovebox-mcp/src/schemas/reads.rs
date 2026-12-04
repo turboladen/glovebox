@@ -36,7 +36,10 @@ pub struct SummarizeActivityInput {
 pub struct SearchRecordsInput {
     /// Full-text query. Plain words; no special syntax needed.
     pub query: String,
-    /// Restrict to one record kind. Default `all`.
+    /// Restrict to one record kind. Default `all`. `todo` covers the planning
+    /// records: jobs (found by their needs and researched options too),
+    /// appointments and to-dos. `shops` covers shops only; `services` finds a
+    /// shop's services by its name but not the shop.
     pub scope: Option<glovebox_shared::services::search::SearchScope>,
     /// Restrict to one vehicle (from `list_vehicles`). Omit to search every vehicle, archived (sold) ones included.
     pub vehicle_id: Option<i32>,
