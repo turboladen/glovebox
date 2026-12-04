@@ -93,7 +93,10 @@ install: (require-main "install" "Install from main.")
     server="$root/bin/glovebox-mcp"
     config="$HOME/Library/Application Support/Claude/claude_desktop_config.json"
     echo "Installed: $server"
-    if grep -qF "\"$server\"" "$config" 2>/dev/null; then
+    # An entry that still starts a build inside a repository is stale, whatever
+    # the other entries name.
+    if grep -qF "\"$server\"" "$config" 2>/dev/null \
+        && ! grep -qF 'target/release/glovebox-mcp' "$config"; then
         echo "Quit and reopen Claude Desktop so it starts the installed server."
     else
         echo "just install: $config does not start $server." >&2
