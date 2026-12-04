@@ -20,7 +20,8 @@ setup and project prompt are in `docs/claude-desktop/`.
 ## Commands
 
 ```bash
-just install              # Build target/release/glovebox-mcp and print the Claude Desktop config path
+just install              # Install the MCP server as ~/.cargo/bin/glovebox-mcp, where Claude Desktop runs it (`cargo install --path glovebox-mcp --locked`)
+                          # it refuses a checkout that is not `main` or has uncommitted changes outside `.beads/`; a build in the repo never changes what Desktop runs
 cargo build --workspace
 cargo test --workspace    # Unit tests live in glovebox-shared services; MCP tests in glovebox-mcp/tests
 cargo test -p glovebox-shared test_name           # One service-level test
@@ -911,8 +912,8 @@ role per control style, and `YYYY-MM-DD` dates.
 - **A change that moves prose between files proves no sentence was lost**: collapse the whitespace
   of the old text and of the new files, and list every 12-word run of the old text the new files
   lack. Only runs across a section boundary and the edits made on purpose may be missing.
-- **Claude Desktop runs the main checkout's `target/release/glovebox-mcp`**, so a prompt run
-  there before the merge and `just install` exercises `main`'s build. To check a branch against
+- **Claude Desktop runs the installed `~/.cargo/bin/glovebox-mcp`**, so a prompt run there
+  before the merge and `just install` exercises the build installed last. To check a branch against
   the owner's records, drive its `target/debug/glovebox-mcp` over stdio (`initialize`, then
   `tools/call`) with `GLOVEBOX_DB_PATH` naming a scratch copy of a backup. Pick the words of a
   check prompt by querying the backup for text only the new code can find.

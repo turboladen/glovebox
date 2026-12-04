@@ -58,8 +58,23 @@ ci: fmt-check check-layering typos audit ci-backend
 
 # --- Install ---
 
-# Build the release binary and print what to put in Claude Desktop's config
+# Install the MCP server outside the repository, where Claude Desktop runs it.
+# It refuses a checkout that is not a clean `main`, so the installed server is
+# always merged work.
 install:
-    cargo build --release -p glovebox-mcp
-    @echo "Binary:  $(pwd)/target/release/glovebox-mcp"
-    @echo "Claude Desktop config: $HOME/Library/Application Support/Claude/claude_desktop_config.json"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    branch="$(git branch --show-current)"
+    if [ "$branch" != "main" ]; then
+        echo "just install: this checkout is on '${branch:-a detached HEAD}'. Install from main." >&2
+        exit 1
+    fi
+    # `.beads/` holds the issue export, which every `bd` write changes.
+    if [ -n "$(git status --porcelain -- . ':(exclude).beads')" ]; then
+        echo "just install: the checkout has uncommitted changes. Commit or discard them first." >&2
+        exit 1
+    fi
+    cargo install --path glovebox-mcp --locked
+    echo "Installed: ${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/glovebox-mcp"
+    echo "Claude Desktop config: $HOME/Library/Application Support/Claude/claude_desktop_config.json"
+    echo "Quit and reopen Claude Desktop so it starts the installed server."

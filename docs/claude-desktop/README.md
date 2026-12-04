@@ -7,13 +7,17 @@ data.
 
 ## Build and install
 
-1. Run `just install` from the repository root. It builds `target/release/glovebox-mcp` and prints
-   the binary's path and the path of Claude Desktop's config file.
+1. Run `just install` from the repository root, on `main` with nothing uncommitted. It builds the
+   server and installs it as `~/.cargo/bin/glovebox-mcp`, then prints that path and the path of
+   Claude Desktop's config file. The installed copy sits outside the repository, so a build in
+   the repository never changes the server Claude Desktop starts. The recipe refuses a checkout
+   on another branch or with uncommitted changes.
 2. Merge the `glovebox` entry from
    [`claude_desktop_config.snippet.json`](claude_desktop_config.snippet.json) into the `mcpServers`
    object of `~/Library/Application Support/Claude/claude_desktop_config.json`. Create the file with
-   the snippet's contents if it does not exist. Both paths in the snippet are absolute and point at
-   this repository, so change them if the repository lives somewhere else.
+   the snippet's contents if it does not exist. Both paths in the snippet are absolute: the command
+   is the installed server and the database path points at this repository, so change them if
+   your home directory or the repository is somewhere else.
 3. Quit and reopen Claude Desktop.
 4. Open Claude Desktop's connectors list and confirm that the `glovebox` server is connected and
    lists its tools, such as `record_service`, `whats_coming` and `plan_work`.
@@ -114,7 +118,7 @@ Pipe an `initialize` request into the binary and look for a JSON-RPC response on
 
 ```bash
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
-  | GLOVEBOX_DB_PATH=/tmp/glovebox-smoke.db target/release/glovebox-mcp
+  | GLOVEBOX_DB_PATH=/tmp/glovebox-smoke.db ~/.cargo/bin/glovebox-mcp
 ```
 
 ## Backups

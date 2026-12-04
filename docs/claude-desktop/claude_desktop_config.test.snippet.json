@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "glovebox-test": {
-      "command": "/Users/sloveless/Development/projects/glovebox/target/release/glovebox-mcp",
+      "command": "/Users/sloveless/.cargo/bin/glovebox-mcp",
       "env": {
         "GLOVEBOX_ENV": "test",
         "GLOVEBOX_DB_PATH": "/Users/sloveless/Development/projects/glovebox/data/glovebox-test.db"
