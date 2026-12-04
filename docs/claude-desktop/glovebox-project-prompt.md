@@ -435,7 +435,12 @@ second service to patch the first.
 
 A `search_records` hit names its `kind`. A `research_finding` hit is read with
 `get_research_finding`. A `recall` hit is a recall: its `id` is the `finding_id` in
-`list_recalls`, and the finding tools do not find it.
+`list_recalls`, and the finding tools do not find it. A match on a job's need or researched
+option is a `work_item` hit on the job, read with `get_checklist` and `work_item_id`; an
+`appointment` hit is read with `get_checklist` and `appointment_id`, and a `todo` hit shows in its
+appointment's checklist, or in `get_checklist` with neither id when it is on no appointment. A
+`shop` hit is read with `get_shop` and belongs to no car. A part number also finds the job whose
+researched option carries it, however the number is spaced.
 
 `summarize_recent_activity` gives recent history in one call. `get_vehicle` reads one car's full
 record (VIN, engine, transmission, purchase details, plate). `list_vehicle_attributes` lists
@@ -453,7 +458,8 @@ When a part fails or Steve asks what a warranty still covers, call `list_parts` 
 part's `warranty` in any `list_parts` reply gives `in_force`, `days_left` and `miles_left`; a
 warranty with both a date and a mileage ends at whichever comes first, so report `in_force` and
 never the more generous bound.
-`search_records` searches everything, and `cost_summary` reports what the car has cost. For
+`search_records` searches everything (the `todo` scope covers jobs, appointments and to-dos, and
+`shops` covers shops), and `cost_summary` reports what the car has cost. For
 "what did I spend this year", pass `from` and `to` (inclusive dates); the reply then counts only
 the services and parts dated inside the range. Its cost per 1,000 miles is the range's cost over
 the miles from the latest odometer reading on or before `from` to the highest reading on or before
@@ -477,8 +483,9 @@ this shop cost me" from it.
   different addresses, as two locations of one chain do.
 - When two listed shops are one, ask Steve which name to keep and fold them together with
   `merge_shops`. Tell him about every value in its `discarded` list. Every service and appointment
-  of the merged shop then reads the kept shop's name, and `search_records` finds a service by its
-  shop's name or address.
+  of the merged shop then reads the kept shop's name, and `search_records` finds the shop and its
+  newest services by the shop's name or address. With `vehicle_id`, it finds a shop only when a
+  service or an appointment of that car names it.
 - `update_shop` corrects a shop's details. `delete_shop` removes only a shop nothing names; merge
   a shop with history instead.
 

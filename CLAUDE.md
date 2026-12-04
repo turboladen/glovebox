@@ -231,7 +231,9 @@ as written, an optional stated limit) and the part tag `parts.wears_component` a
 item's old and new intervals, the day and a reason, cascading with the item) and
 `maintenance_schedule_items.next_due_on`, `next_due_stated_on` and `is_renewal`, with CHECK constraints that
 both dates are set or both NULL and that a date or the renewal flag sits only on a vehicle's own
-item. They run on startup.
+item, and `m20261204_000001_checklist_search`, which adds the FTS5 indexes `fts_job_needs`,
+`fts_need_options`, `fts_appointments` and `fts_todos` and fills them from the stored rows. They
+run on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -555,6 +557,11 @@ name), which serializes to the flat `shop_id` and `shop_name` keys (the work she
 name under `shop`), and the web page builds a `ShopLink` from it in `ShopLink::of`. A write takes a `ShopChoice`, and `shop::resolve` turns a name into the one shop
 it matches or refuses it, so a new spelling never creates a shop; a self-performed service names
 no shop. `docs/adr/0021-a-shop-is-one-record.md` records why.
+A `search_records` hit (`search::SearchHit`) is a `vehicle`, `service`, `incident`,
+`incident_followup`, `research_finding`, `recall`, `schedule_item`, `work_item`, `appointment`,
+`todo`, `part` or `shop`. A need's or option's match folds into its job's `work_item` hit, and a
+shop's hit, with a null `vehicle_id`, sits beside its five newest `service` hits
+(`docs/adr/0034-search-covers-the-checklist-and-shops.md`).
 
 **Resources**: `glovebox://vehicles`, `glovebox://vehicles/{id}` and `…/{id}/activity`.
 `list_resources` enumerates concrete URIs from the database and `read_resource` parses them.
@@ -749,7 +756,7 @@ role per control style, and `YYYY-MM-DD` dates.
   that follow see the committed state. A transaction from plain `begin` holds a snapshot from its
   first read, and when the other program commits before its first write, SQLite fails it with a
   busy-snapshot error at once. A no-op `UPDATE` as the first statement does not fix that on the
-  eleven tables with an FTS5 trigger, which fail with "database is locked" without waiting out the
+  fifteen tables with an FTS5 trigger, which fail with "database is locked" without waiting out the
   busy timeout. A race test opens several pools on one file (`test_support::race_pools`) and
   fails when the transaction opens with plain `begin`.
 - **Stamps are set by code, never by the database.** No stamp column has a default. An entity
@@ -837,7 +844,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261202_000001_schedule_interval_changes`; the
+- **Migrations**: new migrations go after `m20261204_000001_checklist_search`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as
