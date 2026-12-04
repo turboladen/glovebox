@@ -453,12 +453,11 @@ pub async fn update_for_vehicle_on<C: ConnectionTrait + TransactionTrait>(
         let before = intervals(&existing);
         (existing, before)
     } else {
-        // The id may name a platform row a template row of the same name
-        // shadows, and the copy takes the named row's values. The vehicle
-        // tracked the shadowing row, so the change counts from its intervals.
-        let inherited = inherited_named(&txn, &v, &item.name).await?;
-        let tracked = effective_inherited(&inherited).map_or(intervals(&item), intervals);
-        (copy_for_vehicle(&txn, &item, vehicle_id).await?, tracked)
+        // The copy starts from the row the vehicle tracks, so its intervals
+        // are the ones the change counts from.
+        let copy = copy_for_vehicle(&txn, &v, &item, vehicle_id).await?;
+        let before = intervals(&copy);
+        (copy, before)
     };
     let target_name = target.name.clone();
     let updated = update(&txn, target.id, input, today).await?;
@@ -613,6 +612,7 @@ async fn inherited_named(
     let key = name_key(name);
     Ok(maintenance_schedule_item::Entity::find()
         .filter(owner)
+        .order_by_asc(maintenance_schedule_item::Column::Id)
         .all(db)
         .await?
         .into_iter()
@@ -677,20 +677,26 @@ fn fill_from_inherited(input: &mut NewScheduleItem, item: &maintenance_schedule_
     input.est_cost_cents = input.est_cost_cents.or(item.est_cost_cents);
 }
 
-/// Stores a vehicle-owned copy of an inherited item's full definition,
-/// pointing back at it through `overrides_item_id`.
+/// Stores a vehicle-owned copy of the inherited item the vehicle tracks under
+/// `item`'s name, pointing back at it through `overrides_item_id`. `item` is
+/// the row the caller named; the copy starts from the model template's row
+/// when one shadows it, and from `item` when the vehicle inherits no row of
+/// that name. The returned copy holds the tracked row's definition.
 async fn copy_for_vehicle(
     db: &impl ConnectionTrait,
+    v: &vehicle::Model,
     item: &maintenance_schedule_item::Model,
     vehicle_id: i32,
 ) -> DomainResult<maintenance_schedule_item::Model> {
+    let inherited = inherited_named(db, v, &item.name).await?;
+    let tracked = effective_inherited(&inherited).unwrap_or(item);
     let mut copy = NewScheduleItem {
         vehicle_id: Some(vehicle_id),
-        overrides_item_id: Some(item.id),
-        enabled: Some(item.enabled),
+        overrides_item_id: Some(tracked.id),
+        enabled: Some(tracked.enabled),
         ..Default::default()
     };
-    fill_from_inherited(&mut copy, item);
+    fill_from_inherited(&mut copy, tracked);
     insert(db, copy, super::today()).await
 }
 
@@ -1262,6 +1268,7 @@ pub async fn dismiss_for_vehicle<C: ConnectionTrait + TransactionTrait>(
 ) -> DomainResult<maintenance_schedule_item::Model> {
     let txn = super::begin_write(db).await?;
     let item = require_in_vehicle_scope(&txn, vehicle_id, schedule_item_id).await?;
+    let v = crate::services::vehicle::require(&txn, vehicle_id).await?;
 
     // Re-dismissing an inherited item reuses the vehicle's existing copy
     // rather than stacking a second one.
@@ -1270,7 +1277,7 @@ pub async fn dismiss_for_vehicle<C: ConnectionTrait + TransactionTrait>(
     } else if let Some(existing) = own_item_named(&txn, vehicle_id, &item.name).await? {
         existing
     } else {
-        copy_for_vehicle(&txn, &item, vehicle_id).await?
+        copy_for_vehicle(&txn, &v, &item, vehicle_id).await?
     };
 
     let notes = append_dismiss_reason(target.notes.clone(), reason.as_deref());

@@ -1766,6 +1766,82 @@ async fn a_change_sent_with_a_shadowed_platform_id_counts_from_the_tracked_inter
     assert_eq!(changes[0].new_interval_miles, Some(6000));
 }
 
+// Seeds a platform row (10,000 mi) and the template row (5,000 mi) that
+// shadows it, and returns the platform row, the template row and the vehicle.
+async fn shadowed_oil_change(
+    db: &impl ConnectionTrait,
+) -> (
+    maintenance_schedule_item::Model,
+    maintenance_schedule_item::Model,
+    i32,
+) {
+    let (pid, template_id, vid) = seed_chain(db).await;
+    let platform = create(
+        db,
+        NewScheduleItem {
+            platform_id: Some(pid),
+            interval_miles: Some(10_000),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+    let template = create(
+        db,
+        NewScheduleItem {
+            model_template_id: Some(template_id),
+            ..item_named("Oil change")
+        },
+    )
+    .await
+    .unwrap();
+    (platform, template, vid)
+}
+
+// The copy starts from the template row the vehicle tracks, not from the
+// platform row the id names.
+#[tokio::test]
+async fn an_update_through_a_shadowed_platform_id_copies_the_tracked_row() {
+    let db = test_db().await;
+    let (platform, template, vid) = shadowed_oil_change(&db).await;
+
+    let copy = update_for_vehicle_on(
+        &db,
+        vid,
+        platform.id,
+        UpdateScheduleItem {
+            est_cost_cents: Some(Some(7000)),
+            ..Default::default()
+        },
+        day("2026-11-20"),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(copy.interval_miles, Some(5000));
+    assert_eq!(copy.overrides_item_id, Some(template.id));
+    crate::test_support::assert_empty(&all_changes(&db).await);
+    let listed = list_for_vehicle(&db, vid, false).await.unwrap();
+    assert_eq!(listed[0].resolved.effective_item.id, copy.id);
+    let overrides = listed[0].resolved.overrides.as_ref().unwrap();
+    assert_eq!(Some(overrides.id), copy.overrides_item_id);
+}
+
+#[tokio::test]
+async fn a_dismissal_through_a_shadowed_platform_id_restores_the_tracked_interval() {
+    let db = test_db().await;
+    let (platform, template, vid) = shadowed_oil_change(&db).await;
+
+    let dismissed = dismiss_for_vehicle(&db, vid, platform.id, None)
+        .await
+        .unwrap();
+    assert_eq!(dismissed.overrides_item_id, Some(template.id));
+    let restored = undismiss_for_vehicle(&db, vid, dismissed.id).await.unwrap();
+
+    assert!(restored.enabled);
+    assert_eq!(restored.interval_miles, Some(5000));
+}
+
 #[tokio::test]
 async fn a_reason_with_no_interval_change_is_refused_and_writes_nothing() {
     let db = test_db().await;
