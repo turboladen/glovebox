@@ -206,25 +206,38 @@ pub async fn reopen<C: ConnectionTrait + TransactionTrait>(
     })
 }
 
+/// A deleted to-do and the undo id that puts it back.
+#[derive(Clone, Debug)]
+pub struct Deleted {
+    pub todo: todo::Model,
+    pub undo_id: i32,
+}
+
 /// Deletes a to-do and returns the row exactly as this call deleted it, which
-/// [`restore`] can put back.
+/// [`restore`] can put back, with the id [`super::undo::restore`] puts it back
+/// by.
 ///
 /// # Errors
 /// `NotFound` for a to-do that is not the vehicle's.
-pub async fn delete(
-    db: &impl ConnectionTrait,
+pub async fn delete<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
     vehicle_id: i32,
     id: i32,
-) -> DomainResult<todo::Model> {
+) -> DomainResult<Deleted> {
+    let txn = super::begin_write(db).await?;
     // One statement deletes and returns the row, so the row returned is the
-    // one deleted even when the other program edits or deletes it at once.
-    todo::Entity::delete_many()
+    // one deleted.
+    let todo = todo::Entity::delete_many()
         .filter(todo::Column::Id.eq(id))
         .filter(todo::Column::VehicleId.eq(vehicle_id))
-        .exec_with_returning(db)
+        .exec_with_returning(&txn)
         .await?
         .pop()
-        .ok_or_else(|| not_found(id))
+        .ok_or_else(|| not_found(id))?;
+    let snapshot = super::undo::Snapshot::Todo { todo: todo.clone() };
+    let undo_id = super::undo::record(&txn, vehicle_id, &snapshot).await?;
+    txn.commit().await?;
+    Ok(Deleted { todo, undo_id })
 }
 
 /// Puts back to-do `id`, which [`delete`] returned as `deleted`, at its own id
@@ -245,8 +258,7 @@ pub async fn restore<C: ConnectionTrait + TransactionTrait>(
     deleted: Option<todo::Model>,
 ) -> DomainResult<todo::Model> {
     // A caller that no longer holds the row, such as the page answering a
-    // second undo, learns whether the to-do is already back. The kept
-    // creation stamp keeps the to-do's place in its list.
+    // second undo, learns whether the to-do is already back.
     let Some(deleted) = deleted else {
         return match require(db, vehicle_id, id).await {
             Err(DomainError::NotFound(_)) => Err(DomainError::BadRequest(
@@ -259,26 +271,36 @@ pub async fn restore<C: ConnectionTrait + TransactionTrait>(
         return Err(not_found(id));
     }
     let txn = super::begin_write(db).await?;
-    super::vehicle::require(&txn, vehicle_id).await?;
-    // A row already at the id makes the insert do nothing instead of failing
-    // on the primary key.
+    // The kept delete of this same row would put the to-do back a second time.
+    super::undo::forget_todo(&txn, &deleted).await?;
+    let (restored, _) = put_back(&txn, vehicle_id, deleted).await?;
+    txn.commit().await?;
+    Ok(restored)
+}
+
+/// Inserts `deleted` again at its own id, on its appointment only while that
+/// appointment is the vehicle's and open, with a sentence when it is not.
+/// Runs inside the caller's transaction.
+pub(crate) async fn put_back(
+    txn: &impl ConnectionTrait,
+    vehicle_id: i32,
+    deleted: todo::Model,
+) -> DomainResult<(todo::Model, Vec<String>)> {
+    super::vehicle::require(txn, vehicle_id).await?;
+    let id = deleted.id;
+    // The kept creation stamp keeps the to-do's place in its list.
     let mut restored = todo::Model {
         appointment_id: None,
         updated_at: super::now(),
         ..deleted
     };
     let row: todo::ActiveModel = restored.clone().into();
-    let inserted = todo::Entity::insert(row.reset_all())
-        .on_conflict_do_nothing()
-        .exec_without_returning(&txn)
-        .await?;
-    if !matches!(inserted, TryInsertResult::Inserted(n) if n > 0) {
-        return Err(DomainError::BadRequest(format!(
-            "To-do {id} is already back on the list."
-        )));
-    }
+    super::undo::insert_back(txn, row, || {
+        format!("To-do {id} is already back on the list.")
+    })
+    .await?;
     restored.appointment_id =
-        super::appointment::open_id(&txn, vehicle_id, deleted.appointment_id).await?;
+        super::appointment::open_id(txn, vehicle_id, deleted.appointment_id).await?;
     // The inserted row already carries a fresh `updated_at`, so this update
     // sets only the appointment.
     if restored.appointment_id.is_some() {
@@ -288,11 +310,17 @@ pub async fn restore<C: ConnectionTrait + TransactionTrait>(
                 Expr::value(restored.appointment_id),
             )
             .filter(todo::Column::Id.eq(id))
-            .exec(&txn)
+            .exec(txn)
             .await?;
     }
-    txn.commit().await?;
-    Ok(restored)
+    let notes = match deleted.appointment_id {
+        Some(a) if restored.appointment_id.is_none() => vec![format!(
+            "To-do {id} went back on no appointment, because appointment {a} is closed, cancelled \
+             or deleted."
+        )],
+        _ => Vec::new(),
+    };
+    Ok((restored, notes))
 }
 
 fn not_found(id: i32) -> DomainError {
@@ -727,7 +755,7 @@ mod tests {
         older.created_at = Set("2026-01-01T00:00:00Z".parse().unwrap());
         let t = older.update(&db).await.unwrap();
 
-        let deleted = delete(&db, v, t.id).await.unwrap();
+        let deleted = delete(&db, v, t.id).await.unwrap().todo;
         assert_eq!(deleted, t);
         assert!(require(&db, v, t.id).await.is_err());
 
@@ -765,7 +793,7 @@ mod tests {
         for ending in ["closed", "cancelled", "deleted"] {
             let a = appointment_id(&db, v, ending).await;
             let t = add(&db, v, new_todo(ending, Some(a))).await.unwrap();
-            let deleted = delete(&db, v, t.id).await.unwrap();
+            let deleted = delete(&db, v, t.id).await.unwrap().todo;
             match ending {
                 "closed" => drop(appointment::close(&db, v, a).await.unwrap()),
                 "cancelled" => drop(appointment::cancel(&db, v, a).await.unwrap()),
@@ -786,7 +814,7 @@ mod tests {
         let other = VehicleFixture::new().name("Other").insert_id(&db).await;
         let theirs = appointment_id(&db, other, "Theirs").await;
         let t = add(&db, v, new_todo("Wash", None)).await.unwrap();
-        let mut deleted = delete(&db, v, t.id).await.unwrap();
+        let mut deleted = delete(&db, v, t.id).await.unwrap().todo;
         deleted.appointment_id = Some(theirs);
         let back = restore(&db, v, t.id, Some(deleted)).await.unwrap();
         assert_eq!(back.appointment_id, None);
@@ -799,7 +827,7 @@ mod tests {
         let v = VehicleFixture::new().insert_id(&db).await;
         let other = VehicleFixture::new().name("Other").insert_id(&db).await;
         let t = add(&db, v, new_todo("Wash", None)).await.unwrap();
-        let deleted = delete(&db, v, t.id).await.unwrap();
+        let deleted = delete(&db, v, t.id).await.unwrap().todo;
         let missing = require(&db, other, 99_999).await.unwrap_err();
         let wrong = restore(&db, other, t.id, Some(deleted.clone()))
             .await
@@ -818,7 +846,7 @@ mod tests {
         let db = test_db().await;
         let v = VehicleFixture::new().insert_id(&db).await;
         let t = add(&db, v, new_todo("Wash", None)).await.unwrap();
-        let deleted = delete(&db, v, t.id).await.unwrap();
+        let deleted = delete(&db, v, t.id).await.unwrap().todo;
         let back = restore(&db, v, t.id, Some(deleted.clone())).await.unwrap();
         let mut edited = deleted;
         edited.title = "Changed".into();
@@ -836,7 +864,7 @@ mod tests {
         let db = test_db().await;
         let v = VehicleFixture::new().insert_id(&db).await;
         let t = add(&db, v, new_todo("Wash", None)).await.unwrap();
-        let deleted = delete(&db, v, t.id).await.unwrap();
+        let deleted = delete(&db, v, t.id).await.unwrap().todo;
 
         let err = restore(&db, v, t.id, None).await.unwrap_err();
         assert!(matches!(err, DomainError::BadRequest(_)), "{err:?}");
@@ -853,7 +881,7 @@ mod tests {
         let v = VehicleFixture::new().insert_id(&db).await;
         let a = add(&db, v, new_todo("Wash", None)).await.unwrap();
         let b = add(&db, v, new_todo("Wax", None)).await.unwrap();
-        let deleted = delete(&db, v, a.id).await.unwrap();
+        let deleted = delete(&db, v, a.id).await.unwrap().todo;
         let err = restore(&db, v, b.id, Some(deleted)).await.unwrap_err();
         assert!(matches!(err, DomainError::NotFound(_)), "{err:?}");
         assert!(require(&db, v, a.id).await.is_err());
@@ -878,7 +906,7 @@ mod tests {
         let db = test_db().await;
         let v = VehicleFixture::new().insert_id(&db).await;
         let t = add(&db, v, new_todo("Wash", None)).await.unwrap();
-        let deleted = delete(&db, v, t.id).await.unwrap();
+        let deleted = delete(&db, v, t.id).await.unwrap().todo;
         crate::services::vehicle::delete_unused(&db, v)
             .await
             .unwrap();

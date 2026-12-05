@@ -2,7 +2,7 @@
 
 use rmcp::{ErrorData as McpError, model::CallToolResult, tool, tool_router};
 
-use super::{GloveboxMcp, Parameters, deleted_result, domain_result};
+use super::{GloveboxMcp, Parameters, deleted_result, deleted_with_undo, domain_result};
 use glovebox_shared::{inputs::incident::IncidentFilter, services::incident};
 
 use crate::schemas::{
@@ -141,18 +141,19 @@ impl GloveboxMcp {
 
     #[tool(
         name = "delete_incident_followup",
-        description = "Permanently delete one followup that was added to an incident by mistake. \
-                       The incident and its other followups stay. `followup_id` comes from the \
-                       incident's `followups` in `list_incidents` or `get_incident`, and \
-                       `incident_id` must be the incident that followup belongs to. To fix a \
-                       detail of a followup, use `update_incident_followup`."
+        description = "Delete one followup that was added to an incident by mistake. The incident \
+                       and its other followups stay. `followup_id` comes from the incident's \
+                       `followups` in `list_incidents` or `get_incident`, and `incident_id` must \
+                       be the incident that followup belongs to. To fix a detail of a followup, \
+                       use `update_incident_followup`. The reply's `undo_id` puts it back with \
+                       `undo_delete` for 30 days."
     )]
     async fn delete_incident_followup(
         &self,
         params: Parameters<DeleteIncidentFollowupInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "delete_incident_followup");
-        deleted_result(
+        deleted_with_undo(
             "incident_followup",
             p.followup_id,
             incident::delete_followup(&*self.db, p.vehicle_id, p.incident_id, p.followup_id).await,

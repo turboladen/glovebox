@@ -302,17 +302,75 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     Ok(out.into())
 }
 
-/// Deletes a wear reading. A reading of another vehicle reads as one that
-/// does not exist.
+/// Deletes a wear reading and returns the id [`super::undo::restore`] puts it
+/// back by. A reading of another vehicle reads as one that does not exist.
 pub async fn delete<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     id: i32,
-) -> DomainResult<()> {
+) -> DomainResult<i32> {
     let txn = super::begin_write(db).await?;
-    require(&txn, vehicle_id, id).await?.delete(&txn).await?;
+    let reading = require(&txn, vehicle_id, id).await?;
+    // The service's day and mileage now, so a restore can tell which of the
+    // reading's own values it took from the service.
+    let service_was = match reading.service_id {
+        Some(service_id) => {
+            let service = super::service_record::require(&txn, vehicle_id, service_id).await?;
+            Some((service.service_date, service.mileage))
+        }
+        None => None,
+    };
+    reading.clone().delete(&txn).await?;
+    let snapshot = super::undo::Snapshot::WearReading {
+        reading,
+        service_was,
+    };
+    let undo_id = super::undo::record(&txn, vehicle_id, &snapshot).await?;
     txn.commit().await?;
-    Ok(())
+    Ok(undo_id)
+}
+
+/// Inserts a deleted reading again at its own id. A reading whose service is
+/// gone comes back with no service, and a sentence says so. A day or odometer
+/// it took from its service, which `service_was` holds as they stood at the
+/// delete, follows the service's current values, as [`follow_service`] moves
+/// them. Runs inside the caller's transaction.
+pub(crate) async fn put_back(
+    txn: &impl ConnectionTrait,
+    vehicle_id: i32,
+    reading: wear_reading::Model,
+    service_was: Option<(NaiveDate, Option<i32>)>,
+) -> DomainResult<(WearReading, Vec<String>)> {
+    let id = reading.id;
+    let mut notes = Vec::new();
+    let mut restored = wear_reading::Model {
+        updated_at: super::now(),
+        ..reading
+    };
+    if let Some(service_id) = restored.service_id {
+        match super::service_record::require(txn, vehicle_id, service_id).await {
+            Ok(service) => {
+                if let Some((day, mileage)) = service_was {
+                    if restored.measured_on == day {
+                        restored.measured_on = service.service_date;
+                    }
+                    if restored.odometer == mileage {
+                        restored.odometer = service.mileage;
+                    }
+                }
+            }
+            Err(DomainError::NotFound(_)) => {
+                notes.push(format!(
+                    "Service {service_id} is gone, so wear reading {id} came back with no service."
+                ));
+                restored.service_id = None;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    let row: wear_reading::ActiveModel = restored.clone().into();
+    super::undo::insert_back(txn, row, || format!("Wear reading {id} is already back.")).await?;
+    Ok((restored.into(), notes))
 }
 
 /// The vehicle's wear readings, newest first (by day, then id).

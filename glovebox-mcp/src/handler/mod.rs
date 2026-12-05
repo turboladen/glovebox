@@ -61,6 +61,7 @@ mod recalls;
 mod schedule;
 mod services;
 mod shops;
+mod undo;
 mod vehicles;
 mod wear;
 
@@ -90,6 +91,7 @@ impl GloveboxMcp {
             + Self::shops_router()
             + Self::reads_router()
             + Self::wear_router()
+            + Self::undo_router()
     }
 }
 
@@ -323,6 +325,17 @@ fn deleted_result(
     result: DomainResult<()>,
 ) -> Result<CallToolResult, McpError> {
     domain_result(result.map(|()| serde_json::json!({ "deleted": kind, "id": id })))
+}
+
+// The reply of a delete `undo_delete` can put back: `result` holds its undo id.
+fn deleted_with_undo(
+    kind: &str,
+    id: i32,
+    result: DomainResult<i32>,
+) -> Result<CallToolResult, McpError> {
+    domain_result(
+        result.map(|undo_id| serde_json::json!({ "deleted": kind, "id": id, "undo_id": undo_id })),
+    )
 }
 
 fn resource_json<T: Serialize>(value: &T) -> Result<String, McpError> {

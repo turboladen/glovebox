@@ -849,19 +849,43 @@ pub async fn update_followup<C: ConnectionTrait + TransactionTrait>(
     Ok(out)
 }
 
-/// Delete one followup of the vehicle's incident. The incident and its other
+/// Delete one followup of the vehicle's incident, and return the id
+/// [`super::undo::restore`] puts it back by. The incident and its other
 /// followups are kept.
 pub async fn delete_followup<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     incident_id: i32,
     id: i32,
-) -> DomainResult<()> {
+) -> DomainResult<i32> {
     let txn = super::begin_write(db).await?;
-    let existing = require_followup(&txn, vehicle_id, incident_id, id).await?;
-    existing.delete(&txn).await?;
+    let followup = require_followup(&txn, vehicle_id, incident_id, id).await?;
+    followup.clone().delete(&txn).await?;
+    let snapshot = super::undo::Snapshot::IncidentFollowup { followup };
+    let undo_id = super::undo::record(&txn, vehicle_id, &snapshot).await?;
     txn.commit().await?;
-    Ok(())
+    Ok(undo_id)
+}
+
+/// Inserts a deleted followup again at its own id, while its incident is the
+/// vehicle's. Runs inside the caller's transaction.
+pub(crate) async fn put_back_followup(
+    txn: &impl ConnectionTrait,
+    vehicle_id: i32,
+    followup: incident_followup::Model,
+) -> DomainResult<incident_followup::Model> {
+    let id = followup.id;
+    let incident_id = followup.incident_id;
+    require_incident(txn, vehicle_id, incident_id)
+        .await
+        .map_err(|err| {
+            super::undo::parent_gone(err, || {
+                format!("Incident {incident_id} is gone, so followup {id} cannot come back.")
+            })
+        })?;
+    let row: incident_followup::ActiveModel = followup.clone().into();
+    super::undo::insert_back(txn, row, || format!("Followup {id} is already back.")).await?;
+    Ok(followup)
 }
 
 /// The incidents only this service resolves that still read resolved, oldest

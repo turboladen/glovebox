@@ -27,6 +27,7 @@ macro_rules! stamp_on_insert {
 use stamp_on_insert;
 
 pub mod appointment;
+pub mod deleted_record;
 pub mod incident;
 pub mod incident_followup;
 pub mod incident_service_link;

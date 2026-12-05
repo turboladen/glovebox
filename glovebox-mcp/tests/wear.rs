@@ -150,7 +150,10 @@ async fn a_reading_is_recorded_corrected_and_deleted() {
             json!({ "vehicle_id": vid, "wear_reading_id": rid }),
         )
         .await;
-    assert_eq!(deleted, json!({ "deleted": "wear_reading", "id": rid }));
+    assert_eq!(
+        deleted,
+        json!({ "deleted": "wear_reading", "id": rid, "undo_id": deleted["undo_id"] })
+    );
     let err = t
         .call_err(
             "delete_wear_reading",

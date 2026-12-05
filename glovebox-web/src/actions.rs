@@ -561,7 +561,7 @@ pub async fn post_todo_delete(
     .undo(format!("deleted-todo-{id}"));
     let result = match todo::delete(&state.db, vid, id).await {
         Ok(deleted) => {
-            state.deleted_todo.put(deleted);
+            state.deleted_todo.put(deleted.todo);
             Ok(())
         }
         // A second post of the same delete finds the row gone. While the

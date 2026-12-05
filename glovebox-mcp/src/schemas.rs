@@ -37,6 +37,7 @@ mod schedule;
 mod services;
 #[allow(clippy::option_option)]
 mod shops;
+mod undo;
 #[allow(clippy::option_option)]
 mod vehicles;
 #[allow(clippy::option_option)]
@@ -51,6 +52,7 @@ pub use recalls::*;
 pub use schedule::*;
 pub use services::*;
 pub use shops::*;
+pub use undo::*;
 pub use vehicles::*;
 pub use wear::*;
 
