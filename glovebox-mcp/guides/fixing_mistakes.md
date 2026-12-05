@@ -47,6 +47,13 @@ second service to patch the first.
   resolved when one of its services is corrected or deleted.
 - A mistyped odometer reading is found with `list_mileage` and removed with `delete_mileage`. A
   reading that came from a service is fixed with `correct_service` instead.
+- A deleted to-do, odometer reading, wear reading, incident followup, need option or need can be
+  put back for 30 days. Its delete replies with an `undo_id`; `undo_delete` with that id puts the
+  record back at its own id, a need with its options and its decision. For a delete made in an
+  earlier conversation, find the id with `list_deleted`. The reply's `notes` say what did not
+  come back as it was, such as a to-do whose appointment has closed; tell Steve. No other delete
+  can be undone, so read a service, part, incident, job, appointment, finding or shop before you
+  delete it.
 - `delete_vehicle` removes a car added by mistake. It refuses once the car has any history.
 - When the owner sells a car, use `archive_vehicle` with the sale date, price and mileage they
   give. Its records stay and can still be read by its id, but `list_vehicles` leaves it out unless

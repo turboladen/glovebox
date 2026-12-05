@@ -148,7 +148,7 @@ command does. Tests use `test_db()` or a temporary directory.
 functions.
 
 **Services** (`services/`): One module per domain (`vehicle`, `service_record`, `part`, `incident`,
-`work_item`, `appointment`, `need`, `todo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
+`work_item`, `appointment`, `need`, `todo`, `undo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
 ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcoming` (the
 `whats_coming` answer: reminders, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
 `budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary, its recent activity, its wear readings, its schedule's interval changes, its passed milestones and every appointment in `appointment::history` order, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
@@ -237,8 +237,9 @@ item's old and new intervals, the day and a reason, cascading with the item) and
 `maintenance_schedule_items.next_due_on`, `next_due_stated_on` and `is_renewal`, with CHECK constraints that
 both dates are set or both NULL and that a date or the renewal flag sits only on a vehicle's own
 item, and `m20261204_000001_checklist_search`, which adds the FTS5 indexes `fts_job_needs`,
-`fts_need_options`, `fts_appointments` and `fts_todos` and fills them from the stored rows. They
-run on startup.
+`fts_need_options`, `fts_appointments` and `fts_todos` and fills them from the stored rows, and
+`m20261204_000002_deleted_records`, which adds `deleted_records` (a kept delete's vehicle, kind,
+record id and rows as JSON, cascading with the vehicle). They run on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -282,6 +283,7 @@ named as things a person would say:
 - `shops.rs`: `list_shops`, `add_shop`, `get_shop`, `update_shop`, `merge_shops`, `delete_shop`
 - `wear.rs`: `record_wear_reading`, `list_wear_readings`, `correct_wear_reading`,
   `delete_wear_reading`
+- `undo.rs`: `list_deleted`, `undo_delete`
 
 A change to what a tool asks or refuses updates every copy of the rule: the tool `description`, the
 field docs in `src/schemas*`, the guide topic under `glovebox-mcp/guides/` (which restates them for
@@ -470,6 +472,16 @@ The vehicle's `warranty` in `whats_coming` (`reminders::WarrantyStatus`) carries
 judged at the same odometer, flat beside `possibly_covered`, which stays true while either bound holds; a client reports
 `in_force`. `docs/adr/0026-a-warranty-ends-at-its-first-bound.md` records why.
 
+**Undo** (`services::undo`, `docs/adr/0037-leaf-deletes-can-be-undone.md`): the deletes of a
+to-do, an odometer reading, a wear reading, an incident followup, a need option and a need keep
+the removed rows (`undo::Snapshot`) in `deleted_records` for `undo::KEEP_DAYS` days through
+`undo::record` inside their own transaction, and the MCP reply carries the row's id as `undo_id`.
+`undo::restore` puts the rows back at their own ids through each owning service's `put_back`
+under the rules the record meets today, names in `notes` what did not come back as it was, and
+refuses a record whose job, need or incident is gone. No other delete can be undone. A new leaf
+delete adds a `Snapshot` variant, a `DeletedKind` value (a migration rewriting the CHECK) and a
+`put_back`.
+
 **Wear readings** (`services::wear`, `docs/adr/0030-wear-is-read-from-typed-readings.md`): a
 brake series is one component on one axle, and the tires are one series judged by the lowest
 reading of each visit. The newest install of a part tagged `wears_as` (`inputs::wear::WearTag`,
@@ -589,7 +601,7 @@ become opaque JSON-RPC internal errors with the detail kept in tracing.
 
 **Tests** (`glovebox-mcp/tests/`): `common/mod.rs` is the harness (an in-process client over an
 in-memory duplex stream and an in-memory database). One file per handler area (`vehicles`,
-`services`, `parts`, `incidents`, `planning`, `checklist`, `schedule`, `recalls`, `reads`, `shops`, `wear`), plus
+`services`, `parts`, `incidents`, `planning`, `checklist`, `schedule`, `recalls`, `reads`, `shops`, `wear`, `undo`), plus
 `stdio.rs` (the binary's stdout) and `rehearsal.rs` (a new owner's whole first session through
 tool calls only). Add coverage for a new tool to its area's file.
 
@@ -717,8 +729,9 @@ A page is a view of the shared library, and a future page follows the same rules
   received date and a deleted to-do show a banner with an undo form. The undo of a delete puts
   the row back through `todo::restore` and lasts until the next delete or a restart of the server.
   It is the one post that does not return to its page: a to-do whose appointment has closed comes
-  back on no appointment, so its undo redirects to the home page, which lists it. MCP deletes get
-  no undo.
+  back on no appointment, so its undo redirects to the home page, which lists it. The page's
+  delete also keeps the row in `deleted_records`, and its undo drops the kept row holding the same to-do
+  (`undo::forget_todo`).
 
 - **A page reads the same to a screen reader at every width.** A ledger cell that shows its
   column's name only on a narrow window (`data-l`) starts with the same name in a `.vh` span,
@@ -750,8 +763,7 @@ role per control style, and `YYYY-MM-DD` dates.
 - Service functions take the database as the first parameter, never a server type. A service
   that checks and then writes opens its own transaction and takes `db: &C` with
   `C: ConnectionTrait + TransactionTrait`; a call made inside a caller's transaction becomes a
-  savepoint. `db: &impl ConnectionTrait` is for a read, a single statement that needs no check
-  (`todo::delete`), or a step only ever run inside a caller's transaction, which is
+  savepoint. `db: &impl ConnectionTrait` is for a read, a single statement that needs no check, or a step only ever run inside a caller's transaction, which is
   `pub(crate)` when nothing outside the crate calls it.
   `glovebox-mcp/tests` call shared services directly as fixtures (`schedule_svc::create`), so
   search that directory before narrowing a `pub` service function to `pub(crate)`. A function
@@ -861,7 +873,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261204_000001_checklist_search`; the
+- **Migrations**: new migrations go after `m20261204_000002_deleted_records`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

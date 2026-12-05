@@ -66,6 +66,64 @@ pub(crate) async fn mark_returned(
     Ok(active.update(db).await?)
 }
 
+/// The ids of the parts returned from need `need_id`, in id order.
+pub(crate) async fn returned_from(
+    db: &impl ConnectionTrait,
+    need_id: i32,
+) -> DomainResult<Vec<i32>> {
+    Ok(part::Entity::find()
+        .select_only()
+        .column(part::Column::Id)
+        .filter(part::Column::ReturnedFromNeedId.eq(need_id))
+        .order_by_asc(part::Column::Id)
+        .into_tuple()
+        .all(db)
+        .await?)
+}
+
+/// Names need `need_id` again as the one each of `part_ids` was returned
+/// from, for each part that is still returned from no need, and returns the
+/// ids it did not link.
+pub(crate) async fn relink_returned(
+    db: &impl ConnectionTrait,
+    part_ids: &[i32],
+    need_id: i32,
+) -> DomainResult<Vec<i32>> {
+    if part_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parts = part::Entity::find()
+        .filter(part::Column::Id.is_in(part_ids.iter().copied()))
+        .all(db)
+        .await?;
+    let mut linked = Vec::new();
+    for p in parts {
+        let PartState::Returned {
+            on,
+            reason,
+            need_id: None,
+        } = PartState::of(&p)?
+        else {
+            continue;
+        };
+        linked.push(p.id);
+        let mut active: part::ActiveModel = p.into();
+        PartState::Returned {
+            on,
+            reason,
+            need_id: Some(need_id),
+        }
+        .write(&mut active);
+        active.updated_at = Set(super::now());
+        active.update(db).await?;
+    }
+    Ok(part_ids
+        .iter()
+        .copied()
+        .filter(|id| !linked.contains(id))
+        .collect())
+}
+
 /// Where a part stands, with the details its status takes.
 // Every write of the status, install, replacement and return columns of
 // `parts` goes through `PartState::write`, except two bulk writes that patch

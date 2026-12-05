@@ -2430,7 +2430,7 @@ async fn racing_adds_options_and_deletes_all_succeed() {
             match i % 3 {
                 0 => add(&db, v, job, need("New need")).await.map(|_| ()),
                 1 => add_option(&db, v, id, option("Pads")).await.map(|_| ()),
-                _ => delete(&db, v, id).await,
+                _ => delete(&db, v, id).await.map(|_| ()),
             }
         }
     })

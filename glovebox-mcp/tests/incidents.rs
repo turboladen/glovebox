@@ -626,7 +626,7 @@ async fn a_followup_is_corrected_and_deleted() {
         .await;
     assert_eq!(
         deleted,
-        json!({ "deleted": "incident_followup", "id": fid })
+        json!({ "deleted": "incident_followup", "id": fid, "undo_id": deleted["undo_id"] })
     );
     let full = t
         .call(

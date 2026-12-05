@@ -67,14 +67,15 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
     Ok(out)
 }
 
-/// Deletes one odometer reading. A reading another vehicle owns reads as
-/// nonexistent. A reading a service logged follows that service's mileage,
-/// so deleting it is a `BadRequest`; correct the service instead.
+/// Deletes one odometer reading and returns the id
+/// [`super::undo::restore`] puts it back by. A reading another vehicle owns
+/// reads as nonexistent. A reading a service logged follows that service's
+/// mileage, so deleting it is a `BadRequest`; correct the service instead.
 pub async fn delete<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     id: i32,
-) -> DomainResult<()> {
+) -> DomainResult<i32> {
     let txn = super::begin_write(db).await?;
     let db = &txn;
     let reading = mileage_log::Entity::find_by_id(id)
@@ -88,9 +89,26 @@ pub async fn delete<C: ConnectionTrait + TransactionTrait>(
              service's mileage with correct_service instead."
         )));
     }
-    reading.delete(db).await?;
+    reading.clone().delete(db).await?;
+    let undo_id =
+        super::undo::record(db, vehicle_id, &super::undo::Snapshot::Mileage { reading }).await?;
     txn.commit().await?;
-    Ok(())
+    Ok(undo_id)
+}
+
+/// Inserts a deleted reading again at its own id. Runs inside the caller's
+/// transaction.
+pub(crate) async fn put_back(
+    txn: &impl ConnectionTrait,
+    reading: mileage_log::Model,
+) -> DomainResult<mileage_log::Model> {
+    let id = reading.id;
+    let row: mileage_log::ActiveModel = reading.clone().into();
+    super::undo::insert_back(txn, row, || {
+        format!("Mileage reading {id} is already back.")
+    })
+    .await?;
+    Ok(reading)
 }
 
 #[cfg(test)]
@@ -241,7 +259,7 @@ mod tests {
                 if i % 2 == 0 {
                     create(&db, v, reading(70_000)).await.map(|_| ())
                 } else {
-                    delete(&db, v, id).await
+                    delete(&db, v, id).await.map(|_| ())
                 }
             }
         })

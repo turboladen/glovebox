@@ -2,7 +2,7 @@
 
 use rmcp::{ErrorData as McpError, model::CallToolResult, tool, tool_router};
 
-use super::{GloveboxMcp, Parameters, deleted_result, domain_result};
+use super::{GloveboxMcp, Parameters, deleted_with_undo, domain_result};
 use glovebox_shared::services::wear;
 
 use crate::schemas::{
@@ -67,14 +67,15 @@ impl GloveboxMcp {
 
     #[tool(
         name = "delete_wear_reading",
-        description = "Delete a wear reading recorded by mistake."
+        description = "Delete a wear reading recorded by mistake. The reply's `undo_id` puts it \
+                       back with `undo_delete` for 30 days."
     )]
     async fn delete_wear_reading(
         &self,
         params: Parameters<DeleteWearReadingInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "delete_wear_reading");
-        deleted_result(
+        deleted_with_undo(
             "wear_reading",
             p.wear_reading_id,
             wear::delete(&*self.db, p.vehicle_id, p.wear_reading_id).await,

@@ -22,6 +22,7 @@ pub mod service_detail;
 pub mod service_record;
 pub mod shop;
 pub mod todo;
+pub mod undo;
 pub mod upcoming;
 pub mod vehicle;
 pub mod vehicle_detail;

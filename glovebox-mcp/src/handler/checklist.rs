@@ -5,7 +5,7 @@ use rmcp::{ErrorData as McpError, model::CallToolResult, tool, tool_router};
 
 use glovebox_shared::services::{appointment, checklist, need, today, todo, work_sheet};
 
-use super::{GloveboxMcp, Parameters, deleted_result, domain_result};
+use super::{GloveboxMcp, Parameters, deleted_result, deleted_with_undo, domain_result};
 use crate::schemas::{
     AddNeedInput, AddNeedOptionInput, AddTodoInput, DeleteAppointmentInput, DeleteNeedInput,
     DeleteNeedOptionInput, DeleteTodoInput, GetChecklistInput, GetWorkSheetInput,
@@ -228,16 +228,17 @@ impl GloveboxMcp {
 
     #[tool(
         name = "delete_need",
-        description = "Permanently delete a need and its options, added by mistake. To record \
-                       that a need is no longer wanted, drop the job with `update_planned_work` \
-                       instead. A part already bought for the need stays in `list_parts`."
+        description = "Delete a need and its options, added by mistake. To record that a need is \
+                       no longer wanted, drop the job with `update_planned_work` instead. A part \
+                       already bought for the need stays in `list_parts`. The reply's `undo_id` \
+                       puts it back with `undo_delete` for 30 days."
     )]
     async fn delete_need(
         &self,
         params: Parameters<DeleteNeedInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "delete_need");
-        deleted_result(
+        deleted_with_undo(
             "need",
             p.need_id,
             need::delete(&*self.db, p.vehicle_id, p.need_id).await,
@@ -283,16 +284,17 @@ impl GloveboxMcp {
 
     #[tool(
         name = "delete_need_option",
-        description = "Permanently delete an option added by mistake; a need that had chosen it \
-                       is left with no choice. To keep the history of an option that was ruled \
-                       out, use `update_need_option` with a `rejected_reason` instead."
+        description = "Delete an option added by mistake; a need that had chosen it is left with \
+                       no choice. To keep the history of an option that was ruled out, use \
+                       `update_need_option` with a `rejected_reason` instead. The reply's \
+                       `undo_id` puts it back with `undo_delete` for 30 days."
     )]
     async fn delete_need_option(
         &self,
         params: Parameters<DeleteNeedOptionInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "delete_need_option");
-        deleted_result(
+        deleted_with_undo(
             "option",
             p.option_id,
             need::delete_option(&*self.db, p.vehicle_id, p.option_id).await,
@@ -430,20 +432,21 @@ impl GloveboxMcp {
 
     #[tool(
         name = "delete_todo",
-        description = "Permanently delete a to-do added by mistake. Tick off one that is done \
-                       with `update_todo` instead, which keeps it in the checklist's history."
+        description = "Delete a to-do added by mistake. Tick off one that is done with \
+                       `update_todo` instead, which keeps it in the checklist's history. The \
+                       reply's `undo_id` puts it back with `undo_delete` for 30 days."
     )]
     async fn delete_todo(
         &self,
         params: Parameters<DeleteTodoInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "delete_todo");
-        deleted_result(
+        deleted_with_undo(
             "to-do",
             p.todo_id,
             todo::delete(&*self.db, p.vehicle_id, p.todo_id)
                 .await
-                .map(drop),
+                .map(|deleted| deleted.undo_id),
         )
     }
 }

@@ -3,7 +3,7 @@
 //! reads exactly like a nonexistent one.
 
 use sea_orm::{sea_query::Expr, *};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     entities::{
@@ -350,7 +350,8 @@ fn reason_refused() -> DomainError {
     )
 }
 
-/// Deletes a need and, through the database, its options.
+/// Deletes a need and, through the database, its options, and returns the id
+/// [`super::undo::restore`] puts them back by.
 ///
 /// # Errors
 /// `NotFound` for a need that is not the vehicle's.
@@ -358,12 +359,117 @@ pub async fn delete<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     need_id: i32,
-) -> DomainResult<()> {
+) -> DomainResult<i32> {
     let txn = super::begin_write(db).await?;
     let db = &txn;
-    require(db, vehicle_id, need_id).await?.delete(db).await?;
+    let need = require(db, vehicle_id, need_id).await?;
+    let options = need_option::Entity::find()
+        .filter(need_option::Column::NeedId.eq(need_id))
+        .order_by_asc(need_option::Column::Id)
+        .all(db)
+        .await?;
+    // The database clears these parts' `returned_from_need_id`.
+    let returned_part_ids = super::part::returned_from(db, need_id).await?;
+    need.clone().delete(db).await?;
+    let snapshot = super::undo::Snapshot::Need {
+        need,
+        options,
+        returned_part_ids,
+    };
+    let undo_id = super::undo::record(db, vehicle_id, &snapshot).await?;
     txn.commit().await?;
-    Ok(())
+    Ok(undo_id)
+}
+
+/// Inserts a deleted need again at its own id with its options and its
+/// decision, while its job is the vehicle's. Its part is linked again while
+/// the part is the vehicle's and no other need holds it, and each returned
+/// part while it is still returned from no need; a sentence names each one
+/// that is not. Runs inside the caller's transaction.
+pub(crate) async fn put_back(
+    txn: &impl ConnectionTrait,
+    vehicle_id: i32,
+    need: job_need::Model,
+    options: Vec<need_option::Model>,
+    returned_part_ids: &[i32],
+) -> DomainResult<(job_need::Model, Vec<need_option::Model>, Vec<String>)> {
+    let id = need.id;
+    let job_id = need.work_item_id;
+    super::work_item::get(txn, vehicle_id, job_id)
+        .await
+        .map_err(|err| {
+            super::undo::parent_gone(err, || {
+                format!("Job {job_id} is gone, so need {id} cannot come back.")
+            })
+        })?;
+    let mut notes = Vec::new();
+    let part_id = match need.part_id {
+        Some(part_id) if part_is_free(txn, vehicle_id, part_id).await? => Some(part_id),
+        Some(part_id) => {
+            notes.push(format!(
+                "Part {part_id} is gone or linked to another need, so need {id} came back with no \
+                 part and reads as not yet ordered."
+            ));
+            None
+        }
+        None => None,
+    };
+    let decision = Decision::of(&need)?;
+    let restored = job_need::Model {
+        part_id,
+        updated_at: super::now(),
+        ..need
+    };
+    // The chosen option is written once the options are back, because the
+    // need's key to it must name a stored row.
+    let was_chosen = matches!(decision, Decision::Chosen { .. });
+    let mut row: job_need::ActiveModel = restored.clone().into();
+    if was_chosen {
+        Decision::Undecided.write(&mut row);
+    }
+    super::undo::insert_back(txn, row, || format!("Need {id} is already back.")).await?;
+    let mut restored_options = Vec::with_capacity(options.len());
+    for option in options {
+        let option = need_option::Model {
+            updated_at: super::now(),
+            ..option
+        };
+        let option_id = option.id;
+        let row: need_option::ActiveModel = option.clone().into();
+        super::undo::insert_back(txn, row, || format!("Option {option_id} is already back."))
+            .await?;
+        restored_options.push(option);
+    }
+    if was_chosen {
+        let mut active: job_need::ActiveModel = restored.clone().into();
+        decision.write(&mut active);
+        active.update(txn).await?;
+    }
+    for part_id in super::part::relink_returned(txn, returned_part_ids, id).await? {
+        notes.push(format!(
+            "Part {part_id} is gone or no longer returned, so it was not linked to need {id} \
+             again."
+        ));
+    }
+    Ok((restored, restored_options, notes))
+}
+
+// Whether part `part_id` is the vehicle's and no need links it.
+async fn part_is_free(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    part_id: i32,
+) -> DomainResult<bool> {
+    match super::part::get(db, vehicle_id, part_id).await {
+        Ok(_) => {}
+        Err(DomainError::NotFound(_)) => return Ok(false),
+        Err(err) => return Err(err),
+    }
+    let linked = job_need::Entity::find()
+        .filter(job_need::Column::PartId.eq(part_id))
+        .count(db)
+        .await?;
+    Ok(linked == 0)
 }
 
 /// Adds a researched option to a need.
@@ -399,9 +505,13 @@ pub async fn add_option<C: ConnectionTrait + TransactionTrait>(
     Ok(out)
 }
 
-// The reason and date a need gave its choice, which an option keeps after
-// that choice is ruled out.
-type KeptChoice = (Option<String>, chrono::NaiveDate);
+/// The reason and date a need gave its choice, which an option keeps after
+/// that choice is ruled out and a deleted option keeps for its undo.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KeptChoice {
+    pub(crate) reason: Option<String>,
+    pub(crate) on: chrono::NaiveDate,
+}
 
 // Takes the choice off the need that has chosen `option` and returns the
 // reason and date it held. A need that chose another option, or none, is left
@@ -427,13 +537,13 @@ async fn unchoose(
         .write(&mut active);
     active.updated_at = Set(super::now());
     active.update(db).await?;
-    Ok(Some((reason, on)))
+    Ok(Some(KeptChoice { reason, on }))
 }
 
 // Sets the choice an option keeps, or clears it for `None`. The table keeps a
 // kept reason only with its date.
 fn keep_choice(active: &mut need_option::ActiveModel, kept: Option<KeptChoice>) {
-    let (reason, on) = kept.map_or((None, None), |(reason, on)| (reason, Some(on)));
+    let (reason, on) = kept.map_or((None, None), |k| (k.reason, Some(k.on)));
     active.chosen_reason = Set(reason);
     active.chosen_on = Set(on);
 }
@@ -518,8 +628,9 @@ pub async fn update_option<C: ConnectionTrait + TransactionTrait>(
     Ok(updated)
 }
 
-/// Deletes an option. A need that had chosen it is left with no choice, no
-/// decision date and no decision reason.
+/// Deletes an option and returns the id [`super::undo::restore`] puts it back
+/// by. A need that had chosen it is left with no choice, no decision date and
+/// no decision reason.
 ///
 /// # Errors
 /// `NotFound` for an option that is not the vehicle's.
@@ -527,14 +638,66 @@ pub async fn delete_option<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     option_id: i32,
-) -> DomainResult<()> {
+) -> DomainResult<i32> {
     let txn = super::begin_write(db).await?;
     let option = require_option(&txn, vehicle_id, option_id).await?;
     // The database refuses to delete an option a need has chosen.
-    unchoose(&txn, &option).await?;
-    option.delete(&txn).await?;
+    let chosen = unchoose(&txn, &option).await?;
+    option.clone().delete(&txn).await?;
+    let snapshot = super::undo::Snapshot::NeedOption { option, chosen };
+    let undo_id = super::undo::record(&txn, vehicle_id, &snapshot).await?;
     txn.commit().await?;
-    Ok(())
+    Ok(undo_id)
+}
+
+/// Inserts a deleted option again at its own id, while its need is the
+/// vehicle's. An option the need had chosen is chosen again with its date and
+/// reason while the need is still undecided; a sentence says when it is
+/// not. Runs inside the caller's transaction.
+pub(crate) async fn put_back_option(
+    txn: &impl ConnectionTrait,
+    vehicle_id: i32,
+    option: need_option::Model,
+    chosen: Option<KeptChoice>,
+) -> DomainResult<(need_option::Model, Vec<String>)> {
+    let id = option.id;
+    let need_id = option.need_id;
+    let need = require(txn, vehicle_id, need_id).await.map_err(|err| {
+        super::undo::parent_gone(err, || {
+            format!("Need {need_id} is gone, so option {id} cannot come back.")
+        })
+    })?;
+    let restored = need_option::Model {
+        updated_at: super::now(),
+        ..option
+    };
+    let row: need_option::ActiveModel = restored.clone().into();
+    super::undo::insert_back(txn, row, || format!("Option {id} is already back.")).await?;
+    let mut notes = Vec::new();
+    if let Some(KeptChoice { reason, on }) = chosen {
+        let now = Decision::of(&need)?;
+        if now != Decision::Undecided && !matches!(now, Decision::Chosen { .. }) {
+            notes.push(format!(
+                "The shop supplies need {need_id} since, so option {id} came back unchosen."
+            ));
+        } else if let Decision::Chosen { option_id, .. } = now {
+            notes.push(format!(
+                "Need {need_id} has chosen option {option_id} since, so option {id} came back \
+                 unchosen."
+            ));
+        } else {
+            let mut active: job_need::ActiveModel = need.into();
+            Decision::Chosen {
+                option_id: id,
+                on,
+                reason,
+            }
+            .write(&mut active);
+            active.updated_at = Set(super::now());
+            active.update(txn).await?;
+        }
+    }
+    Ok((restored, notes))
 }
 
 /// Changes a need and, when `choice` is present, chooses an option for it (or

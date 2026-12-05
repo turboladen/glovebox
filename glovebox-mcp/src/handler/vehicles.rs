@@ -2,7 +2,7 @@
 
 use rmcp::{ErrorData as McpError, model::CallToolResult, tool, tool_router};
 
-use super::{GloveboxMcp, Parameters, deleted_result, domain_result};
+use super::{GloveboxMcp, Parameters, deleted_result, deleted_with_undo, domain_result};
 use glovebox_shared::services::{mileage, model_template, vehicle, vin_decode};
 
 use crate::schemas::{
@@ -84,14 +84,15 @@ impl GloveboxMcp {
         description = "Delete one odometer reading, e.g. a mistyped `log_mileage` entry, by its \
                        id from `list_mileage`. A reading that carries a `service_record_id` \
                        follows that service: fix it with `correct_service` (`mileage`) instead; \
-                       deleting it here is an error."
+                       deleting it here is an error. The reply's `undo_id` puts it back with \
+                       `undo_delete` for 30 days."
     )]
     async fn delete_mileage(
         &self,
         params: Parameters<DeleteMileageInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "delete_mileage");
-        deleted_result(
+        deleted_with_undo(
             "mileage",
             p.mileage_id,
             mileage::delete(&*self.db, p.vehicle_id, p.mileage_id).await,
