@@ -465,7 +465,6 @@ async fn record_service_files_a_multi_line_invoice_in_one_call() {
     assert_eq!(out["line_items"][1]["work_kind"], "repair");
     assert!(out.get("already_recorded").is_none(), "got: {out}");
     assert!(out.get("message").is_none(), "got: {out}");
-    assert!(out.get("invoice_on_other_vehicles").is_none(), "{out}");
 
     let read = c
         .call(
@@ -484,7 +483,6 @@ async fn record_service_files_a_multi_line_invoice_in_one_call() {
         .await;
     assert_eq!(again["already_recorded"], true);
     assert_eq!(again["id"], out["id"]);
-    assert!(again.get("invoice_on_other_vehicles").is_none(), "{again}");
     let id = out["id"].as_i64().unwrap();
     assert_eq!(
         again["message"],
@@ -2378,4 +2376,16 @@ async fn record_service_names_another_cars_service_with_the_same_invoice_ref() {
         )
         .await;
     assert!(read.get("invoice_on_other_vehicles").is_none(), "{read}");
+
+    // A correction that sends the number reports it again.
+    let corrected = c
+        .call(
+            "correct_service",
+            json!({"vehicle_id": wagon, "service_id": second["id"], "invoice_ref": "RO-1182"}),
+        )
+        .await;
+    assert_eq!(
+        corrected["invoice_on_other_vehicles"][0]["service_id"],
+        first["id"]
+    );
 }

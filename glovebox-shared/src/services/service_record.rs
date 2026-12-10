@@ -124,8 +124,9 @@ pub struct ServiceRecordWithLinks {
     pub possible_duplicates: Vec<PossibleDuplicate>,
     /// Services of other vehicles that carry this record's `invoice_ref`, so
     /// the caller can check the record is filed under the right car. Filled
-    /// only by `create` when it writes a new record; empty (and omitted from
-    /// JSON) on every other path.
+    /// only by `create` when it writes a new record and by `update` when the
+    /// call sets an `invoice_ref`; empty (and omitted from JSON) on every
+    /// other path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invoice_on_other_vehicles: Vec<InvoiceOnOtherVehicle>,
     /// Needs on the jobs this service completed whose part is linked but
@@ -1171,16 +1172,16 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
 
     txn.commit().await?;
 
-    // Soft advisory: with no invoice_ref there is no deterministic identity
-    // signal, so surface other same-day records on this vehicle for the caller
-    // to reconcile. Read-only, never blocks; distinct records coexist.
-    // An invoice number another car already holds is the one sign the server
-    // has that this record may be filed under the wrong car. Two shops can
-    // print the same number, so it is reported and never refused.
     match &created.record.invoice_ref {
+        // With no invoice_ref there is no deterministic identity signal, so
+        // the other same-day records on this vehicle are listed for the
+        // caller to reconcile. Distinct records coexist.
         None => {
             created.possible_duplicates = same_day_peers(pool, vehicle_id, &created.record).await?;
         }
+        // An invoice number another car already holds is the one sign the
+        // server has that this record may be filed under the wrong car. Two
+        // shops can print the same number, so it is reported and never refused.
         Some(invoice_ref) => {
             created.invoice_on_other_vehicles =
                 same_invoice_elsewhere(pool, vehicle_id, invoice_ref).await?;
@@ -1511,6 +1512,7 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         input.work_item_ids.is_some() || input.resolved_incident_ids.is_some();
     let plan = plan_correction(db, vehicle_id, &existing, &input).await?;
     let (shop_id, invoice_ref) = check_correction(db, vehicle_id, &existing, &input).await?;
+    let sets_invoice_ref = matches!(invoice_ref, Some(Some(_)));
 
     let before = (existing.service_date, existing.mileage);
     let mut active = apply_fields(existing, &input, shop_id, invoice_ref);
@@ -1590,6 +1592,10 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         .filter(|i| i.resolved && plan.removal.incidents_kept.contains(&i.id))
         .map(|i| i.id)
         .collect();
+    if let (true, Some(invoice_ref)) = (sets_invoice_ref, &updated.record.invoice_ref) {
+        updated.invoice_on_other_vehicles =
+            same_invoice_elsewhere(&txn, vehicle_id, invoice_ref).await?;
+    }
 
     txn.commit().await?;
 

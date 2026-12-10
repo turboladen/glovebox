@@ -40,8 +40,12 @@ second service to patch the first.
   incidents and recalls all belong to that car. Tell Steve, read the service with `get_service`,
   and with his agreement delete it with `delete_service` and `completed_work: "did_not_happen"`,
   since the work did not happen on that car. Delete the parts the reply lists in `kept_part_ids`
-  with `delete_part`, then file the invoice under the right car, matched by the VIN or plate
-  printed on it.
+  with `delete_part`. The quotes filed from that invoice (`quoted_work_items` in the read,
+  `quotes_unlinked` in the delete's reply) and the incidents it noticed (`noticed_incidents`)
+  stay on the wrong car too: with Steve's agreement delete each with `delete_planned_work` or
+  `delete_incident`. Then file the invoice under the right car, matched by the VIN or plate
+  printed on it, with its quotes and advisories. `correct_service` reports the same sign as
+  `record_service`: a number another car holds is listed in `invoice_on_other_vehicles`.
 - `correct_service` with `resolved_incident_ids` replaces the incidents the invoice itself names as
   fixed. A service read marks those with `named_by_invoice: true`; an incident marked `false` is
   listed only because a job filed from it was completed, so leave it out of the list unless the

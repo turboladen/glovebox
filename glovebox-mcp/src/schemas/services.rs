@@ -399,7 +399,9 @@ pub struct CorrectServiceInput {
     #[schemars(with = "Option<String>")]
     pub payer_note: Option<Option<String>>,
     /// The number printed on the invoice or repair order. Another service on
-    /// this vehicle with the same number is an error that names it.
+    /// this vehicle with the same number is an error that names it. The same
+    /// number on another vehicle is accepted, and the result names that
+    /// vehicle's service in `invoice_on_other_vehicles`.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
     #[serde(default, deserialize_with = "nullable")]

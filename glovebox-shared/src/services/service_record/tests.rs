@@ -595,40 +595,83 @@ async fn record_same_invoice_ref_is_hard_idempotent_and_untouched() {
     assert_eq!(list(&db, vid).await.unwrap().len(), 1, "no duplicate row");
 }
 
+fn with_ref(invoice_ref: &str) -> NewServiceRecord {
+    NewServiceRecord {
+        invoice_ref: Some(invoice_ref.into()),
+        ..minimal_record(None)
+    }
+}
+
 // An invoice number another car holds is filed as a new record, and the
-// reply names that car's service. The other car's own record reads as before.
+// reply names that car's service.
 #[tokio::test]
 async fn an_invoice_ref_another_vehicle_holds_is_filed_and_reported() {
     let db = test_db().await;
-    let gti = seed_vehicle(&db).await;
+    let gti = VehicleFixture::new().name("GTI").insert_id(&db).await;
     let wagon = seed_vehicle(&db).await;
-    let with_ref = || NewServiceRecord {
-        invoice_ref: Some("INV-42".into()),
-        ..minimal_record(None)
-    };
 
-    let first = create(&db, gti, with_ref()).await.unwrap();
+    let first = create(&db, gti, with_ref("INV-42")).await.unwrap();
     assert_empty(&first.invoice_on_other_vehicles);
 
-    let second = create(&db, wagon, with_ref()).await.unwrap();
+    let second = create(&db, wagon, with_ref("INV-42")).await.unwrap();
     assert!(!second.already_recorded);
     assert_ne!(second.record.id, first.record.id);
     let [other] = second.invoice_on_other_vehicles.as_slice() else {
         panic!("got: {:?}", second.invoice_on_other_vehicles);
     };
     assert_eq!(other.vehicle_id, gti);
+    assert_eq!(other.vehicle_name, "GTI");
     assert_eq!(other.service_id, first.record.id);
     assert_eq!(other.service_date, first.record.service_date);
-    let owner = crate::services::vehicle::get(&db, gti).await.unwrap();
-    assert_eq!(other.vehicle_name, owner.name);
 
     // Only the call that writes the record reports it: a read does not, and
     // neither does filing the number again on the same car.
     let read = get(&db, wagon, second.record.id).await.unwrap();
     assert_empty(&read.invoice_on_other_vehicles);
-    let again = create(&db, wagon, with_ref()).await.unwrap();
+    let again = create(&db, wagon, with_ref("INV-42")).await.unwrap();
     assert!(again.already_recorded);
     assert_empty(&again.invoice_on_other_vehicles);
+}
+
+// A correction that sets a number another car holds reports it, and a
+// correction that sends no number does not.
+#[tokio::test]
+async fn a_corrected_invoice_ref_another_vehicle_holds_is_reported() {
+    let db = test_db().await;
+    let gti = seed_vehicle(&db).await;
+    let wagon = seed_vehicle(&db).await;
+    let first = create(&db, gti, with_ref("INV-42")).await.unwrap();
+    let mistyped = create(&db, wagon, with_ref("INV-24")).await.unwrap();
+
+    let corrected = update(
+        &db,
+        wagon,
+        mistyped.record.id,
+        UpdateServiceRecord {
+            invoice_ref: Some(Some("INV-42".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let [other] = corrected.invoice_on_other_vehicles.as_slice() else {
+        panic!("got: {:?}", corrected.invoice_on_other_vehicles);
+    };
+    assert_eq!((other.vehicle_id, other.service_id), (gti, first.record.id));
+
+    let untouched = update(
+        &db,
+        wagon,
+        mistyped.record.id,
+        UpdateServiceRecord {
+            notes: Some(Some("Checked against the paperwork.".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(untouched.record.invoice_ref.as_deref(), Some("INV-42"));
+    assert_empty(&untouched.invoice_on_other_vehicles);
 }
 
 // A different number on another car, and a record with no number, report
@@ -638,27 +681,9 @@ async fn an_invoice_ref_no_other_vehicle_holds_reports_nothing() {
     let db = test_db().await;
     let gti = seed_vehicle(&db).await;
     let wagon = seed_vehicle(&db).await;
-    create(
-        &db,
-        gti,
-        NewServiceRecord {
-            invoice_ref: Some("INV-42".into()),
-            ..minimal_record(None)
-        },
-    )
-    .await
-    .unwrap();
+    create(&db, gti, with_ref("INV-42")).await.unwrap();
 
-    let other_ref = create(
-        &db,
-        wagon,
-        NewServiceRecord {
-            invoice_ref: Some("INV-43".into()),
-            ..minimal_record(None)
-        },
-    )
-    .await
-    .unwrap();
+    let other_ref = create(&db, wagon, with_ref("INV-43")).await.unwrap();
     assert_empty(&other_ref.invoice_on_other_vehicles);
     let no_ref = create(&db, wagon, minimal_record(None)).await.unwrap();
     assert_empty(&no_ref.invoice_on_other_vehicles);

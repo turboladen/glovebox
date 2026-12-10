@@ -6,7 +6,9 @@
    or plate to a car in `list_vehicles` before you file anything. A VIN printed in part, such as
    its last eight characters, matches the car whose VIN ends with them. When the paperwork shows
    neither, or matches no car on file, ask Steve which car it is for. Never pick a car by year,
-   make or model alone, because two cars can share them.
+   make or model alone, because two cars can share them. When the car Steve names has no VIN or
+   plate on file and the paperwork prints one, offer to store it with `update_vehicle`, so the
+   next document matches without asking.
 2. Call `whats_coming` to get the ids of the schedule items, planned work, open recalls and
    incidents this work might satisfy.
 3. Make one `record_service` call. Do not split an invoice across calls.

@@ -21,12 +21,13 @@ prompt's opening step and the `filing_an_invoice` guide state the rule: a VIN pr
 matches the car whose VIN ends with it, the client asks the owner when the document shows neither
 or matches no car, and it never picks a car by year, make or model alone.
 
-**`record_service` reports an invoice number another car holds.** A new record whose
-`invoice_ref` is already on a service of another vehicle is written, and its reply lists that
-service in `invoice_on_other_vehicles` (the vehicle's id and name, the service's id and date).
-The key is absent when no other vehicle holds the number, on a read, and when the call returned
-a record already filed. The `fixing_mistakes` guide gives the steps for a service on the wrong
-car.
+**`record_service` and `correct_service` report an invoice number another car holds.** A new
+record whose `invoice_ref` is already on a service of another vehicle is written, and its reply
+lists that service in `invoice_on_other_vehicles` (the vehicle's id and name, the service's id
+and date). A correction that sets an `invoice_ref` reports the same way. The key is absent when
+no other vehicle holds the number, on a read, on a correction that sends no number, and when
+`record_service` returned a record already filed. The `fixing_mistakes` guide gives the steps
+for a service on the wrong car.
 
 ## Alternatives considered
 
