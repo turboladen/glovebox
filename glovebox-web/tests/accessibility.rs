@@ -51,18 +51,30 @@ async fn the_demo_reaches_every_kind_of_page() {
         "/vehicles/1",
         "/vehicles/1/history",
         "/vehicles/1/parts",
+        "/vehicles/2",
+        "/vehicles/2/history",
+        "/vehicles/2/parts",
     ]
     .into_iter()
     .filter(|path| !pages.contains_key(*path))
     .collect();
     glovebox_shared::test_support::assert_empty(&kinds);
-    // The vehicle's page links to the open, the closed and the cancelled
-    // appointment.
-    let appointments = pages
+    // The first vehicle's page links to its open, its closed and its
+    // cancelled appointment, and the second vehicle's page to its open one.
+    let appointments: Vec<&str> = pages
         .keys()
         .filter(|path| path.contains("/appointments/") && !path.ends_with("/print"))
-        .count();
-    assert_eq!(appointments, 3, "{:?}", pages.keys());
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        appointments,
+        [
+            "/vehicles/1/appointments/1",
+            "/vehicles/1/appointments/2",
+            "/vehicles/1/appointments/3",
+            "/vehicles/2/appointments/4",
+        ]
+    );
     for part in [
         "/appointments/",
         "/jobs/",

@@ -54,7 +54,7 @@ just web                  # Serve the live page on 127.0.0.1:4827 and open it; `
 # and stop it with `kill $(lsof -tiTCP:4828 -sTCP:LISTEN)`
 # A size or alignment bug is settled by measuring (`getBoundingClientRect` through `browser_evaluate`) at 1200 and 1500 wide
 # The content security policy blocks `fetch` inside `browser_evaluate`: navigate to each page and measure it there
-# To see how a page reads with the owner's records (the demo seed has one car), copy the newest backup to the scratchpad, serve it with
+# To see how a page reads with the owner's own records (the demo seed's two cars are made up), copy the newest backup to the scratchpad, serve it with
 # `GLOVEBOX_ENV=test GLOVEBOX_DB_PATH=<copy> target/release/glovebox-web`, and delete the copy afterwards
 # The column layout starts above 1200 px: screenshot at 1500 wide for it, and at 1200 for the stacked rows
 # In a worktree, `just seed <name>` writes that worktree's own data/, and screenshots still land in the main checkout's .playwright-mcp/
@@ -159,11 +159,18 @@ ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcomi
 unscheduled job or one job, the past decisions across vehicles, and the home page's rows; the MCP
 tools and the web page both render it), and `waiting` (what is not yet on an appointment: due
 maintenance, planned jobs, open recalls and open incidents, for the home page). `whats_coming` lists each open appointment.
-`seed::demo` fills an empty database with made-up data that exercises every need stage and every
+`seed::demo` fills an empty database with made-up data for two cars. The first, `Demo GTI`,
+exercises every need stage and every
 section of the pages: a purchase date and a year of odometer readings (so reminders are a mix and
 the mileage is an estimate), a shop invoice with a covered line, open and resolved incidents, a
 note, an open recall, a year of brake and tire wear readings, a hand-closed appointment with a
-done job, a cancelled one and a replaced battery. `seed::demo(db, today)` counts
+done job, a cancelled one and a replaced battery. The second, `Demo Alltrack`, has a VIN, a
+plate, odometer readings, a service at the same shop with a fitted part, an open appointment whose
+job has two needs, a planned job, a to-do and an open incident on no appointment, and two front
+pad readings. It is created after every record of the first, so the first car's ids do not depend
+on it. The text of its records carries the word `wagon` (`seed::SECOND_CAR_WORD`), which no record of the first
+car and neither car's own fields hold, so a test finds a record shown on the wrong car's page by
+searching for it; only the odometer reading its service logs has no text. `seed::demo(db, today)` counts
 every date from the day it is given (`need::decide_on` and `need::return_part_on` take the day
 too), so the CLI passes `services::today()` and a web test passes `common::today()`. A write
 whose day, counted from `today`, falls after the machine's day is refused, as it is for any
