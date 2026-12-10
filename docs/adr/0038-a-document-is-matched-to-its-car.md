@@ -44,6 +44,8 @@ for a service on the wrong car.
 ## Consequences
 
 - The first filing of an invoice under the wrong car is caught only by the client's matching.
-  The server reports it when the same number later reaches the other car.
+  The server reports it when the same number later reaches the other car, so the record on the
+  wrong car can be the older of the two, and the guide tells the client to check both.
+- A VIN is stored only in full, because a VIN printed in part matches by its ending.
 - A car with no VIN and no plate on file cannot be matched by either, so the client asks.
 - No stored record changes. The reply key is new and appears only when it lists a service.

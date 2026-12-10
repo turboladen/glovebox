@@ -1169,23 +1169,23 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
     let mut created = load_service_links(&txn, record).await?;
     created.unfitted_needs = unfitted_needs(&txn, &created.completed_work_items).await?;
     created.open_incidents = Some(open_incidents(&txn, &created).await?);
+    // An invoice number another car already holds is the one sign the server
+    // has that a record may be filed under the wrong car. Two shops can print
+    // the same number, so it is reported and never refused. It is read before
+    // the commit: a call that failed here after writing would be filed again,
+    // and the repeat returns the stored record with no report.
+    if let Some(invoice_ref) = &created.record.invoice_ref {
+        created.invoice_on_other_vehicles =
+            same_invoice_elsewhere(&txn, vehicle_id, invoice_ref).await?;
+    }
 
     txn.commit().await?;
 
-    match &created.record.invoice_ref {
-        // With no invoice_ref there is no deterministic identity signal, so
-        // the other same-day records on this vehicle are listed for the
-        // caller to reconcile. Distinct records coexist.
-        None => {
-            created.possible_duplicates = same_day_peers(pool, vehicle_id, &created.record).await?;
-        }
-        // An invoice number another car already holds is the one sign the
-        // server has that this record may be filed under the wrong car. Two
-        // shops can print the same number, so it is reported and never refused.
-        Some(invoice_ref) => {
-            created.invoice_on_other_vehicles =
-                same_invoice_elsewhere(pool, vehicle_id, invoice_ref).await?;
-        }
+    // Soft advisory: with no invoice_ref there is no deterministic identity
+    // signal, so surface other same-day records on this vehicle for the caller
+    // to reconcile. Read-only, never blocks; distinct records coexist.
+    if created.record.invoice_ref.is_none() {
+        created.possible_duplicates = same_day_peers(pool, vehicle_id, &created.record).await?;
     }
 
     Ok(created)

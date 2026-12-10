@@ -55,8 +55,9 @@ impl GloveboxMcp {
                        existing record with `correct_service` instead. When another car already \
                        holds a service with the same `invoice_ref`, the new record is still \
                        written and the result lists that service in `invoice_on_other_vehicles` \
-                       (the key is absent otherwise): check the VIN or plate on the paperwork \
-                       against `list_vehicles`, and when the record is on the wrong car, tell the \
+                       (the key is absent otherwise): either record may be the one on the wrong \
+                       car, so check the VIN or plate on the paperwork against `list_vehicles` \
+                       for both, and when one is on a car the paperwork does not match, tell the \
                        owner and follow the wrong-car steps in `guide` with `topic: \
                        \"fixing_mistakes\"`. If the work completes to-do items from \
                        `list_planned_work`, pass their ids in `work_item_ids`; each is marked \
