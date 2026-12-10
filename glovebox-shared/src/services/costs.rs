@@ -107,6 +107,21 @@ pub struct CostSummary {
     pub unbucketed_parts_cents: i64,
 }
 
+impl CostSummary {
+    /// The miles the summary covers and the day they start, such as
+    /// `8,400 mi since 2025-01-10`, or none when the records cover no miles.
+    #[must_use]
+    pub fn records_cover(&self) -> Option<String> {
+        let miles = i32::try_from(self.miles_covered?).ok()?;
+        let since = self.history_starts_on?;
+        Some(format!(
+            "{} since {}",
+            super::reminders::judged_at(miles, false),
+            super::date_label(since)
+        ))
+    }
+}
+
 /// The fewest recorded miles over which a cost per 1000 miles is reported.
 pub const MIN_MILES_FOR_COST_PER_1000: i64 = 1_000;
 
@@ -581,6 +596,29 @@ mod tests {
         assert_eq!(s.labor_subtotals_cents, None);
         assert_eq!(s.parts_subtotals_cents, None);
         assert!(s.monthly_costs.is_empty());
+        assert_eq!(s.records_cover(), None);
+    }
+
+    #[tokio::test]
+    async fn records_cover_names_the_miles_and_the_day_they_start() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        for (day, miles) in [("2026-08-05", 60_000), ("2026-11-03", 61_000)] {
+            mileage_log::ActiveModel {
+                vehicle_id: Set(vid),
+                mileage: Set(miles),
+                recorded_at: Set(date(day)),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+        let s = summary(&db, vid).await.unwrap();
+        assert_eq!(
+            s.records_cover().as_deref(),
+            Some("1,000 mi since 2026-08-05")
+        );
     }
 
     #[tokio::test]

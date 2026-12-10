@@ -2,7 +2,7 @@
 {% block title %}{{ v.title }} - Glovebox{% endblock %}
 {% block content %}
 <section class="appt page" aria-labelledby="service-title">
-  <p><a href="/">Garage</a>{% if let Some(shop) = v.shop %} <span class="l">· Shop</span> <a href="{{ shop.href }}">{{ shop.name }}</a>{% endif %}</p>
+  {% if let Some(shop) = v.shop %}<p><span class="l">Shop</span> <a href="{{ shop.href }}">{{ shop.name }}</a></p>{% endif %}
   <h1 id="service-title">{{ v.title }}</h1>
   <div class="summary">
     <div><span class="l">Vehicle</span><a href="{{ v.vehicle.href }}">{{ v.vehicle.name }}</a></div>

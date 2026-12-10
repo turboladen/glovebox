@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ chrome.heading() }} - Glovebox{% endblock %}
+{% block content %}
+<section class="appt page">
+  <h1>{{ chrome.heading() }}</h1>
+  {% if !v.facts.is_empty() %}
+  <div class="summary">
+    {% for (label, value) in v.facts %}<div><span class="l">{{ label }}</span>{{ value }}</div>{% endfor %}
+  </div>
+  {% endif %}
+  <p><a href="{{ v.print_href }}">Printable service history</a></p>
+</section>
+
+<section class="section page">
+  {% if !v.activity.is_empty() %}
+  <section class="sheet" aria-labelledby="history-activity">
+    <div class="sheet-head"><h2 id="history-activity">Recent activity</h2><span class="n">{{ v.activity.len() }}</span></div>
+    <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Record</span><span class="at-wide">Kind</span><span>Odometer</span><span class="at-date">Date</span><span class="at-job num">Total</span></div>
+    <ul class="needs">
+      {% for a in v.activity %}
+      <li class="row row--wait">
+        <span class="key at-key">{% if let Some(s) = a.summary %}{% if let Some(href) = a.href %}<a href="{{ href }}">{{ s }}</a>{% else %}{{ s }}{% endif %}{% else %}<span class="empty">No note</span>{% endif %}</span>
+        <span class="at-wide" data-l="Kind"><span class="vh">Kind </span>{{ a.kind }}</span>
+        <span data-l="Odometer">{% if let Some(o) = a.odometer %}<span class="vh">Odometer </span>{{ o }}{% endif %}</span>
+        <span class="at-date" data-l="Date"><span class="vh">Date </span>{{ a.date }}</span>
+        <span class="at-job num price" data-l="Total">{% if let Some(t) = a.total %}<span class="vh">Total </span>{{ t }}{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if !v.appointments.is_empty() %}
+  <section class="sheet" aria-labelledby="history-appointments">
+    <div class="sheet-head"><h2 id="history-appointments">Appointments</h2><span class="n">{{ v.appointments.len() }}</span></div>
+    <div class="cols cols--appts" aria-hidden="true"><span>Appointment</span><span>Shop</span><span>Date</span><span>Status</span></div>
+    <ul class="needs">
+      {% for a in v.appointments %}
+      <li class="row row--appts">
+        <span class="key"><a href="{{ a.row.href }}">{{ a.row.purpose }}</a></span>
+        <span data-l="Shop">{% if let Some(shop) = a.shop %}<span class="vh">Shop </span><a href="{{ shop.href }}">{{ shop.name }}</a>{% endif %}</span>
+        <span data-l="Date"><span class="vh">Date </span>{% if a.row.dated %}{{ a.row.when }}{% else %}<span class="empty cap">{{ a.row.when }}</span>{% endif %}</span>
+        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ a.row.status.kind }}">{{ a.row.status.text }}</span></span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if !v.milestones.is_empty() %}
+  <section class="sheet" aria-labelledby="history-milestones">
+    <div class="sheet-head"><h2 id="history-milestones">Milestones</h2></div>
+    <ul class="needs">
+      {% for m in v.milestones %}
+      <li class="row row--wait"><span class="key at-key"><a href="{{ m.href }}">{{ m.name }}</a></span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if !v.wear.is_empty() %}
+  <section class="sheet" aria-labelledby="history-wear">
+    <div class="sheet-head"><h2 id="history-wear">Wear readings</h2><span class="n">{{ v.wear.len() }}</span></div>
+    <div class="cols cols--wait" aria-hidden="true"><span>Part</span><span>Reading</span><span>Shop's limit</span><span>Service</span><span>Odometer</span><span>Date</span></div>
+    <ul class="needs">
+      {% for w in v.wear %}
+      <li class="row row--wait">
+        <span class="key">{{ w.name }}</span>
+        <span data-l="Reading"><span class="vh">Reading </span>{{ w.reading }}</span>
+        <span data-l="Shop's limit">{% if let Some(l) = w.limit %}<span class="vh">Shop's limit </span>{{ l }}{% endif %}</span>
+        <span data-l="Service">{% if let Some(href) = w.service_href %}<span class="vh">Service </span><a href="{{ href }}">Taken at a service</a>{% endif %}</span>
+        <span data-l="Odometer">{% if let Some(o) = w.odometer %}<span class="vh">Odometer </span>{{ o }}{% endif %}</span>
+        <span data-l="Date"><span class="vh">Date </span>{{ w.date }}</span>
+        {% if let Some(n) = w.notes %}<span class="memo"><span class="line">{{ n }}</span></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if !v.interval_changes.is_empty() %}
+  <section class="sheet" aria-labelledby="history-schedule-changes">
+    <div class="sheet-head"><h2 id="history-schedule-changes">Schedule changes</h2><span class="n">{{ v.interval_changes.len() }}</span></div>
+    <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Item</span><span class="at-wide">Was</span><span>Now</span><span class="at-date">Changed</span></div>
+    <ul class="needs">
+      {% for c in v.interval_changes %}
+      <li class="row row--wait">
+        <span class="key at-key">{{ c.name }}</span>
+        <span class="at-wide" data-l="Was"><span class="vh">Was </span>{{ c.old }}</span>
+        <span data-l="Now"><span class="vh">Now </span>{{ c.new }}</span>
+        <span class="at-date" data-l="Changed"><span class="vh">Changed </span>{{ c.date }}</span>
+        {% if let Some(r) = c.reason %}<span class="memo"><span class="line">{{ r }}</span></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</section>
+{% endblock %}

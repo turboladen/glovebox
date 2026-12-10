@@ -82,9 +82,15 @@ fn holds(deleted: &todo::Model, vid: i32, id: i32) -> bool {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(pages::get_home))
-        .route("/vehicles/{vid}", get(pages::get_vehicle))
+        .route("/vehicles/{vid}", get(pages::get_open_work))
+        .route("/vehicles/{vid}/coming-up", get(pages::get_coming_up))
         .route("/vehicles/{vid}/history", get(pages::get_history))
+        .route(
+            "/vehicles/{vid}/history/print",
+            get(pages::get_history_print),
+        )
         .route("/vehicles/{vid}/parts", get(pages::get_parts))
+        .route("/vehicles/{vid}/costs", get(pages::get_costs))
         .route(
             "/vehicles/{vid}/milestones/{mark}",
             get(pages::get_milestone),

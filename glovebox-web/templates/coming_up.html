@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ chrome.heading() }} - Glovebox{% endblock %}
+{% block content %}
+<section class="appt page">
+  <h1>{{ chrome.heading() }}</h1>
+  {% if milestone.is_none() && wear.is_empty() && budget.is_none() %}
+  <p class="empty">No milestone, wear outlook or forecast for this vehicle yet.</p>
+  {% endif %}
+</section>
+<section class="section page">
+  {% if let Some(m) = milestone %}
+  <section class="sheet" aria-labelledby="coming-milestone">
+    <div class="sheet-head"><h2 id="coming-milestone">{{ m.name }}</h2>{% if m.due > 0 %}<span class="n">{{ m.due }}</span>{% endif %}<span class="aside l">Milestone {{ m.when }}</span>{% if let Some(href) = m.href %}<a href="{{ href }}">What was done at this mark</a>{% endif %}</div>
+    <div class="cols cols--wait" aria-hidden="true"><span>Item</span><span>Status</span><span>Due at</span><span>Package</span><span class="at-date">Last done</span></div>
+    <ul class="needs">
+      {% for r in m.rows %}
+      <li class="row row--wait">
+        <span class="key">{{ r.name }}</span>
+        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ r.status.kind }}">{{ r.status.text }}</span></span>
+        <span data-l="Due at"><span class="vh">Due at </span>{{ r.due_at }}</span>
+        <span data-l="Package"><span class="vh">Package </span>{{ r.package }}</span>
+        <span class="at-date" data-l="Last done"><span class="vh">Last done </span>{% if let Some(d) = r.last_done %}{{ d }}{% else %}<span class="empty">No record</span>{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if !wear.is_empty() %}
+  <section class="sheet" aria-labelledby="coming-wear">
+    <div class="sheet-head"><h2 id="coming-wear">Brake and tire wear</h2></div>
+    <div class="cols cols--wait" aria-hidden="true"><span>Series</span><span>Status</span><span>Latest reading</span><span>Limit</span><span>How far</span><span>Due on</span></div>
+    <ul class="needs">
+      {% for w in wear %}
+      <li class="row row--wait">
+        <span class="key">{{ w.name }}</span>
+        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ w.status.kind }}">{{ w.status.text }}</span></span>
+        <span data-l="Latest reading"><span class="vh">Latest reading </span>{{ w.latest }}</span>
+        <span data-l="Limit"><span class="vh">Limit </span>{% if let Some(l) = w.limit %}{{ l }}{% else %}<span class="empty">Not known</span>{% endif %}</span>
+        <span data-l="How far">{% if let Some(m) = w.how_far %}<span class="vh">How far </span>{{ m }}{% endif %}</span>
+        <span data-l="Due on">{% if let Some(d) = w.due_on %}<span class="vh">Due on </span>{{ d }}{% endif %}</span>
+        {% if let Some(n) = w.note %}<span class="memo"><span class="line">{{ n }}</span></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if let Some(b) = budget %}
+  <section class="sheet" aria-labelledby="coming-forecast">
+    <div class="sheet-head"><h2 id="coming-forecast">12-month forecast</h2></div>
+    <div class="summary lone">
+      <div><span class="l">Next 12 months</span><span class="price">{% if b.floor %}At least {% endif %}{{ b.total }}</span></div>
+      <div><span class="l">Scheduled maintenance</span><span class="price">{{ b.maintenance }}</span></div>
+      <div><span class="l">Planned work</span><span class="price">{{ b.planned }}</span></div>
+      {% if let Some(n) = b.unpriced %}<div><span class="l">Not in the total</span>{{ n }}</div>{% endif %}
+    </div>
+  </section>
+  {% endif %}
+</section>
+{% endblock %}

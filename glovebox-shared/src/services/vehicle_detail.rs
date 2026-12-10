@@ -1,5 +1,5 @@
-//! One vehicle as its page shows it: the record with its odometer, what it
-//! has cost and what was last recorded about it.
+//! One vehicle as its pages show it: the facts every page of the car is
+//! headed with, and what its records hold for its History page.
 
 use chrono::NaiveDate;
 use sea_orm::*;
@@ -12,7 +12,6 @@ use crate::{
     services::{
         activity::{self, ActivityItem},
         appointment::{self, AppointmentSummary},
-        costs::{self, CostSummary},
         milestone, reminders,
         schedule::{self, IntervalChange},
         vehicle as vehicle_svc,
@@ -20,9 +19,9 @@ use crate::{
     },
 };
 
-/// A vehicle with what its page prints beside the record.
+/// A vehicle with the facts every page of the car is headed with.
 #[derive(Debug, Serialize)]
-pub struct VehicleDetail {
+pub struct VehicleHead {
     pub vehicle: vehicle::Model,
     /// The year, make, model and trim, as [`vehicle_svc::description`] writes
     /// them.
@@ -37,7 +36,29 @@ pub struct VehicleDetail {
     /// none for an archived vehicle, for one with no logged reading, for one
     /// read that day and when the projection equals `odometer`.
     pub estimated_mileage: Option<i32>,
-    pub costs: CostSummary,
+}
+
+impl VehicleHead {
+    /// The odometer reading with the day it was read, such as
+    /// `61,000 mi on 2026-11-01`, or none when no reading is logged.
+    #[must_use]
+    pub fn odometer_text(&self) -> Option<String> {
+        let (miles, day) = self.odometer.zip(self.odometer_read_on)?;
+        Some(reminders::reading_text(miles, day))
+    }
+
+    /// The projected mileage, such as `about 61,200 mi`, or none when there
+    /// is no estimate. The caller labels it as an estimate.
+    #[must_use]
+    pub fn estimate_text(&self) -> Option<String> {
+        self.estimated_mileage
+            .map(|miles| format!("about {} mi", reminders::miles_label(miles)))
+    }
+}
+
+/// What a vehicle's records hold, as its History page lists them.
+#[derive(Debug, Serialize)]
+pub struct VehicleRecords {
     /// The latest [`activity::DEFAULT_LIMIT`] services, incidents and
     /// odometer readings, newest first.
     pub recent_activity: Vec<ActivityItem>,
@@ -59,81 +80,63 @@ pub struct VehicleDetail {
     pub interval_changes: Vec<IntervalChange>,
 }
 
-impl VehicleDetail {
-    /// The odometer reading with the day it was read, such as
-    /// `61,000 mi on 2026-11-01`, or none when no reading is logged.
-    #[must_use]
-    pub fn odometer_text(&self) -> Option<String> {
-        let (miles, day) = self.odometer.zip(self.odometer_read_on)?;
-        Some(reminders::reading_text(miles, day))
-    }
-
-    /// The projected mileage marked as an estimate, such as
-    /// `about 61,200 mi (estimated)`, or none when there is no estimate.
-    #[must_use]
-    pub fn estimate_text(&self) -> Option<String> {
-        self.estimated_mileage
-            .map(|miles| reminders::judged_at(miles, true))
-    }
-
-    /// The miles the cost records cover and the day they start, such as
-    /// `8,400 mi since 2025-01-10`, or none when the records cover no miles.
-    #[must_use]
-    pub fn records_cover(&self) -> Option<String> {
-        let miles = i32::try_from(self.costs.miles_covered?).ok()?;
-        let since = self.costs.history_starts_on?;
-        Some(format!(
-            "{} since {}",
-            reminders::judged_at(miles, false),
-            super::date_label(since)
-        ))
-    }
-}
-
-/// Reads vehicle `vehicle_id` with its odometer as of `today`, its cost
-/// summary, its recent activity, its wear readings, its appointments, its
-/// schedule's interval changes and the milestones it has passed that its
-/// records can speak to. An archived vehicle projects no mileage, and it has
-/// reached the larger of its sale mileage (else its purchase mileage) and its
-/// highest recorded reading.
+/// Reads vehicle `vehicle_id` with its description and its odometer as of
+/// `today`. An archived vehicle projects no mileage.
 ///
 /// # Errors
 /// `NotFound` for a vehicle that does not exist.
-pub async fn get(
+pub async fn head(
     db: &impl ConnectionTrait,
     vehicle_id: i32,
     today: NaiveDate,
-) -> DomainResult<VehicleDetail> {
+) -> DomainResult<VehicleHead> {
     let vehicle = vehicle_svc::require(db, vehicle_id).await?;
-    let reading = reminders::last_reading(db, vehicle_id, today).await?;
+    let (reading, (projected, _, _, is_estimate)) =
+        reminders::last_reading_and_estimate(db, &vehicle, today).await?;
     // A sold car is driven by someone else, so a projection of its mileage
     // says nothing about the records. A reading taken today needs none, and
     // a projection equal to the reading (one reading gives no rate) adds
     // nothing to it.
-    let (projected, _, _, is_estimate) =
-        reminders::estimate_mileage(db, vehicle_id, &vehicle, today).await?;
     let estimated_mileage = match reading {
         Some((read, _)) if vehicle.archived_at.is_none() => {
             (is_estimate && projected != read).then_some(projected)
         }
         _ => None,
     };
-    // `wear::list` puts a day's readings newest first; the page reads a visit
-    // in the order the shop wrote it.
-    let mut wear_readings = wear::list(db, vehicle_id, WearFilter::default()).await?;
-    wear_readings.sort_by_key(|r| (std::cmp::Reverse(r.measured_on), r.id));
-    Ok(VehicleDetail {
+    Ok(VehicleHead {
         description: vehicle_svc::description(&vehicle),
         odometer: reading.map(|(miles, _)| miles),
         odometer_read_on: reading.map(|(_, day)| day),
         estimated_mileage,
-        costs: costs::summary(db, vehicle_id).await?,
-        recent_activity: activity::recent(db, vehicle_id, activity::DEFAULT_LIMIT).await?,
+        vehicle,
+    })
+}
+
+/// Reads what the records of vehicle `vehicle_id` hold as of `today`: its
+/// recent activity, its wear readings, its appointments, its schedule's
+/// interval changes and the milestones it has passed that its records can
+/// speak to. An archived vehicle has reached the larger of its sale mileage
+/// (else its purchase mileage) and its highest recorded reading.
+///
+/// # Errors
+/// `NotFound` for a vehicle that does not exist.
+pub async fn history(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    today: NaiveDate,
+) -> DomainResult<VehicleRecords> {
+    let vehicle = vehicle_svc::require(db, vehicle_id).await?;
+    let (projected, _, _, _) = reminders::estimate_mileage(db, vehicle_id, &vehicle, today).await?;
+    // `wear::list` puts a day's readings newest first; the page reads a visit
+    // in the order the shop wrote it.
+    let mut wear_readings = wear::list(db, vehicle_id, WearFilter::default()).await?;
+    wear_readings.sort_by_key(|r| (std::cmp::Reverse(r.measured_on), r.id));
+    Ok(VehicleRecords {
+        recent_activity: activity::recent_of(db, &vehicle, activity::DEFAULT_LIMIT).await?,
         wear_readings,
         appointments: appointment::history(db, vehicle_id, today).await?,
         passed_marks: milestone::passed_marks_of(db, &vehicle, projected, today).await?,
         interval_changes: schedule::interval_changes_for_vehicle(db, vehicle_id).await?,
-        vehicle,
     })
 }
 
@@ -163,12 +166,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_reads_the_last_reading_the_estimate_the_costs_and_the_activity() {
+    async fn head_reads_the_description_the_last_reading_and_the_estimate() {
         let db = test_db().await;
         let v = VehicleFixture::new()
             .make("Volkswagen")
             .insert_id(&db)
             .await;
+        log(&db, v, 60_000, "2026-08-05").await;
+        log(&db, v, 61_000, "2026-11-03").await;
+
+        let got = head(&db, v, today()).await.unwrap();
+        assert_eq!(got.vehicle.id, v);
+        assert_eq!(got.description.as_deref(), Some("Volkswagen"));
+        assert_eq!(
+            got.odometer_text().as_deref(),
+            Some("61,000 mi on 2026-11-03")
+        );
+        // The readings climb 1,000 miles in 90 days, and the last one is ten
+        // days old.
+        assert_eq!(got.estimated_mileage, Some(61_111));
+        assert_eq!(got.estimate_text().as_deref(), Some("about 61,111 mi"));
+    }
+
+    #[tokio::test]
+    async fn history_lists_the_recent_activity_newest_first() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db).await;
         log(&db, v, 60_000, "2026-08-05").await;
         log(&db, v, 61_000, "2026-11-03").await;
         service_record::create(
@@ -184,24 +207,7 @@ mod tests {
         .await
         .unwrap();
 
-        let got = get(&db, v, today()).await.unwrap();
-        assert_eq!(got.description.as_deref(), Some("Volkswagen"));
-        assert_eq!(
-            got.odometer_text().as_deref(),
-            Some("61,000 mi on 2026-11-03")
-        );
-        // The readings climb 1,000 miles in 90 days, and the last one is ten
-        // days old.
-        assert_eq!(got.estimated_mileage, Some(61_111));
-        assert_eq!(
-            got.estimate_text().as_deref(),
-            Some("about 61,111 mi (estimated)")
-        );
-        assert_eq!(got.costs.total_cost_cents, 12_000);
-        assert_eq!(
-            got.records_cover().as_deref(),
-            Some("1,000 mi since 2026-08-05")
-        );
+        let got = history(&db, v, today()).await.unwrap();
         let summaries: Vec<&str> = got
             .recent_activity
             .iter()
@@ -246,13 +252,13 @@ mod tests {
             ids.push(wear::create(&db, v, reading).await.unwrap().id);
         }
 
-        let got = get(&db, v, today()).await.unwrap();
+        let got = history(&db, v, today()).await.unwrap();
         let order: Vec<i32> = got.wear_readings.iter().map(|r| r.id).collect();
         assert_eq!(order, [ids[1], ids[2], ids[0]]);
     }
 
     #[tokio::test]
-    async fn get_lists_every_appointment_whatever_its_status() {
+    async fn history_lists_every_appointment_whatever_its_status() {
         use crate::inputs::appointment::{NewAppointment, StatusChange, UpdateAppointment};
         let db = test_db().await;
         let v = seed_vehicle(&db).await;
@@ -281,7 +287,7 @@ mod tests {
         .await
         .unwrap();
 
-        let got = get(&db, v, today()).await.unwrap();
+        let got = history(&db, v, today()).await.unwrap();
         let listed: Vec<(&str, appointment::AppointmentPhase)> = got
             .appointments
             .iter()
@@ -297,20 +303,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_vehicle_with_no_records_has_no_odometer_and_no_estimate() {
+    async fn a_vehicle_with_no_records_has_no_odometer_no_estimate_and_no_history() {
         let db = test_db().await;
         let v = VehicleFixture::new()
             .purchase_mileage(40_000)
             .insert_id(&db)
             .await;
-        let got = get(&db, v, today()).await.unwrap();
+        let got = head(&db, v, today()).await.unwrap();
         assert_eq!(got.description, None);
         assert_eq!(got.odometer_text(), None);
         assert_eq!(got.estimate_text(), None);
-        assert_eq!(got.records_cover(), None);
-        assert_empty(&got.recent_activity);
-        assert_empty(&got.wear_readings);
-        assert_empty(&got.appointments);
+        let records = history(&db, v, today()).await.unwrap();
+        assert_empty(&records.recent_activity);
+        assert_empty(&records.wear_readings);
+        assert_empty(&records.appointments);
+        assert_empty(&records.interval_changes);
     }
 
     #[tokio::test]
@@ -319,7 +326,7 @@ mod tests {
         let v = seed_vehicle(&db).await;
         log(&db, v, 60_000, "2026-08-05").await;
         log(&db, v, 61_000, "2026-11-13").await;
-        let got = get(&db, v, today()).await.unwrap();
+        let got = head(&db, v, today()).await.unwrap();
         assert_eq!(got.odometer, Some(61_000));
         assert_eq!(got.estimated_mileage, None);
     }
@@ -330,7 +337,7 @@ mod tests {
         let db = test_db().await;
         let v = seed_vehicle(&db).await;
         log(&db, v, 61_000, "2026-11-03").await;
-        let got = get(&db, v, today()).await.unwrap();
+        let got = head(&db, v, today()).await.unwrap();
         assert_eq!(
             got.odometer_text().as_deref(),
             Some("61,000 mi on 2026-11-03")
@@ -350,7 +357,7 @@ mod tests {
             ..Default::default()
         };
         vehicle_svc::archive(&db, v, sale).await.unwrap();
-        let got = get(&db, v, today()).await.unwrap();
+        let got = head(&db, v, today()).await.unwrap();
         assert!(got.vehicle.archived_at.is_some());
         assert_eq!(got.vehicle.sold_date, Some(date("2026-11-05")));
         assert_eq!(got.odometer, Some(61_000));
@@ -360,7 +367,9 @@ mod tests {
     #[tokio::test]
     async fn a_missing_vehicle_is_not_found() {
         let db = test_db().await;
-        let error = get(&db, 999, today()).await.unwrap_err().to_string();
+        let error = head(&db, 999, today()).await.unwrap_err().to_string();
+        assert_eq!(error, "Vehicle 999 not found");
+        let error = history(&db, 999, today()).await.unwrap_err().to_string();
         assert_eq!(error, "Vehicle 999 not found");
     }
 }

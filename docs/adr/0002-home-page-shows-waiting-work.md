@@ -1,6 +1,7 @@
 # ADR-0002: The home page shows what is waiting
 
 - **Status:** Accepted
+- **Where it shows:** ADR-0039 puts these lists on each car's Open work tab. The rules here for what they hold still apply.
 - **Date:** 2026-11-14
 
 ## Context

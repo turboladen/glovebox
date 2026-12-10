@@ -47,6 +47,21 @@ pub fn app_with_file(db: DatabaseConnection, env_name: &str, file: &str) -> Rout
     })
 }
 
+/// The links of the site header on the page `body`.
+pub fn site_nav(body: &str) -> &str {
+    let nav = body
+        .split_once(r#"<nav aria-label="Site">"#)
+        .expect("the site header's links")
+        .1;
+    nav.split_once("</nav>").expect("the end of the links").0
+}
+
+/// The page `body` without the links of its site header, which name every
+/// car that is not archived.
+pub fn without_site_nav(body: &str) -> String {
+    body.replacen(site_nav(body), "", 1)
+}
+
 /// A request to `path` with the headers a browser sends from the page itself.
 pub fn request(method: &str, path: &str) -> axum::http::request::Builder {
     Request::builder()

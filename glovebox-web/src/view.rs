@@ -23,7 +23,9 @@ use glovebox_shared::{
     services::{
         activity::{ActivityItem, ActivityKind},
         appointment::{self, AppointmentPhase},
-        checklist::{self, Checklist, HomeAppointment, JobView, NeedView, StepRow, VehicleHome},
+        budget::BudgetForecast,
+        checklist::{self, Checklist, HomeAppointment, JobView, NeedView, StepRow},
+        costs::CostSummary,
         date_label,
         history::VehicleHistory,
         incident::ServiceRef,
@@ -38,7 +40,7 @@ use glovebox_shared::{
         service_record::{IncidentRef, ServiceRecordWithLinks},
         shop::{ShopHistory, ShopListing, ShopRef},
         trim_to_none,
-        vehicle_detail::VehicleDetail,
+        vehicle_detail::{VehicleHead, VehicleRecords},
         waiting::{Waiting, booked_note},
         wear::{WearOutlook, WearReading},
         work_item::WorkItemRef,
@@ -51,8 +53,6 @@ use glovebox_shared::{
 /// message in the row it concerns and keep the form as it was.
 #[derive(Clone, Debug)]
 pub struct Failure {
-    /// The vehicle the write was for.
-    pub vid: i32,
     pub target: Target,
     /// The form that was submitted, such as `order` or `return`.
     pub form: &'static str,
@@ -343,6 +343,19 @@ pub struct TodoCard {
     pub done: bool,
 }
 
+impl TodoCard {
+    /// The row of to-do `t` of vehicle `vid`, on the page at `back`.
+    pub fn of(vid: i32, back: &str, t: &todo::Model) -> Self {
+        Self {
+            vid,
+            id: t.id,
+            title: t.title.clone(),
+            back: back.to_owned(),
+            done: t.done_on.is_some(),
+        }
+    }
+}
+
 /// The add-a-to-do form, with its error and what was typed.
 pub struct TodoForm {
     pub vid: i32,
@@ -433,7 +446,7 @@ impl Steps {
     }
 }
 
-/// Describes an open appointment as the home page lists it.
+/// Describes an open appointment as a car's Open work page lists it.
 pub struct HomeAppointmentRow {
     pub id: i32,
     pub purpose: String,
@@ -565,7 +578,7 @@ impl Tag {
     }
 }
 
-/// A schedule item that is due, as the home page lists it.
+/// A schedule item that is due, as a car's Open work page lists it.
 pub struct DueRow {
     pub name: String,
     pub status: Tag,
@@ -575,7 +588,7 @@ pub struct DueRow {
     pub job_id: Option<i32>,
 }
 
-/// A planned job on no appointment, as the home page lists it.
+/// A planned job on no appointment, as a car's Open work page lists it.
 pub struct WaitingJobRow {
     pub id: i32,
     pub title: String,
@@ -585,7 +598,7 @@ pub struct WaitingJobRow {
     pub needs_open: usize,
 }
 
-/// An open recall, as the home page lists it.
+/// An open recall, as a car's Open work page lists it.
 pub struct RecallRow {
     pub title: String,
     pub campaign: Option<String>,
@@ -594,7 +607,7 @@ pub struct RecallRow {
     pub job_id: Option<i32>,
 }
 
-/// An open incident, as the home page lists it.
+/// An open incident, as a car's Open work page lists it.
 pub struct IncidentRow {
     pub title: String,
     pub category: String,
@@ -602,7 +615,7 @@ pub struct IncidentRow {
     pub job_id: Option<i32>,
 }
 
-/// What is waiting on one vehicle, as the home page lists it.
+/// What is waiting on one vehicle, as its Open work page lists it.
 pub struct WaitingRows {
     /// The odometer reading the maintenance was judged against.
     pub judged_at: String,
@@ -673,6 +686,95 @@ impl From<&Waiting> for WaitingRows {
                 .collect(),
         }
     }
+}
+
+/// A list of a car's Open work page that has no row, as the page's closing
+/// panel names it.
+pub struct EmptyList {
+    /// The element id the list is linked by, whether or not it has rows.
+    pub id: &'static str,
+    pub label: &'static str,
+    pub sentence: &'static str,
+    /// What the list's head would say beside its count.
+    pub notes: Vec<String>,
+}
+
+impl EmptyList {
+    fn new(id: &'static str, label: &'static str, sentence: &'static str) -> Self {
+        Self {
+            id,
+            label,
+            sentence,
+            notes: Vec::new(),
+        }
+    }
+
+    // A list that leaves out items whose job is on an appointment says so,
+    // because its plain sentence would read as if nothing were open.
+    fn booked(
+        id: &'static str,
+        label: &'static str,
+        sentence: &'static str,
+        note: Option<&String>,
+    ) -> Self {
+        match note {
+            Some(note) => Self {
+                notes: vec![note.clone()],
+                ..Self::new(id, label, "None waiting for an appointment.")
+            },
+            None => Self::new(id, label, sentence),
+        }
+    }
+}
+
+/// The lists of a car's Open work page that have no row, in the page's
+/// order. The to-dos are never among them, because their panel holds the add
+/// form.
+pub fn empty_lists(w: &WaitingRows, appointments: &[HomeAppointmentRow]) -> Vec<EmptyList> {
+    let mut maintenance = EmptyList::booked(
+        "maintenance",
+        "Maintenance due",
+        "No maintenance is due.",
+        w.due_note.as_ref(),
+    );
+    maintenance.notes.push(format!("Judged at {}", w.judged_at));
+    let lists = [
+        (w.due.is_empty(), maintenance),
+        (
+            w.jobs.is_empty(),
+            EmptyList::new(
+                "jobs",
+                "Jobs not scheduled",
+                "No jobs waiting for an appointment.",
+            ),
+        ),
+        (
+            w.recalls.is_empty(),
+            EmptyList::booked(
+                "recalls",
+                "Open recalls",
+                "No open recalls.",
+                w.recalls_note.as_ref(),
+            ),
+        ),
+        (
+            w.incidents.is_empty(),
+            EmptyList::booked(
+                "incidents",
+                "Open incidents",
+                "No open incidents.",
+                w.incidents_note.as_ref(),
+            ),
+        ),
+        (
+            appointments.is_empty(),
+            EmptyList::new("appointments", "Appointments", "No open appointments."),
+        ),
+    ];
+    lists
+        .into_iter()
+        .filter_map(|(empty, list)| empty.then_some(list))
+        .collect()
 }
 
 /// Capitalizes the first letter, as the stage and status tags read.
@@ -948,13 +1050,7 @@ pub fn steps(list: &Checklist, jobs: &[JobCard], ctx: &CardContext<'_>) -> Steps
         })
         .collect();
 
-    let todo_card = |t: &todo::Model| TodoCard {
-        vid: ctx.vid,
-        id: t.id,
-        title: t.title.clone(),
-        back: ctx.back.to_owned(),
-        done: t.done_on.is_some(),
-    };
+    let todo_card = |t: &todo::Model| TodoCard::of(ctx.vid, ctx.back, t);
     Steps {
         check,
         decide: group("decide", &list.next_steps.decide),
@@ -1225,8 +1321,8 @@ pub struct ShopServiceRow {
 pub struct AppointmentRow {
     pub href: String,
     pub purpose: String,
-    /// The planned date, or on a vehicle's page the day the appointment was
-    /// put away, as the shared layer words them, or its words for no date.
+    /// The planned date, or on a car's History page the day the appointment
+    /// was put away, as the shared layer words them, or its words for no date.
     pub when: String,
     pub dated: bool,
     pub status: Tag,
@@ -1263,7 +1359,7 @@ pub struct ShopAppointmentRow {
     pub vehicle: String,
 }
 
-/// One appointment on a vehicle's page.
+/// One appointment on a car's History page.
 pub struct VehicleAppointmentRow {
     pub row: AppointmentRow,
     pub shop: Option<ShopLink>,
@@ -1550,7 +1646,7 @@ impl From<&ServiceDetail> for ServicePageView {
     }
 }
 
-/// A vehicle's name linked to its page.
+/// A vehicle's name linked to its Open work page.
 pub struct VehicleLink {
     pub name: String,
     pub href: String,
@@ -1574,7 +1670,7 @@ pub struct CostRow {
     pub amount: String,
 }
 
-/// One recent record on a vehicle's page.
+/// One recent record on a car's History page.
 pub struct ActivityRow {
     /// The record's text, or none for an odometer reading with no notes,
     /// whose kind and odometer columns say everything it records.
@@ -1610,7 +1706,7 @@ impl From<&ActivityItem> for ActivityRow {
     }
 }
 
-/// The figures of a vehicle's 12-month forecast on the home page.
+/// The figures of a vehicle's 12-month forecast.
 pub struct BudgetLine {
     pub total: String,
     /// True when the total leaves out an item with no estimate, so the page
@@ -1622,43 +1718,24 @@ pub struct BudgetLine {
     pub planned: String,
 }
 
-/// A vehicle's forecast and latest records, which the home page prints after
-/// its waiting lists.
-pub struct HomeOutlook {
-    /// None when there is nothing to forecast.
-    pub budget: Option<BudgetLine>,
-    pub activity: Vec<ActivityRow>,
-    /// The path of the vehicle's page, which lists the rest.
-    pub vehicle_href: String,
-}
-
-impl HomeOutlook {
-    /// The panel for `home`, or none for a vehicle with nothing to forecast
-    /// and no records.
-    pub fn of(home: &VehicleHome) -> Option<Self> {
-        let b = &home.budget;
-        let budget = (!b.is_empty()).then(|| {
+impl BudgetLine {
+    /// The figures of forecast `b`, or none when there is nothing to
+    /// forecast.
+    pub fn of(b: &BudgetForecast) -> Option<Self> {
+        (!b.is_empty()).then(|| {
             let unpriced = b.unestimated_note();
-            BudgetLine {
+            Self {
                 total: format_cents(b.total_cents),
                 floor: unpriced.is_some(),
                 unpriced,
                 maintenance: format_cents(b.projected_maintenance_cents),
                 planned: format_cents(b.planned_work_cents),
             }
-        });
-        if budget.is_none() && home.recent_activity.is_empty() {
-            return None;
-        }
-        Some(Self {
-            budget,
-            activity: home.recent_activity.iter().map(Into::into).collect(),
-            vehicle_href: crate::pages::vehicle_path(home.vehicle.id),
         })
     }
 }
 
-/// The next milestone service, as the home page prints it.
+/// The next milestone service, as a car's Coming up page prints it.
 pub struct MilestoneView {
     /// The milestone's name, such as `70k service`.
     pub name: String,
@@ -1729,7 +1806,7 @@ impl MilestoneView {
     }
 }
 
-/// One series of wear readings, as the home page's wear panel prints it.
+/// One series of wear readings, as a car's Coming up page prints it.
 pub struct WearRow {
     pub name: String,
     pub status: Tag,
@@ -1769,7 +1846,7 @@ impl WearRow {
     }
 }
 
-/// One wear reading on a vehicle's page.
+/// One wear reading on a car's History page or a service's page.
 pub struct WearReadingRow {
     pub name: String,
     pub reading: String,
@@ -1798,7 +1875,7 @@ impl From<&WearReading> for WearReadingRow {
     }
 }
 
-/// One change to a schedule item's interval on a vehicle's page.
+/// One change to a schedule item's interval on a car's History page.
 pub struct IntervalChangeRow {
     pub name: String,
     pub date: String,
@@ -1821,44 +1898,183 @@ impl From<&IntervalChange> for IntervalChangeRow {
     }
 }
 
-/// The head and the rows of a vehicle's page.
-pub struct VehiclePageView {
+/// One of the five pages a car's records are split over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    OpenWork,
+    ComingUp,
+    History,
+    Parts,
+    Costs,
+}
+
+impl Tab {
+    const ALL: [Self; 5] = [
+        Self::OpenWork,
+        Self::ComingUp,
+        Self::History,
+        Self::Parts,
+        Self::Costs,
+    ];
+
+    /// The tab's name, as its link and its page's heading print it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OpenWork => "Open work",
+            Self::ComingUp => "Coming up",
+            Self::History => "History",
+            Self::Parts => "Parts",
+            Self::Costs => "Costs",
+        }
+    }
+
+    /// The path of the tab's page for vehicle `vid`.
+    pub fn path(self, vid: i32) -> String {
+        match self {
+            Self::OpenWork => crate::pages::vehicle_path(vid),
+            Self::ComingUp => crate::pages::coming_up_path(vid),
+            Self::History => crate::pages::history_path(vid),
+            Self::Parts => crate::pages::parts_path(vid),
+            Self::Costs => crate::pages::costs_path(vid),
+        }
+    }
+
+    /// Whether the car `head` describes has the tab. An archived car has only
+    /// the tabs that read its records back.
+    pub fn shown_for(self, head: &VehicleHead) -> bool {
+        // Nothing is judged for a sold car.
+        head.vehicle.archived_at.is_none()
+            || matches!(self, Self::History | Self::Parts | Self::Costs)
+    }
+}
+
+/// One tab's link in a car's strip.
+pub struct TabLink {
+    pub label: &'static str,
+    pub href: String,
+    /// True on the tab whose page this is.
+    pub current: bool,
+}
+
+/// The strip every page of a car shows under the site header: the car, the
+/// facts a shop asks for, each only when the car has it, and the car's tabs.
+pub struct CarStrip {
     pub name: String,
     /// The year, make, model and trim on one line.
     pub description: Option<String>,
     pub vin: Option<String>,
     pub plate: Option<String>,
-    pub color: Option<String>,
-    pub purchased: Option<String>,
-    pub purchase_mileage: Option<String>,
     /// The last logged reading with the day it was read.
     pub odometer: Option<String>,
     /// The projected mileage, marked as an estimate.
     pub estimate: Option<String>,
-    /// The date, the mileage or both at which the warranty ends.
-    pub warranty: Option<String>,
-    pub archived: bool,
-    pub sold: Option<String>,
-    pub sold_mileage: Option<String>,
+    /// The five tabs, or for an archived car the three that read its
+    /// records back.
+    pub tabs: Vec<TabLink>,
+    /// The heading and browser title of the page when it is one of the tabs,
+    /// such as `Demo GTI: Open work`.
+    pub heading: Option<String>,
+}
+
+impl CarStrip {
+    /// The strip of the car `head` describes, with `current` marked when the
+    /// page is one of the car's tabs.
+    pub fn of(head: &VehicleHead, current: Option<Tab>) -> Self {
+        let v = &head.vehicle;
+        let text = |value: &Option<String>| value.as_deref().and_then(trim_to_none);
+        Self {
+            name: v.name.clone(),
+            description: head.description.clone(),
+            vin: text(&v.vin),
+            plate: text(&v.license_plate),
+            odometer: head.odometer_text(),
+            estimate: head.estimate_text(),
+            tabs: Tab::ALL
+                .into_iter()
+                .filter(|tab| tab.shown_for(head))
+                .map(|tab| TabLink {
+                    label: tab.label(),
+                    href: tab.path(v.id),
+                    current: current == Some(tab),
+                })
+                .collect(),
+            heading: current.map(|tab| format!("{}: {}", v.name, tab.label())),
+        }
+    }
+
+    /// Whether the car has any of the facts the strip prints.
+    pub fn has_facts(&self) -> bool {
+        self.vin.is_some()
+            || self.plate.is_some()
+            || self.odometer.is_some()
+            || self.estimate.is_some()
+    }
+}
+
+/// The head and the rows of a car's History page.
+pub struct CarHistoryView {
+    /// What the head states about the car, as a label and its value: that it
+    /// is archived, its sale, its color, its purchase and the date, the
+    /// mileage or both at which its warranty ends.
+    pub facts: Vec<(&'static str, String)>,
     /// The path of the vehicle's printable service history.
-    pub history_href: String,
-    pub parts_href: String,
-    /// Empty for a vehicle with no service and no part.
-    pub costs: Vec<CostRow>,
+    pub print_href: String,
     pub activity: Vec<ActivityRow>,
-    /// Every wear reading, newest first.
-    pub wear: Vec<WearReadingRow>,
     /// Every appointment, whatever its status, in the order the shared
     /// history gives.
     pub appointments: Vec<VehicleAppointmentRow>,
     /// The passed milestones the records can speak to, newest first.
     pub milestones: Vec<MilestoneLink>,
+    /// Every wear reading, newest first.
+    pub wear: Vec<WearReadingRow>,
     /// Every change to a schedule item's interval, newest first.
     pub interval_changes: Vec<IntervalChangeRow>,
 }
 
-fn cost_rows(d: &VehicleDetail) -> Vec<CostRow> {
-    let c = &d.costs;
+impl CarHistoryView {
+    /// The History page of the car `head` describes, over its records `r`.
+    pub fn new(head: &VehicleHead, r: &VehicleRecords) -> Self {
+        let v = &head.vehicle;
+        let miles = |value: Option<i32>| value.map(|m| reminders::judged_at(m, false));
+        let warranty = reminders::due_at(v.warranty_expires_miles, v.warranty_expires_on);
+        let facts = [
+            ("Garage", v.archived_at.map(|_| "Archived".to_owned())),
+            ("Sold", v.sold_date.map(date_label)),
+            ("Sold at", miles(v.sold_mileage)),
+            ("Color", v.color.as_deref().and_then(trim_to_none)),
+            ("Purchased", v.purchase_date.map(date_label)),
+            ("Purchased at", miles(v.purchase_mileage)),
+            ("Warranty ends", (!warranty.is_empty()).then_some(warranty)),
+        ];
+        Self {
+            facts: facts
+                .into_iter()
+                .filter_map(|(label, value)| Some((label, value?)))
+                .collect(),
+            print_href: crate::pages::history_print_path(v.id),
+            activity: r.recent_activity.iter().map(Into::into).collect(),
+            appointments: r
+                .appointments
+                .iter()
+                .map(|s| VehicleAppointmentRow {
+                    row: AppointmentRow::in_history(s),
+                    shop: ShopLink::of(s.shop.as_ref()),
+                })
+                .collect(),
+            milestones: r
+                .passed_marks
+                .iter()
+                .map(|mark| MilestoneLink::new(v.id, *mark))
+                .collect(),
+            wear: r.wear_readings.iter().map(Into::into).collect(),
+            interval_changes: r.interval_changes.iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// The figures of a car's Costs page, or none for a vehicle with no service
+/// and no part.
+pub fn cost_rows(c: &CostSummary) -> Vec<CostRow> {
     if c.service_count == 0 && c.part_count == 0 {
         return Vec::new();
     }
@@ -1886,52 +2102,9 @@ fn cost_rows(d: &VehicleDetail) -> Vec<CostRow> {
         rows.push(row("Paid by others", None, c.covered_cents));
     }
     if let Some(rate) = c.cost_per_1000_miles_cents {
-        rows.push(row("Per 1,000 miles", d.records_cover(), rate));
+        rows.push(row("Per 1,000 miles", c.records_cover(), rate));
     }
     rows
-}
-
-impl From<&VehicleDetail> for VehiclePageView {
-    fn from(d: &VehicleDetail) -> Self {
-        let v = &d.vehicle;
-        let text = |value: &Option<String>| value.as_deref().and_then(trim_to_none);
-        let miles = |value: Option<i32>| value.map(|m| reminders::judged_at(m, false));
-        let warranty = reminders::due_at(v.warranty_expires_miles, v.warranty_expires_on);
-        Self {
-            name: v.name.clone(),
-            description: d.description.clone(),
-            vin: text(&v.vin),
-            plate: text(&v.license_plate),
-            color: text(&v.color),
-            purchased: v.purchase_date.map(date_label),
-            purchase_mileage: miles(v.purchase_mileage),
-            odometer: d.odometer_text(),
-            estimate: d.estimate_text(),
-            warranty: (!warranty.is_empty()).then_some(warranty),
-            archived: v.archived_at.is_some(),
-            sold: v.sold_date.map(date_label),
-            sold_mileage: miles(v.sold_mileage),
-            history_href: crate::pages::history_path(v.id),
-            parts_href: crate::pages::parts_path(v.id),
-            appointments: d
-                .appointments
-                .iter()
-                .map(|s| VehicleAppointmentRow {
-                    row: AppointmentRow::in_history(s),
-                    shop: ShopLink::of(s.shop.as_ref()),
-                })
-                .collect(),
-            costs: cost_rows(d),
-            activity: d.recent_activity.iter().map(Into::into).collect(),
-            wear: d.wear_readings.iter().map(Into::into).collect(),
-            milestones: d
-                .passed_marks
-                .iter()
-                .map(|mark| MilestoneLink::new(v.id, *mark))
-                .collect(),
-            interval_changes: d.interval_changes.iter().map(Into::into).collect(),
-        }
-    }
 }
 
 /// One line of a service in a vehicle's history.
@@ -2006,9 +2179,8 @@ impl From<&part_svc::PartView> for HistoryPartRow {
 
 /// The head and the lists of a vehicle's printable service history.
 pub struct HistoryPageView {
-    /// The vehicle's name, which only the on-screen strip shows.
+    /// The vehicle's name, which the browser's title shows.
     pub name: String,
-    pub vehicle_href: String,
     /// The year, make, model and trim, or the vehicle's name when it records
     /// none of them.
     pub car: String,
@@ -2032,7 +2204,6 @@ impl HistoryPageView {
         ];
         Self {
             name: v.name.clone(),
-            vehicle_href: crate::pages::vehicle_path(v.id),
             car: h.description.clone().unwrap_or_else(|| v.name.clone()),
             facts: facts
                 .into_iter()
@@ -2059,7 +2230,7 @@ pub struct PartJob {
     pub href: Option<String>,
 }
 
-/// One part on a vehicle's parts page.
+/// One part on a car's Parts page.
 pub struct PartRow {
     pub name: String,
     /// The manufacturer and part number.
@@ -2135,7 +2306,7 @@ impl PartRow {
     }
 }
 
-/// The parts of one status, as a panel of the parts page.
+/// The parts of one status, as a panel of a car's Parts page.
 pub struct PartGroupCard {
     /// The panel heading's element id.
     pub id: String,
@@ -2143,9 +2314,8 @@ pub struct PartGroupCard {
     pub parts: Vec<PartRow>,
 }
 
-/// The head and the panels of a vehicle's parts page.
+/// The head and the panels of a car's Parts page.
 pub struct PartsPageView {
-    pub vehicle: VehicleLink,
     pub count: usize,
     /// What the parts the owner bought outside an invoice cost.
     pub bought_outside_invoices: String,
@@ -2157,7 +2327,6 @@ impl From<&PartsHistory> for PartsPageView {
     fn from(h: &PartsHistory) -> Self {
         let vid = h.vehicle.id;
         Self {
-            vehicle: VehicleLink::new(vid, &h.vehicle.name),
             count: h.part_count(),
             bought_outside_invoices: format_cents(h.bought_outside_invoices_cents),
             groups: h

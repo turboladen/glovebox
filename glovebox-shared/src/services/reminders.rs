@@ -308,7 +308,30 @@ pub(crate) async fn estimate_mileage(
     today: NaiveDate,
 ) -> DomainResult<(i32, NaiveDate, f64, bool)> {
     let entries = recent_readings(db, vehicle_id, today).await?;
-    let Some(latest) = newest_reading(&entries) else {
+    estimate_from(db, v, &entries, today).await
+}
+
+/// What [`last_reading`] and [`estimate_mileage`] return for vehicle `v`, in
+/// that order, from one read of its odometer log.
+pub(crate) async fn last_reading_and_estimate(
+    db: &impl ConnectionTrait,
+    v: &vehicle::Model,
+    today: NaiveDate,
+) -> DomainResult<(Option<(i32, NaiveDate)>, (i32, NaiveDate, f64, bool))> {
+    let entries = recent_readings(db, v.id, today).await?;
+    let last = newest_reading(&entries).map(|e| (e.mileage, e.recorded_at.day()));
+    Ok((last, estimate_from(db, v, &entries, today).await?))
+}
+
+// `estimate_mileage` from `entries`, which are what `recent_readings` returns
+// for `v` on `today`.
+async fn estimate_from(
+    db: &impl ConnectionTrait,
+    v: &vehicle::Model,
+    entries: &[mileage_log::Model],
+    today: NaiveDate,
+) -> DomainResult<(i32, NaiveDate, f64, bool)> {
+    let Some(latest) = newest_reading(entries) else {
         let mileage = v.purchase_mileage.unwrap_or(0);
         return Ok((mileage, today, 0.0, true));
     };
@@ -1200,6 +1223,39 @@ mod tests {
         let last = last_reading(&db, vid, date("2026-11-13")).await.unwrap();
 
         assert_eq!(last, Some((61_000, date("2026-11-13"))));
+    }
+
+    #[tokio::test]
+    async fn the_last_reading_and_the_estimate_come_from_one_read_as_they_do_apart() {
+        let db = test_db().await;
+        let today = date("2026-11-13");
+        let bare = VehicleFixture::new().insert_id(&db).await;
+        let driven = VehicleFixture::new().insert_id(&db).await;
+        log_reading_at(&db, driven, "2026-09-01", 58_000).await;
+        log_reading_at(&db, driven, "2026-11-01", 61_000).await;
+        log_reading_at(&db, driven, "2026-12-01", 99_000).await;
+
+        for vid in [bare, driven] {
+            let v = vehicle::Entity::find_by_id(vid)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            let (last, estimate) = last_reading_and_estimate(&db, &v, today).await.unwrap();
+            assert_eq!(last, last_reading(&db, vid, today).await.unwrap());
+            assert_eq!(
+                estimate,
+                estimate_mileage(&db, vid, &v, today).await.unwrap()
+            );
+        }
+        let v = vehicle::Entity::find_by_id(driven)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let (last, (estimated, ..)) = last_reading_and_estimate(&db, &v, today).await.unwrap();
+        assert_eq!(last, Some((61_000, date("2026-11-01"))));
+        assert!((61_500..61_700).contains(&estimated), "{estimated}");
     }
 
     // The timed reading is the higher one, so the rule that a reading with no

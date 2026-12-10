@@ -78,7 +78,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, t
 # Tell a worktree agent to build with `--locked` and leave `Cargo.lock` alone; a lockfile bump rides into a feature commit otherwise
 # After review fixes that add a section or move a judgment into shared code, run a second, lighter `/code-review` round
 # Conflicts use diff3 markers (`merge.conflictstyle=diff3`): a scripted resolution must drop the `|||||||` base section too
-# PRs from one session that share files (`vehicle.html`, `view.rs`, `vehicle_detail.rs`, CLAUDE.md) go up as a stack, not as
+# PRs from one session that share files (`base.html`, `view.rs`, `vehicle_detail.rs`, CLAUDE.md) go up as a stack, not as
 # independent PRs: build each branch on the one below, then `gh stack init <lower> <upper>`, `gh stack link <lower-pr> <upper-pr>`
 # and `gh stack merge <top-pr> --yes --squash`; the merge leaves the remote branches, so `git push origin --delete` them after
 # After rebasing one branch onto another, a read one adds meets the data the other adds (a renewal on the milestone page):
@@ -112,7 +112,7 @@ MCP server, and its `--open` flag opens the browser.
   `reset --env <name>` and `seed --env <name>`, with `run` callable in process from tests. The
   last two refuse `live` and build the file name themselves.
 - **`glovebox-web/`** (lib crate `glovebox_web` plus the `glovebox-web` binary) — an axum and askama
-  server that renders the checklist. `src/pages.rs` holds the eleven page handlers (home, a vehicle's page, its printable service history, its parts page, a passed milestone, appointment, job, work sheet, a service's page, the shops list and a shop's page), `src/actions.rs`
+  server that renders the checklist. `src/pages.rs` holds the fourteen page handlers (the Garage page, a car's five tabs, its printable service history, a passed milestone, appointment, job, work sheet, a service's page, the shops list and a shop's page), `src/actions.rs`
   the form posts, `src/view.rs` the view structs, `src/guard.rs` the request guard and the content
   security policy, and `templates/` the askama templates.
 - `scripts/check-layering.sh` (run by CI and `just ci`) keeps axum and rmcp out of `glovebox-shared`
@@ -155,10 +155,12 @@ functions.
 `work_item`, `appointment`, `need`, `todo`, `undo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
 ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcoming` (the
 `whats_coming` answer: reminders, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
-`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (one vehicle with its last odometer reading, the estimate for today, its cost summary, its recent activity, its wear readings, its schedule's interval changes, its passed milestones and every appointment in `appointment::history` order, for its page), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
-unscheduled job or one job, the past decisions across vehicles, and the home page's rows; the MCP
-tools and the web page both render it), and `waiting` (what is not yet on an appointment: due
-maintenance, planned jobs, open recalls and open incidents, for the home page). `whats_coming` lists each open appointment.
+`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (`head`: one vehicle with its last odometer reading and the estimate for today, for the strip every page of a car shows; `history`: its recent activity, its wear readings, its schedule's interval changes, its passed milestones and every appointment in `appointment::history` order, for its History tab), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
+unscheduled job or one job, the past decisions across vehicles, and a car's Open work and Coming
+up tabs, `open_work` and `coming_up`, which `home` returns together for every car that is not
+archived; the MCP tools and the web page both render it), and `waiting` (what is not yet on an
+appointment: due maintenance, planned jobs, open recalls and open incidents, for the Open work
+tab). `whats_coming` lists each open appointment.
 `seed::demo` fills an empty database with made-up data for two cars. The first, `Demo GTI`,
 exercises every need stage and every
 section of the pages: a purchase date and a year of odometer readings (so reminders are a mix and
@@ -561,7 +563,7 @@ the last mark passed while a factory item due by it is not done (`passed`), else
 lists the items due by it, due now, by mileage or by the day the mileage rate reaches it, split by
 `is_factory_recommended`, with the factory items whose interval divides the mark that a recent
 service did in `done_recently`. It is derived on every read and never stored; `whats_coming` and
-the home page show it (`docs/adr/0029-a-milestone-service-is-derived.md`).
+the Coming up tab show it (`docs/adr/0029-a-milestone-service-is-derived.md`).
 Each `ReminderStatus` carries its schedule item in `item` (not serialized), so a reader that
 needs an interval, estimate or factory flag reads it there and never reloads the items.
 A research finding and a recall are rows of one table, told apart by
@@ -655,22 +657,46 @@ A page is a view of the shared library, and a future page follows the same rules
   the template or `view.rs` writes it.
   Need-row and linked-part tests live in `tests/actions.rs`; its `need_summary` helper reads only
   the row's `<summary>`, so markup a test checks there must sit inside it.
-- **The home page leads with what is waiting.** Per vehicle it lists the maintenance that is
-  overdue or due soon, every planned job on no appointment, the open recalls and the open
-  incidents (`waiting::waiting`), then the appointments and to-dos. Those four lists hold no
-  forms. An item a planned job covers links to the job, and an item whose job is on an
-  appointment is left out. After those four lists one panel prints the 12-month forecast
-  (`budget::BudgetForecast`, a floor while `unestimated_note` names unpriced items) and the three
-  latest records, and a car with neither shows no panel. Before it, the next milestone's panel lists
-  the items due by it and the factory items done recently, and a car with none shows no panel.
-  Between the two, a read-only wear panel prints one row per series of `wear::outlook` (status,
+- **The pages are organized by car** (`docs/adr/0039-the-web-page-is-organized-by-car.md`). The
+  site header links Garage, each car that is not archived (`vehicle::list`, read once per page
+  by `pages::Chrome`) and Shops. Every page under `/vehicles/{vid}/` shows the car's strip under
+  the header (`view::CarStrip` from `vehicle_detail::head`): the name, the year, make, model and
+  trim, and the VIN, plate, last logged odometer reading with its day and the estimate for
+  today, each only when the car has it, then the car's five tabs. Only a tab's own page marks
+  one with `aria-current="page"`, the name in the strip is no heading, and a page that prints
+  leaves the strip off with the header. A tab's `<h1>` and title name the car and the tab
+  (`Demo GTI: Open work`): the strip builds the heading for the tab it marks
+  (`CarStrip::heading`), so a tab's template prints `chrome.heading()` and its handler names
+  the tab once. Outside the site header a page of one car links and posts to no other car's
+  page; `tests/accessibility.rs` follows every link of the two-car demo to check it, checks
+  that each page under a vehicle carries one strip that marks at most one tab, and checks that
+  no page of the first car prints `seed::SECOND_CAR_WORD`. An archived car's strip links only
+  History, Parts and Costs (`view::Tab::shown_for`), and `pages::car_chrome` answers a tab the
+  strip does not list with a redirect to the History tab, so its Open work and Coming up
+  addresses lead there. The home page (`/`) is headed "Garage" and lists each car that is not
+  archived by name.
+- **Open work leads with what is waiting** (`/vehicles/{vid}` from `checklist::open_work`). It
+  lists the maintenance that is overdue or due soon, every planned job on no appointment, the
+  open recalls and the open incidents (`waiting::waiting`), then the open appointments and the
+  to-dos on no appointment. Those four lists hold no forms. An item a planned job covers links
+  to the job, and an item whose job is on an appointment is left out. Each list carries its
+  `id` (`maintenance`, `jobs`, `recalls`, `incidents`, `appointments`, `todos`), on its panel
+  or, for a list with no row, on its sentence: `view::empty_lists` names the empty lists in one
+  closing panel, a sentence each, with the note of a list whose items are all on an
+  appointment. The to-do panel always shows, because it holds the add form.
+  `docs/adr/0002-home-page-shows-waiting-work.md` records what the lists hold.
+- **Coming up is read-only** (`/vehicles/{vid}/coming-up` from `checklist::coming_up`). The next
+  milestone's panel lists the items due by it and the factory items done recently, and a car
+  with none shows no panel. A wear panel prints one row per series of `wear::outlook` (status,
   latest reading, limit, how far, due day, and the `note` when the series is not judged,
-  `WearOutlook::is_judged`), and a car whose outlook has no series shows none.
-  `checklist::home` reads each vehicle's reminders and planned jobs once and judges the waiting
-  lists, the milestone and the forecast from them (`waiting::from_parts`,
-  `milestone::from_reminders`, `budget::forecast_from`); the wear outlook reads the readings and
-  takes only the estimated mileage and the daily rate from the reminders. `docs/adr/0002-home-page-shows-waiting-work.md`
-  records why.
+  `WearOutlook::is_judged`), and a car whose outlook has no series shows none. The last panel
+  prints the 12-month forecast (`budget::BudgetForecast`, a floor while `unestimated_note` names
+  unpriced items), and a car with nothing to forecast shows none. A car with none of the three
+  gets a sentence. `checklist::home` reads a vehicle's reminders and planned jobs once and
+  judges the waiting lists, the milestone and the forecast from them (`waiting::from_parts`,
+  `milestone::from_reminders`, `budget::forecast_from`), and its entry for a vehicle holds an
+  `OpenWork` and a `ComingUp`, what the two tabs read; the wear outlook reads the readings and
+  takes only the estimated mileage and the daily rate from the reminders.
 - **The work sheet** (`/vehicles/{vid}/appointments/{id}/print`, `work_sheet::for_appointment`)
   opens with the car: its name, the shop and the date, then the year, make, model and trim on
   one line, and the VIN, plate and odometer for each one the vehicle has. The odometer is the
@@ -694,17 +720,19 @@ A page is a view of the shared library, and a future page follows the same rules
   reference and totals, then lists the lines, the jobs completed, the quotes, the parts installed
   (a kit's items beneath), the schedule items, the recalls, the incidents and the wear readings
   it took, and leaves out a
-  section that is empty. Its lists reuse the home page's waiting columns (`row--wait`). A shop
+  section that is empty. Its lists reuse the waiting columns (`row--wait`). A shop
   page's service row links to it, as does the page of a job it completed
   (`JobView::completed_by`), and a service is corrected only through Claude Desktop.
-- **A vehicle's page is read-only** (`/vehicles/{vid}` from `vehicle_detail::get`). It heads
-  with the car's facts, the last logged odometer reading with its day, and the projected mileage
-  labeled as an estimate. Then come the cost summary (`costs::summary`) and the latest 20 records
-  (`activity::recent`), each service linking to its page; a section with nothing in it is left
-  out. An odometer reading's row prints its notes (`ActivityItem::reading_notes`, which is not
-  serialized) or a gray "No note". Then it lists every wear reading, newest day first and a day's readings in the order recorded, and then the "Schedule changes" of its own schedule items (`schedule::interval_changes_for_vehicle`, each interval written by `schedule::interval_label`), newest first. Its last section lists every appointment whatever its status (`appointment::history`: undated ones that still take work first, whether or not their jobs are done, then newest first by `AppointmentSummary::history_day`, which for a put-away one is the earlier of its planned date and the day it was put away, and its Date cell prints `history_when`, such as `Cancelled 2026-11-05` when the put-away day is the one used) in the shop page's appointment ledger (`row--appts`) with the shop in place of the vehicle, so a closed or cancelled appointment is reachable from here. An archived vehicle's page says so, shows its sale and projects no mileage. The home page
-  links each vehicle's name to it, as does the name on a service, job or appointment page
+- **History is read-only** (`/vehicles/{vid}/history` from `vehicle_detail::history`). Its head
+  prints the purchase, the color and the warranty, says so when the car is archived and shows
+  its sale, and links the printable history. It lists the latest 20 records
+  (`activity::recent`), each service linking to its page; an odometer reading's row prints its
+  notes (`ActivityItem::reading_notes`, which is not serialized) or a gray "No note". Then it lists every appointment whatever its status (`appointment::history`: undated ones that still take work first, whether or not their jobs are done, then newest first by `AppointmentSummary::history_day`, which for a put-away one is the earlier of its planned date and the day it was put away, and its Date cell prints `history_when`, such as `Cancelled 2026-11-05` when the put-away day is the one used) in the shop page's appointment ledger (`row--appts`) with the shop in place of the vehicle, so a closed or cancelled appointment is reachable from here. Then come the passed milestones, every wear reading, newest day first and a day's readings in the order recorded, and the "Schedule changes" of its own schedule items (`schedule::interval_changes_for_vehicle`, each interval written by `schedule::interval_label`), newest first. A section with nothing in it is left
+  out. A car's name on a service, job, appointment or milestone page links to its Open work tab
   (`view::VehicleLink`).
+- **Costs is read-only** (`/vehicles/{vid}/costs` from `costs::summary`). It prints the cost
+  summary's figures (`view::cost_rows`), with `CostSummary::records_cover` beside the figure per
+  1,000 miles, and a car with no service and no part gets a sentence.
 - **A passed milestone's page is read-only** (`/vehicles/{vid}/milestones/{mark}` from
   `milestone::retrospect`). It heads with the vehicle, the mark, when the car passed it and the
   results counted on one line, then lists the factory items and the other items whose current
@@ -712,22 +740,23 @@ A page is a view of the shared library, and a future page follows the same rules
   item's window), `not_done` (the recorded readings reach both edges of the window) or
   `no_record`, and the head says where the records start or end when that explains a
   `no_record` row. A mark off the 10,000-mile grid or not reached yet is the not-found page. The
-  vehicle's page links the passed marks newest first (`milestone::passed_marks`), from the
+  History tab links the passed marks newest first (`milestone::passed_marks`), from the
   first multiple of 10,000 at or above the start of the records minus 10,000 up to the first
   multiple at or above the highest recorded reading when the car has reached it, else the last
   one it has reached. The records include the purchase reading when it has a date, and leave out
-  a point dated after today. The home panel's head links to the page only while the
+  a point dated after today. The Coming up panel's head links to the page only while the
   milestone is `passed`. The slot, window and tie rules are in
   `docs/adr/0029-a-milestone-service-is-derived.md`.
-- **A vehicle's service history prints plain** (`/vehicles/{vid}/history` from
-  `history::for_vehicle`). It lists every service oldest first (date, description, odometer, shop
+- **A vehicle's service history prints plain** (`/vehicles/{vid}/history/print` from
+  `history::for_vehicle`, linked from the History tab). It lists every service oldest first (date, description, odometer, shop
   or "Self-performed", total, and each line's description and kind), then the parts whose status
   is `installed`. Its head names the car, the VIN, the day it was printed (the page's clock) and
   the span of the services. It reuses the work sheet's `ws` classes and print rules; the links
-  out sit in the `noprint` strip, and a link inside the history prints as plain text.
+  out sit in the site header and the car's strip, which paper leaves out, and a link inside the
+  history prints as plain text.
   `docs/adr/0025-a-vehicle-has-a-printable-history.md` records what it includes and why.
-- **A vehicle's parts page is read-only** (`/vehicles/{vid}/parts` from
-  `parts_history::for_vehicle`, linked as "Parts" beside "Service history"). It groups every part
+- **A vehicle's parts page is read-only** (the Parts tab, `/vehicles/{vid}/parts` from
+  `parts_history::for_vehicle`). It groups every part
   by status in the order purchased, installed, replaced and returned, newest first by the day
   that status records (else the install day, else the purchase day), and leaves out an empty
   group. A part installed at a service with no install day of its own takes that service's date
@@ -744,8 +773,14 @@ A page is a view of the shared library, and a future page follows the same rules
 - **Marking a need ordered has no undo**, because it creates a purchase record. A to-do tick, a
   received date and a deleted to-do show a banner with an undo form. The undo of a delete puts
   the row back through `todo::restore` and lasts until the next delete or a restart of the server.
-  It is the one post that does not return to its page: a to-do whose appointment has closed comes
-  back on no appointment, so its undo redirects to the home page, which lists it. The page's
+  It is one of the two posts that do not return to their page: a to-do whose appointment has
+  closed comes back on no appointment, so its undo redirects to the car's Open work tab, which
+  lists it, as does the un-tick that takes a to-do off a cancelled appointment. A post whose
+  `back` names no path on this site returns there too. A failed write shows its page again only
+  when `back` names the Open work tab, an appointment, a job or a work sheet of the post's own
+  vehicle (`actions::page_of`); any other, the Garage page included, gets the failure page, as
+  does a failed write whose page cannot be built, because its record is gone or the car is
+  archived (`pages::respond` holds that rule for every page). The page's
   delete also keeps the row in `deleted_records`, and its undo drops the kept row holding the same to-do
   (`undo::forget_todo`).
 

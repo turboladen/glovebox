@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ chrome.heading() }} - Glovebox{% endblock %}
+{% block content %}
+<section class="appt page">
+  <h1>{{ chrome.heading() }}</h1>
+  {% if costs.is_empty() %}
+  <p class="empty">No services or parts are recorded for this vehicle.</p>
+  {% endif %}
+</section>
+{% if !costs.is_empty() %}
+<section class="section page">
+  <section class="sheet" aria-labelledby="costs-summary">
+    <div class="sheet-head"><h2 id="costs-summary">Cost summary</h2></div>
+    <ul class="needs">
+      {% for c in costs %}
+      <li class="row row--wait">
+        <span class="key at-key">{{ c.label }}</span>
+        <span class="at-wide" data-l="Covers">{% if let Some(n) = c.note %}<span class="vh">Covers </span>{{ n }}{% endif %}</span>
+        <span class="at-job num price" data-l="Amount"><span class="vh">Amount </span>{{ c.amount }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</section>
+{% endif %}
+{% endblock %}

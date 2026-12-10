@@ -4,17 +4,18 @@ use askama::Template;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
 };
 use glovebox_shared::{
     entities::{job_need, todo},
     error::{DomainError, DomainResult},
     services::{
         appointment,
-        checklist::{self, NeedView, VehicleHome},
-        history, milestone,
+        checklist::{self, NeedView},
+        costs, history, milestone,
         need::{self, Stage},
-        part, parts_history, service_detail, shop, todo as todo_svc, vehicle, vehicle_detail,
+        part, parts_history, service_detail, shop, todo as todo_svc, vehicle,
+        vehicle_detail::{self, VehicleHead},
         work_sheet,
     },
 };
@@ -23,11 +24,12 @@ use serde::Deserialize;
 use crate::{
     AppState, DeletedTodo,
     view::{
-        Banner, CardContext, Count, Failure, HistoryPageView, HomeAppointmentRow, HomeOutlook,
-        JobCard, MilestoneView, PartsPageView, RetrospectPageView, ServicePageView, SheetCar,
-        SheetJobCard, ShopLink, ShopPageView, ShopRow, Steps, Tag, Target, TodoCard, TodoForm,
-        UnsettledRow, VehicleLink, VehiclePageView, WaitingRows, WearRow, job_card, sheet_car,
-        sheet_heading, sheet_jobs, steps, unsettled_rows,
+        Banner, BudgetLine, CarHistoryView, CarStrip, CardContext, CostRow, Count, EmptyList,
+        Failure, HistoryPageView, HomeAppointmentRow, JobCard, MilestoneView, PartsPageView,
+        RetrospectPageView, ServicePageView, SheetCar, SheetJobCard, ShopLink, ShopPageView,
+        ShopRow, Steps, Tab, Tag, Target, TodoCard, TodoForm, UnsettledRow, VehicleLink,
+        WaitingRows, WearRow, cost_rows, empty_lists, job_card, sheet_car, sheet_heading,
+        sheet_jobs, steps, unsettled_rows,
     },
 };
 
@@ -40,10 +42,15 @@ struct Chrome {
     environment_title: String,
     /// Today's date as the shared layer writes it.
     today: String,
+    /// The cars that are not archived, which the site's navigation links.
+    cars: Vec<VehicleLink>,
+    /// The strip of the car a page under `/vehicles/{vid}/` belongs to.
+    car: Option<CarStrip>,
 }
 
 impl Chrome {
-    fn of(state: &AppState) -> Self {
+    // The chrome of a page that belongs to no car.
+    async fn of(state: &AppState) -> DomainResult<Self> {
         let name = &state.env_name;
         let (environment, environment_title) = match &state.db_file {
             Some(file) => (
@@ -52,38 +59,68 @@ impl Chrome {
             ),
             None => (name.clone(), format!("This is the {name} database")),
         };
-        Self {
+        let cars = vehicle::list(&state.db, false).await?;
+        Ok(Self {
             environment,
             environment_title,
             today: today_label(state),
-        }
+            cars: cars
+                .iter()
+                .map(|car| VehicleLink::new(car.id, &car.name))
+                .collect(),
+            car: None,
+        })
     }
+
+    // The heading and browser title of a tab's page, such as
+    // `Demo GTI: Open work`. A page that is no tab has none.
+    fn heading(&self) -> &str {
+        self.car
+            .as_ref()
+            .and_then(|car| car.heading.as_deref())
+            .unwrap_or_default()
+    }
+}
+
+/// Why a page was not built.
+enum Unbuilt {
+    /// The car does not have the tab. The path is the page that shows the
+    /// car's records in its place.
+    Moved(String),
+    Failed(DomainError),
+}
+
+impl From<DomainError> for Unbuilt {
+    fn from(error: DomainError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+type Built<T> = Result<T, Unbuilt>;
+
+// Reads the car a page under `/vehicles/{vid}/` belongs to, with the chrome
+// that shows its strip. A page that is a tab names it, and a car whose strip
+// does not list that tab has the page at its History address.
+async fn car_chrome(state: &AppState, vid: i32, tab: Option<Tab>) -> Built<(VehicleHead, Chrome)> {
+    let head = vehicle_detail::head(&state.db, vid, (state.today)()).await?;
+    if tab.is_some_and(|tab| !tab.shown_for(&head)) {
+        return Err(Unbuilt::Moved(history_path(vid)));
+    }
+    let chrome = Chrome {
+        car: Some(CarStrip::of(&head, tab)),
+        ..Chrome::of(state).await?
+    };
+    Ok((head, chrome))
 }
 
 fn today_label(state: &AppState) -> String {
     glovebox_shared::services::date_label((state.today)())
 }
 
-/// One vehicle on the home page, with its to-dos as rows the owner can tick.
-struct HomeVehicle {
-    home: VehicleHome,
-    waiting: WaitingRows,
-    milestone: Option<MilestoneView>,
-    /// Empty when the vehicle's wear outlook has no series.
-    wear: Vec<WearRow>,
-    outlook: Option<HomeOutlook>,
-    appointments: Vec<HomeAppointmentRow>,
-    todos: Vec<TodoCard>,
-    todo_form: TodoForm,
-}
-
 #[derive(Template)]
 #[template(path = "home.html")]
 struct HomePage {
     chrome: Chrome,
-    banner: Option<Banner>,
-    top_error: Option<String>,
-    vehicles: Vec<HomeVehicle>,
 }
 
 #[derive(Template)]
@@ -156,91 +193,65 @@ fn internal(error: &dyn std::fmt::Display) -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong.\n").into_response()
 }
 
-// Answers a failed page load: a missing record is the 404 page and anything
-// else is a bare 500.
-fn load_failed(state: &AppState, error: &DomainError) -> Response {
-    match error {
-        DomainError::NotFound(_) => not_found_page(state),
-        other => internal(other),
-    }
-}
-
-fn not_found_page(state: &AppState) -> Response {
-    let page = NotFoundPage {
-        chrome: Chrome::of(state),
-    };
-    html(StatusCode::NOT_FOUND, page.render())
-}
-
-pub async fn get_home(State(state): State<AppState>, Query(query): Query<PageQuery>) -> Response {
-    home_response(&state, Page::from_query(&query), StatusCode::OK).await
-}
-
-/// Renders the home page with `status`. A failed to-do add is shown in its
-/// vehicle's form, and any other failure at the top of the page.
-pub async fn home_response(state: &AppState, view: Page<'_>, status: StatusCode) -> Response {
-    let today = (state.today)();
-    let homes = match checklist::home(&state.db, today).await {
-        Ok(homes) => homes,
-        Err(e) => return internal(&e),
-    };
-    let failure = view.failure;
-    let mut banner_found = None;
-    let mut vehicles = Vec::with_capacity(homes.len());
-    for home in homes {
-        let vid = home.vehicle.id;
-        if banner_found.is_none() {
-            banner_found = home_banner(state, vid, view.done).await;
+// Answers `status` with the page that was built. A page that was not built
+// answers `failure`, the refusal of the write that led to it, when there is
+// one, because the reader still has to learn why the write did nothing.
+// With no refusal, a tab the car does not have redirects to the page that
+// shows its records, a missing record is the 404 page and anything else is
+// a bare 500.
+async fn respond<T: Template>(
+    state: &AppState,
+    status: StatusCode,
+    built: Result<T, impl Into<Unbuilt>>,
+    failure: Option<&Failure>,
+) -> Response {
+    match (built.map_err(Into::into), failure) {
+        (Ok(page), _) => html(status, page.render()),
+        (Err(unbuilt), Some(failure)) => {
+            if let Unbuilt::Failed(error) = unbuilt
+                && !matches!(error, DomainError::NotFound(_))
+            {
+                tracing::error!(%error, "could not load the page of a refused write");
+            }
+            failure_page(state, status, failure.message.clone()).await
         }
-        let todos = home
-            .todos
-            .iter()
-            .map(|t| TodoCard {
-                vid,
-                id: t.id,
-                title: t.title.clone(),
-                back: "/".to_owned(),
-                done: false,
-            })
-            .collect();
-        vehicles.push(HomeVehicle {
-            waiting: WaitingRows::from(&home.waiting),
-            milestone: home.milestone.as_ref().map(|m| MilestoneView::of(vid, m)),
-            wear: home.wear.iter().map(|o| WearRow::of(o, today)).collect(),
-            outlook: HomeOutlook::of(&home),
-            appointments: home.appointments.iter().map(Into::into).collect(),
-            todo_form: TodoForm::after(vid, None, "/", failure.filter(|f| f.vid == vid)),
-            todos,
-            home,
-        });
+        (Err(Unbuilt::Moved(path)), None) => Redirect::to(&path).into_response(),
+        (Err(Unbuilt::Failed(DomainError::NotFound(_))), None) => not_found_page(state).await,
+        (Err(Unbuilt::Failed(other)), None) => internal(&other),
     }
-    // A to-do add is shown in its vehicle's form, unless the page lists no
-    // such vehicle (one archived or deleted since the form was loaded).
-    let has_form = |vid: i32| vehicles.iter().any(|v| v.home.vehicle.id == vid);
-    let top_error = failure
-        .filter(|f| f.target != Target::TodoAdd || !has_form(f.vid))
-        .map(|f| f.message.clone());
-    let page = HomePage {
-        chrome: Chrome::of(state),
-        banner: banner_found,
-        top_error,
-        vehicles,
-    };
-    html(status, page.render())
+}
+
+// Answers `status` with a page that needs nothing but the chrome.
+async fn chrome_page<T: Template>(
+    state: &AppState,
+    status: StatusCode,
+    page: impl FnOnce(Chrome) -> T,
+) -> Response {
+    match Chrome::of(state).await {
+        Ok(chrome) => html(status, page(chrome).render()),
+        Err(e) => internal(&e),
+    }
+}
+
+async fn not_found_page(state: &AppState) -> Response {
+    chrome_page(state, StatusCode::NOT_FOUND, |chrome| NotFoundPage {
+        chrome,
+    })
+    .await
+}
+
+pub async fn get_home(State(state): State<AppState>) -> Response {
+    chrome_page(&state, StatusCode::OK, |chrome| HomePage { chrome }).await
 }
 
 pub async fn not_found(State(state): State<AppState>) -> Response {
-    not_found_page(&state)
+    not_found_page(&state).await
 }
 
 /// Renders a page saying `message` with `status`, for a failed write whose
 /// own page cannot be shown.
-pub fn failure_page(state: &AppState, status: StatusCode, message: String) -> Response {
-    let page = FailurePage {
-        chrome: Chrome::of(state),
-        message,
-    };
-    html(status, page.render())
+pub async fn failure_page(state: &AppState, status: StatusCode, message: String) -> Response {
+    chrome_page(state, status, |chrome| FailurePage { chrome, message }).await
 }
 
 /// The query string of a page that follows an action with an undo.
@@ -296,8 +307,8 @@ fn todo_banner(vid: i32, back: &str, todo: &todo::Model) -> Option<Banner> {
 }
 
 // The undo strip for a deleted to-do, while the server still holds it and
-// only on the page that listed it: the page of `appointment`, or the home
-// page for `None`.
+// only on the page that listed it: the page of `appointment`, or the car's
+// Open work page for `None`.
 fn deleted_banner(
     vid: i32,
     back: &str,
@@ -343,21 +354,26 @@ fn page_banner<'a>(
     }
 }
 
-// The undo strip for the home page, which shows no needs and no ticked
-// to-dos, so the record is looked up on each vehicle in turn. A value that
-// names nothing the vehicle has shows no strip.
-async fn home_banner(state: &AppState, vid: i32, done: Option<&str>) -> Option<Banner> {
+// The undo strip for a car's Open work page, which shows no needs and no
+// ticked to-dos, so the record is looked up. A value that names nothing the
+// vehicle has shows no strip.
+async fn open_work_banner(
+    state: &AppState,
+    vid: i32,
+    back: &str,
+    done: Option<&str>,
+) -> Option<Banner> {
     match Done::parse(done)? {
         Done::Need(id) => {
             let found = need::require(&state.db, vid, id).await.ok()?;
             let part = part::get(&state.db, vid, found.part_id?).await.ok()?;
-            need_banner(vid, "/", &found, need::stage(&found, Some(&part)))
+            need_banner(vid, back, &found, need::stage(&found, Some(&part)))
         }
         Done::Todo(id) => {
             let found = todo_svc::require(&state.db, vid, id).await.ok()?;
-            todo_banner(vid, "/", &found)
+            todo_banner(vid, back, &found)
         }
-        Done::DeletedTodo(id) => deleted_banner(vid, "/", &state.deleted_todo, id, None),
+        Done::DeletedTodo(id) => deleted_banner(vid, back, &state.deleted_todo, id, None),
     }
 }
 
@@ -398,19 +414,34 @@ pub fn sheet_path(vid: i32, id: i32) -> String {
     format!("/vehicles/{vid}/appointments/{id}/print")
 }
 
-/// The path of a vehicle's page.
+/// The path of a vehicle's Open work page, the first of its tabs.
 pub fn vehicle_path(vid: i32) -> String {
     format!("/vehicles/{vid}")
 }
 
-/// The path of a vehicle's printable service history.
+/// The path of a vehicle's Coming up page.
+pub fn coming_up_path(vid: i32) -> String {
+    format!("/vehicles/{vid}/coming-up")
+}
+
+/// The path of a vehicle's History page.
 pub fn history_path(vid: i32) -> String {
     format!("/vehicles/{vid}/history")
 }
 
-/// The path of a vehicle's parts page.
+/// The path of a vehicle's printable service history.
+pub fn history_print_path(vid: i32) -> String {
+    format!("/vehicles/{vid}/history/print")
+}
+
+/// The path of a vehicle's Parts page.
 pub fn parts_path(vid: i32) -> String {
     format!("/vehicles/{vid}/parts")
+}
+
+/// The path of a vehicle's Costs page.
+pub fn costs_path(vid: i32) -> String {
+    format!("/vehicles/{vid}/costs")
 }
 
 /// The path of a shop's page.
@@ -433,6 +464,97 @@ pub fn job_path(vid: i32, id: i32) -> String {
     format!("/vehicles/{vid}/jobs/{id}")
 }
 
+#[derive(Template)]
+#[template(path = "open_work.html")]
+struct OpenWorkPage {
+    chrome: Chrome,
+    banner: Option<Banner>,
+    top_error: Option<String>,
+    vid: i32,
+    waiting: WaitingRows,
+    appointments: Vec<HomeAppointmentRow>,
+    /// The lists with no row, which the closing panel names.
+    empty: Vec<EmptyList>,
+    todos: Vec<TodoCard>,
+    todo_form: TodoForm,
+}
+
+pub async fn get_open_work(
+    State(state): State<AppState>,
+    Path(vid): Path<i32>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    open_work_response(&state, vid, Page::from_query(&query), StatusCode::OK).await
+}
+
+/// Renders a car's Open work page with `status`. A failed to-do add is shown
+/// in the add form, and any other failure at the top of the page. An archived
+/// car has no such page: its address redirects to the car's History page. A
+/// failure whose page cannot be built is shown on a page of its own.
+pub async fn open_work_response(
+    state: &AppState,
+    vid: i32,
+    view: Page<'_>,
+    status: StatusCode,
+) -> Response {
+    let page = open_work_page(state, vid, view).await;
+    respond(state, status, page, view.failure).await
+}
+
+async fn open_work_page(state: &AppState, vid: i32, view: Page<'_>) -> Built<OpenWorkPage> {
+    let (_, chrome) = car_chrome(state, vid, Some(Tab::OpenWork)).await?;
+    let open = checklist::open_work(&state.db, vid, (state.today)()).await?;
+    let back = vehicle_path(vid);
+    let waiting = WaitingRows::from(&open.waiting);
+    let appointments: Vec<HomeAppointmentRow> = open.appointments.iter().map(Into::into).collect();
+    let todos = open
+        .todos
+        .iter()
+        .map(|t| TodoCard::of(vid, &back, t))
+        .collect();
+    Ok(OpenWorkPage {
+        chrome,
+        banner: open_work_banner(state, vid, &back, view.done).await,
+        top_error: top_error(view.failure, |target| target == Target::TodoAdd),
+        vid,
+        empty: empty_lists(&waiting, &appointments),
+        waiting,
+        appointments,
+        todos,
+        todo_form: TodoForm::after(vid, None, &back, view.failure),
+    })
+}
+
+#[derive(Template)]
+#[template(path = "coming_up.html")]
+struct ComingUpPage {
+    chrome: Chrome,
+    milestone: Option<MilestoneView>,
+    /// Empty when the vehicle's wear outlook has no series.
+    wear: Vec<WearRow>,
+    /// None when there is nothing to forecast.
+    budget: Option<BudgetLine>,
+}
+
+async fn coming_up_page(state: &AppState, vid: i32) -> Built<ComingUpPage> {
+    let (_, chrome) = car_chrome(state, vid, Some(Tab::ComingUp)).await?;
+    let today = (state.today)();
+    let coming = checklist::coming_up(&state.db, vid, today).await?;
+    Ok(ComingUpPage {
+        chrome,
+        milestone: coming.milestone.as_ref().map(|m| MilestoneView::of(vid, m)),
+        wear: coming.wear.iter().map(|o| WearRow::of(o, today)).collect(),
+        budget: BudgetLine::of(&coming.budget),
+    })
+}
+
+/// Renders a car's Coming up page. An archived car has no such page: its
+/// address redirects to the car's History page.
+pub async fn get_coming_up(State(state): State<AppState>, Path(vid): Path<i32>) -> Response {
+    let page = coming_up_page(&state, vid).await;
+    respond(&state, StatusCode::OK, page, None).await
+}
+
 pub async fn get_appointment(
     State(state): State<AppState>,
     Path((vid, id)): Path<(i32, i32)>,
@@ -442,7 +564,8 @@ pub async fn get_appointment(
 }
 
 /// Renders an appointment's page with `status`. `failure` is shown in the row
-/// it names, or at the top of the page when that row is not on it.
+/// it names, or at the top of the page when that row is not on it, or on a
+/// page of its own when the appointment's page cannot be built.
 pub async fn appointment_response(
     state: &AppState,
     vid: i32,
@@ -450,10 +573,8 @@ pub async fn appointment_response(
     view: Page<'_>,
     status: StatusCode,
 ) -> Response {
-    match appointment_page(state, vid, id, view).await {
-        Ok(page) => html(status, page.render()),
-        Err(e) => load_failed(state, &e),
-    }
+    let page = appointment_page(state, vid, id, view).await;
+    respond(state, status, page, view.failure).await
 }
 
 async fn appointment_page(
@@ -461,7 +582,7 @@ async fn appointment_page(
     vid: i32,
     id: i32,
     view: Page<'_>,
-) -> DomainResult<AppointmentPage> {
+) -> Built<AppointmentPage> {
     let Page {
         done,
         open,
@@ -469,7 +590,7 @@ async fn appointment_page(
     } = view;
     let today = (state.today)();
     let list = checklist::for_appointment(&state.db, vid, id, today).await?;
-    let car = vehicle::require(&state.db, vid).await?;
+    let (head, chrome) = car_chrome(state, vid, None).await?;
     let summary = list
         .appointment
         .as_ref()
@@ -494,7 +615,7 @@ async fn appointment_page(
     });
 
     Ok(AppointmentPage {
-        chrome: Chrome::of(state),
+        chrome,
         banner: page_banner(
             vid,
             &back,
@@ -505,7 +626,7 @@ async fn appointment_page(
             state,
         ),
         top_error,
-        vehicle: VehicleLink::new(vid, &car.name),
+        vehicle: VehicleLink::new(vid, &head.vehicle.name),
         purpose: summary.appointment.purpose.clone(),
         shop: ShopLink::of(summary.shop.as_ref()),
         date: summary
@@ -534,7 +655,8 @@ pub async fn get_job(
 }
 
 /// Renders a job's page with `status`. `failure` is shown in the row it
-/// names, or at the top of the page when that row is not on it.
+/// names, or at the top of the page when that row is not on it, or on a page
+/// of its own when the job's page cannot be built.
 pub async fn job_response(
     state: &AppState,
     vid: i32,
@@ -542,20 +664,18 @@ pub async fn job_response(
     view: Page<'_>,
     status: StatusCode,
 ) -> Response {
-    match job_page(state, vid, id, view).await {
-        Ok(page) => html(status, page.render()),
-        Err(e) => load_failed(state, &e),
-    }
+    let page = job_page(state, vid, id, view).await;
+    respond(state, status, page, view.failure).await
 }
 
-async fn job_page(state: &AppState, vid: i32, id: i32, view: Page<'_>) -> DomainResult<JobPage> {
+async fn job_page(state: &AppState, vid: i32, id: i32, view: Page<'_>) -> Built<JobPage> {
     let Page {
         done,
         open,
         failure,
     } = view;
     let view = checklist::for_job(&state.db, vid, id).await?;
-    let car = vehicle::require(&state.db, vid).await?;
+    let (head, chrome) = car_chrome(state, vid, None).await?;
     let linked = match view.job.appointment_id {
         Some(appointment_id) => {
             let found = appointment::require(&state.db, vid, appointment_id).await?;
@@ -581,11 +701,11 @@ async fn job_page(state: &AppState, vid: i32, id: i32, view: Page<'_>) -> Domain
         Target::TodoAdd | Target::Todo => false,
     });
     Ok(JobPage {
-        chrome: Chrome::of(state),
+        chrome,
         banner: page_banner(vid, &back, done, &view.needs, &[], None, state),
         top_error,
         vid,
-        vehicle: VehicleLink::new(vid, &car.name),
+        vehicle: VehicleLink::new(vid, &head.vehicle.name),
         appointment: linked,
         j: card,
     })
@@ -615,7 +735,8 @@ pub async fn get_sheet(
 }
 
 /// Renders an appointment's work sheet with `status`. `failure` is shown in
-/// the row it names, or at the top of the page when that row is not on it.
+/// the row it names, or at the top of the page when that row is not on it, or
+/// on a page of its own when the sheet cannot be built.
 pub async fn sheet_response(
     state: &AppState,
     vid: i32,
@@ -623,10 +744,8 @@ pub async fn sheet_response(
     view: Page<'_>,
     status: StatusCode,
 ) -> Response {
-    match sheet_page(state, vid, id, view.failure).await {
-        Ok(page) => html(status, page.render()),
-        Err(e) => load_failed(state, &e),
-    }
+    let page = sheet_page(state, vid, id, view.failure).await;
+    respond(state, status, page, view.failure).await
 }
 
 async fn sheet_page(
@@ -634,15 +753,16 @@ async fn sheet_page(
     vid: i32,
     id: i32,
     failure: Option<&Failure>,
-) -> DomainResult<SheetPage> {
+) -> Built<SheetPage> {
     let sheet = work_sheet::for_appointment(&state.db, vid, id, (state.today)()).await?;
+    let (_, chrome) = car_chrome(state, vid, None).await?;
     let unsettled = unsettled_rows(&sheet, vid, failure);
     let top_error = top_error(failure, |target| match target {
         Target::Need(need_id) => unsettled.iter().any(|u| u.need_id == need_id),
         Target::TodoAdd | Target::Todo => false,
     });
     Ok(SheetPage {
-        chrome: Chrome::of(state),
+        chrome,
         top_error,
         vid,
         back: sheet_path(vid, id),
@@ -662,17 +782,17 @@ struct ShopsPage {
     shops: Vec<ShopRow>,
 }
 
+async fn shops_page(state: &AppState) -> DomainResult<ShopsPage> {
+    let listings = shop::list(&state.db).await?;
+    Ok(ShopsPage {
+        chrome: Chrome::of(state).await?,
+        shops: listings.iter().map(Into::into).collect(),
+    })
+}
+
 pub async fn get_shops(State(state): State<AppState>) -> Response {
-    match shop::list(&state.db).await {
-        Ok(listings) => {
-            let page = ShopsPage {
-                chrome: Chrome::of(&state),
-                shops: listings.iter().map(Into::into).collect(),
-            };
-            html(StatusCode::OK, page.render())
-        }
-        Err(e) => internal(&e),
-    }
+    let page = shops_page(&state).await;
+    respond(&state, StatusCode::OK, page, None).await
 }
 
 #[derive(Template)]
@@ -682,17 +802,17 @@ struct ShopPage {
     v: ShopPageView,
 }
 
+async fn shop_page(state: &AppState, id: i32) -> DomainResult<ShopPage> {
+    let history = shop::history(&state.db, id, (state.today)()).await?;
+    Ok(ShopPage {
+        chrome: Chrome::of(state).await?,
+        v: ShopPageView::from(&history),
+    })
+}
+
 pub async fn get_shop(State(state): State<AppState>, Path(id): Path<i32>) -> Response {
-    match shop::history(&state.db, id, (state.today)()).await {
-        Ok(history) => {
-            let page = ShopPage {
-                chrome: Chrome::of(&state),
-                v: ShopPageView::from(&history),
-            };
-            html(StatusCode::OK, page.render())
-        }
-        Err(e) => load_failed(&state, &e),
-    }
+    let page = shop_page(&state, id).await;
+    respond(&state, StatusCode::OK, page, None).await
 }
 
 #[derive(Template)]
@@ -702,40 +822,42 @@ struct ServicePage {
     v: ServicePageView,
 }
 
+async fn service_page(state: &AppState, vid: i32, id: i32) -> Built<ServicePage> {
+    let detail = service_detail::get(&state.db, vid, id).await?;
+    let (_, chrome) = car_chrome(state, vid, None).await?;
+    Ok(ServicePage {
+        chrome,
+        v: ServicePageView::from(&detail),
+    })
+}
+
 pub async fn get_service(
     State(state): State<AppState>,
     Path((vid, id)): Path<(i32, i32)>,
 ) -> Response {
-    match service_detail::get(&state.db, vid, id).await {
-        Ok(detail) => {
-            let page = ServicePage {
-                chrome: Chrome::of(&state),
-                v: ServicePageView::from(&detail),
-            };
-            html(StatusCode::OK, page.render())
-        }
-        Err(e) => load_failed(&state, &e),
-    }
+    let page = service_page(&state, vid, id).await;
+    respond(&state, StatusCode::OK, page, None).await
 }
 
 #[derive(Template)]
-#[template(path = "vehicle.html")]
-struct VehiclePage {
+#[template(path = "car_history.html")]
+struct CarHistoryPage {
     chrome: Chrome,
-    v: VehiclePageView,
+    v: CarHistoryView,
 }
 
-pub async fn get_vehicle(State(state): State<AppState>, Path(vid): Path<i32>) -> Response {
-    match vehicle_detail::get(&state.db, vid, (state.today)()).await {
-        Ok(detail) => {
-            let page = VehiclePage {
-                chrome: Chrome::of(&state),
-                v: VehiclePageView::from(&detail),
-            };
-            html(StatusCode::OK, page.render())
-        }
-        Err(e) => load_failed(&state, &e),
-    }
+async fn car_history_page(state: &AppState, vid: i32) -> Built<CarHistoryPage> {
+    let (head, chrome) = car_chrome(state, vid, Some(Tab::History)).await?;
+    let records = vehicle_detail::history(&state.db, vid, (state.today)()).await?;
+    Ok(CarHistoryPage {
+        chrome,
+        v: CarHistoryView::new(&head, &records),
+    })
+}
+
+pub async fn get_history(State(state): State<AppState>, Path(vid): Path<i32>) -> Response {
+    let page = car_history_page(&state, vid).await;
+    respond(&state, StatusCode::OK, page, None).await
 }
 
 #[derive(Template)]
@@ -745,17 +867,18 @@ struct HistoryPage {
     v: HistoryPageView,
 }
 
-pub async fn get_history(State(state): State<AppState>, Path(vid): Path<i32>) -> Response {
-    match history::for_vehicle(&state.db, vid).await {
-        Ok(found) => {
-            let page = HistoryPage {
-                chrome: Chrome::of(&state),
-                v: HistoryPageView::new(&found, &today_label(&state)),
-            };
-            html(StatusCode::OK, page.render())
-        }
-        Err(e) => load_failed(&state, &e),
-    }
+async fn history_print_page(state: &AppState, vid: i32) -> Built<HistoryPage> {
+    let found = history::for_vehicle(&state.db, vid).await?;
+    let (_, chrome) = car_chrome(state, vid, None).await?;
+    Ok(HistoryPage {
+        chrome,
+        v: HistoryPageView::new(&found, &today_label(state)),
+    })
+}
+
+pub async fn get_history_print(State(state): State<AppState>, Path(vid): Path<i32>) -> Response {
+    let page = history_print_page(&state, vid).await;
+    respond(&state, StatusCode::OK, page, None).await
 }
 
 #[derive(Template)]
@@ -765,17 +888,40 @@ struct PartsPage {
     v: PartsPageView,
 }
 
+async fn parts_page(state: &AppState, vid: i32) -> Built<PartsPage> {
+    let (_, chrome) = car_chrome(state, vid, Some(Tab::Parts)).await?;
+    let found = parts_history::for_vehicle(&state.db, vid, (state.today)()).await?;
+    Ok(PartsPage {
+        chrome,
+        v: PartsPageView::from(&found),
+    })
+}
+
 pub async fn get_parts(State(state): State<AppState>, Path(vid): Path<i32>) -> Response {
-    match parts_history::for_vehicle(&state.db, vid, (state.today)()).await {
-        Ok(found) => {
-            let page = PartsPage {
-                chrome: Chrome::of(&state),
-                v: PartsPageView::from(&found),
-            };
-            html(StatusCode::OK, page.render())
-        }
-        Err(e) => load_failed(&state, &e),
-    }
+    let page = parts_page(&state, vid).await;
+    respond(&state, StatusCode::OK, page, None).await
+}
+
+#[derive(Template)]
+#[template(path = "costs.html")]
+struct CostsPage {
+    chrome: Chrome,
+    /// Empty for a vehicle with no service and no part.
+    costs: Vec<CostRow>,
+}
+
+async fn costs_page(state: &AppState, vid: i32) -> Built<CostsPage> {
+    let (_, chrome) = car_chrome(state, vid, Some(Tab::Costs)).await?;
+    let summary = costs::summary(&state.db, vid).await?;
+    Ok(CostsPage {
+        chrome,
+        costs: cost_rows(&summary),
+    })
+}
+
+pub async fn get_costs(State(state): State<AppState>, Path(vid): Path<i32>) -> Response {
+    let page = costs_page(&state, vid).await;
+    respond(&state, StatusCode::OK, page, None).await
 }
 
 #[derive(Template)]
@@ -785,20 +931,22 @@ struct MilestonePage {
     v: RetrospectPageView,
 }
 
+async fn milestone_page(state: &AppState, vid: i32, mark: i32) -> Built<MilestonePage> {
+    let found = milestone::retrospect(&state.db, vid, mark, (state.today)()).await?;
+    let (_, chrome) = car_chrome(state, vid, None).await?;
+    Ok(MilestonePage {
+        chrome,
+        v: RetrospectPageView::from(&found),
+    })
+}
+
 pub async fn get_milestone(
     State(state): State<AppState>,
     Path((vid, mark)): Path<(i32, i32)>,
 ) -> Response {
-    match milestone::retrospect(&state.db, vid, mark, (state.today)()).await {
-        Ok(found) => {
-            let page = MilestonePage {
-                chrome: Chrome::of(&state),
-                v: RetrospectPageView::from(&found),
-            };
-            html(StatusCode::OK, page.render())
-        }
+    match milestone_page(&state, vid, mark).await {
         // A mark off the grid or not reached yet has no page.
-        Err(DomainError::Invalid { .. }) => not_found_page(&state),
-        Err(e) => load_failed(&state, &e),
+        Err(Unbuilt::Failed(DomainError::Invalid { .. })) => not_found_page(&state).await,
+        page => respond(&state, StatusCode::OK, page, None).await,
     }
 }

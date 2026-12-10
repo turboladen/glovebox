@@ -1175,6 +1175,7 @@ async fn home_view_groups_by_vehicle() {
     );
     let g = &home[0];
     let shown: Vec<(i32, &str, &str, bool, usize, usize)> = g
+        .open
         .appointments
         .iter()
         .map(|a| {
@@ -1196,12 +1197,18 @@ async fn home_view_groups_by_vehicle() {
         ]
     );
     let shops: Vec<_> = g
+        .open
         .appointments
         .iter()
         .map(|a| a.shop.as_ref().map(|s| (s.id, s.name.as_str())))
         .collect();
     assert_eq!(shops, [Some((shop, "Smith Auto")), None]);
-    let state: Vec<_> = g.appointments.iter().map(|a| (a.phase, a.jobs)).collect();
+    let state: Vec<_> = g
+        .open
+        .appointments
+        .iter()
+        .map(|a| (a.phase, a.jobs))
+        .collect();
     assert_eq!(
         state,
         [
@@ -1210,6 +1217,7 @@ async fn home_view_groups_by_vehicle() {
         ]
     );
     let jobs: Vec<(&str, usize)> = g
+        .open
         .waiting
         .jobs
         .iter()
@@ -1220,15 +1228,38 @@ async fn home_view_groups_by_vehicle() {
         [("Wiper blades", 1), ("Needless job", 0)],
         "a job with no needs waits too, and a booked job does not"
     );
-    let todos: Vec<&str> = g.todos.iter().map(|t| t.title.as_str()).collect();
+    let todos: Vec<&str> = g.open.todos.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(
         todos,
         ["Wash the car"],
         "done and appointment to-dos are left out"
     );
-    let a = &home[1];
+    let a = &home[1].open;
     assert!(a.appointments.is_empty() && a.waiting.jobs.is_empty());
     assert_eq!(a.todos.len(), 1);
+
+    // `home` reads the appointments and the to-dos of every vehicle in one
+    // query each, and each entry holds what the vehicle's own read lists.
+    for entry in &home {
+        let own = open_work(&db, entry.vehicle.id, date("2026-11-18"))
+            .await
+            .unwrap();
+        assert_eq!(json(&own.appointments), json(&entry.open.appointments));
+        assert_eq!(own.todos, entry.open.todos);
+    }
+    // An archived vehicle is read like any other.
+    let sold = open_work(&db, old, date("2026-11-18")).await.unwrap();
+    assert!(sold.appointments.is_empty() && sold.todos.is_empty());
+}
+
+#[tokio::test]
+async fn open_work_and_coming_up_of_a_missing_vehicle_are_not_found() {
+    let db = test_db().await;
+    let today = date("2026-11-18");
+    let error = open_work(&db, 999, today).await.unwrap_err();
+    assert_eq!(error.to_string(), "Vehicle 999 not found");
+    let error = coming_up(&db, 999, today).await.unwrap_err();
+    assert_eq!(error.to_string(), "Vehicle 999 not found");
 }
 
 #[tokio::test]
@@ -1251,10 +1282,10 @@ async fn a_home_appointment_serializes_its_shop_as_shop_id_and_shop_name() {
 
     let home = home(&db, date("2026-11-18")).await.unwrap();
 
-    let [named, bare] = &home[0].appointments[..] else {
+    let [named, bare] = &home[0].open.appointments[..] else {
         panic!(
             "two appointments are listed; got: {:?}",
-            home[0].appointments
+            home[0].open.appointments
         );
     };
     assert_eq!(
@@ -1384,16 +1415,16 @@ async fn a_job_view_names_the_service_that_completed_it() {
     assert!(view.completed_by.is_none(), "{:?}", view.completed_by);
 }
 
-// The home page's forecast and latest records come from the same read as its
-// waiting lists.
+// The forecast `home` returns comes from the same reminders and planned jobs as
+// its waiting lists, and one vehicle's read gives the same forecast.
 #[tokio::test]
-async fn home_carries_each_vehicles_forecast_and_latest_records() {
+async fn home_and_coming_up_carry_a_vehicles_forecast() {
     use crate::{
         entities::service_record::Performer,
         inputs::{
             mileage::NewMileageEntry, service_record::NewServiceRecord, work_item::NewWorkItem,
         },
-        services::{activity::ActivityKind, mileage, service_record, work_item as work_item_svc},
+        services::{mileage, service_record, work_item as work_item_svc},
     };
 
     let db = test_db().await;
@@ -1411,13 +1442,12 @@ async fn home_carries_each_vehicles_forecast_and_latest_records() {
     work_item_svc::create(&db, golf, plan("Wipers", None))
         .await
         .unwrap();
-    let mut services = Vec::new();
     for (day, miles) in [
         ("2026-08-01", 58_000),
         ("2026-09-01", 59_000),
         ("2026-10-01", 60_000),
     ] {
-        let created = service_record::create(
+        service_record::create(
             &db,
             golf,
             NewServiceRecord {
@@ -1430,7 +1460,6 @@ async fn home_carries_each_vehicles_forecast_and_latest_records() {
         )
         .await
         .unwrap();
-        services.push(created.record.id);
     }
     mileage::create(
         &db,
@@ -1449,28 +1478,22 @@ async fn home_carries_each_vehicles_forecast_and_latest_records() {
 
     let g = &home[0];
     assert_eq!(g.vehicle.id, golf);
-    assert_eq!(g.budget.planned_work_cents, 65_000);
-    assert_eq!(g.budget.total_cents, 65_000);
+    assert_eq!(g.coming.budget.planned_work_cents, 65_000);
+    assert_eq!(g.coming.budget.total_cents, 65_000);
     assert_eq!(
-        g.budget.unestimated_note().as_deref(),
+        g.coming.budget.unestimated_note().as_deref(),
         Some("1 item has no estimate")
     );
     // The waiting list and the forecast read the same planned jobs.
-    assert_eq!(g.waiting.jobs.len(), 2);
-    let latest: Vec<(ActivityKind, i32)> =
-        g.recent_activity.iter().map(|a| (a.kind, a.id)).collect();
-    assert_eq!(latest.len(), HOME_ACTIVITY_LIMIT);
-    assert_eq!(latest[0].0, ActivityKind::Mileage);
-    assert_eq!(
-        latest[1..],
-        [
-            (ActivityKind::Service, services[2]),
-            (ActivityKind::Service, services[1]),
-        ]
-    );
+    assert_eq!(g.open.waiting.jobs.len(), 2);
+    let own = coming_up(&db, golf, today).await.unwrap();
+    assert_eq!(own.budget.total_cents, 65_000);
 
     let q = &home[1];
     assert_eq!(q.vehicle.id, quiet);
-    assert!(q.budget.is_empty());
-    crate::test_support::assert_empty(&q.recent_activity);
+    assert!(q.coming.budget.is_empty());
+    let own = coming_up(&db, quiet, today).await.unwrap();
+    assert!(own.budget.is_empty());
+    assert!(own.milestone.is_none());
+    crate::test_support::assert_empty(&own.wear);
 }

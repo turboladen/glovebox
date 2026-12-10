@@ -1,6 +1,7 @@
 # ADR-0025: A vehicle has a printable history
 
 - **Status:** Accepted
+- **Where it shows:** ADR-0039 puts the printable history at `/vehicles/{vid}/history/print`, linked from the car's History tab.
 - **Date:** 2026-11-24
 
 ## Context

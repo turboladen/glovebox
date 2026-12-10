@@ -81,9 +81,25 @@
   /* Header */
   .chrome .page { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; padding-block: 0.75rem 0.25rem; }
   .wordmark { font-weight: 600; text-decoration: none; }
-  .chrome nav { margin-inline-start: auto; display: flex; gap: 1rem; }
+  .chrome nav { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 0 1rem; }
+  /* A pointer target is at least 24 by 24 CSS pixels. */
+  .chrome nav a { display: inline-flex; align-items: center; min-height: 1.5rem; }
   .hint { font-size: var(--s-label); color: var(--label); }
   .hint .page { display: block; padding-bottom: 0.5rem; }
+
+  /* The car strip: one panel that names the car a page belongs to, states
+     the facts a shop asks for and links the car's tabs. A tab is plain text,
+     and the current one is semibold over an ink bar, so it does not differ
+     by color alone. */
+  .car-box { display: grid; gap: 0.125rem; padding: 0.625rem var(--pad) 0; background: var(--panel); border-radius: 6px; }
+  .car-name, .car-facts, .tabs { display: flex; flex-wrap: wrap; align-items: baseline; }
+  .car-name { gap: 0 0.75rem; }
+  .car-name b { font-size: var(--s-head); }
+  .car-facts { gap: 0 1.5rem; }
+  .car-facts .l { margin-inline-end: 0.2rem; }
+  .tabs { gap: 0 1.5rem; margin-top: 0.375rem; border-top: 1px solid var(--rule); }
+  .tabs a { display: inline-flex; align-items: center; min-height: 2.25rem; border-bottom: 3px solid transparent; text-decoration: none; }
+  .tabs a[aria-current="page"] { border-bottom-color: var(--ink); font-weight: 600; }
   .banner .page > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem var(--pad); background: var(--panel); border-radius: 6px; }
 
   /* Appointment summary: labeled values, like the head of a ledger page. */
@@ -266,7 +282,7 @@
   .notice { padding-top: 1rem; }
   .appt > p { margin-top: 0.75rem; }
 
-  /* Home rows: the appointments list. */
+  /* Open appointment rows: the appointments list of a car's Open work page. */
   .cols--home, .row--home { grid-template-columns: minmax(0, 1fr) 8rem 8rem minmax(0, 14rem) 4rem 7rem 7rem; }
   /* Waiting rows: the four lists of what is not yet on an appointment share one set of columns. */
   .cols--wait, .row--wait { grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 13rem) minmax(0, 15rem) 8rem 7rem; }
@@ -338,7 +354,7 @@
   .ws-warn { background: var(--panel); border: 1px solid var(--rule); padding: 0.75rem 1rem; display: grid; gap: 0.5rem; }
   .ws-warn li { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: baseline; }
   @media print {
-    body:has(.ws) :is(.chrome, .hint), .noprint { display: none; }
+    body:has(.ws) :is(.chrome, .hint, .car), .noprint { display: none; }
     body:has(.ws) { background: #fff; color: #000; }
     .ws { padding: 0; }
     .ws-note, .ws .l { color: #000; }
@@ -352,11 +368,31 @@
   <div class="page">
     <a class="wordmark" href="/">Glovebox</a>
     <span><span class="l">Database </span><span class="pill pill--env" title="{{ chrome.environment_title }}">{{ chrome.environment }}</span></span>
-    <nav aria-label="Site"><a href="/">Garage</a> <a href="/shops">Shops</a></nav>
+    <nav aria-label="Site"><a href="/">Garage</a>{% for c in chrome.cars %} <a href="{{ c.href }}">{{ c.name }}</a>{% endfor %} <a href="/shops">Shops</a></nav>
     <span><span class="l">Today </span><time datetime="{{ chrome.today }}">{{ chrome.today }}</time></span>
   </div>
 </header>
 <p class="hint"><span class="page">To add or change options, prices, part numbers or fitment, ask Claude. This page is for choosing, ordering, receiving and ticking things off.</span></p>
+{% if let Some(car) = chrome.car %}
+<nav class="car" aria-label="{{ car.name }}">
+  <div class="page">
+    <div class="car-box">
+      <p class="car-name"><b>{{ car.name }}</b>{% if let Some(d) = car.description %} <span>{{ d }}</span>{% endif %}</p>
+      {% if car.has_facts() %}
+      <p class="car-facts">
+        {% if let Some(vin) = car.vin %}<span><span class="l">VIN </span><span class="pn">{{ vin }}</span></span>{% endif %}
+        {% if let Some(p) = car.plate %}<span><span class="l">Plate </span><span class="pn">{{ p }}</span></span>{% endif %}
+        {% if let Some(o) = car.odometer %}<span><span class="l">Odometer </span>{{ o }}</span>{% endif %}
+        {% if let Some(e) = car.estimate %}<span><span class="l">Estimated today </span>{{ e }}</span>{% endif %}
+      </p>
+      {% endif %}
+      <ul class="tabs">
+        {% for t in car.tabs %}<li><a href="{{ t.href }}"{% if t.current %} aria-current="page"{% endif %}>{{ t.label }}</a></li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+</nav>
+{% endif %}
 {% block banner %}{% endblock %}
 <main>
 {% block content %}{% endblock %}

@@ -1871,7 +1871,7 @@ async fn return_puts_the_todo_on_the_jobs_appointment_and_names_no_missing_selle
     assert_eq!(out.todo.appointment_id, Some(appointment.id));
 }
 
-// The home page and `whats_coming` list no closed or cancelled
+// The Open work page and `whats_coming` list no closed or cancelled
 // appointment, so a to-do filed on one would never be seen.
 #[tokio::test]
 async fn return_from_a_closed_or_cancelled_appointment_puts_the_todo_on_the_vehicle() {
