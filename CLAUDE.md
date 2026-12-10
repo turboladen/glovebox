@@ -43,6 +43,7 @@ just check-layering       # Layering gate only (scripts/check-layering.sh)
 just audit                # RustSec advisories for the locked dependencies; .cargo/audit.toml lists the accepted ones
                           # it denies a yanked crate, on `main` too: `cargo update -p <crate>`, land that as its own PR first,
                           # and cherry-pick it onto a branch that needs a green audit meanwhile
+                          # `just ci` runs it before clippy and the tests, so a new advisory ends the run there with no test totals
 just backup               # Copy the current environment's database to data/backups/ now (glovebox backup)
 just reset-env test       # Delete the named non-live environment's database files (glovebox reset --env test)
 just seed test            # Fill the named non-live environment with made-up demo data (glovebox seed --env test)
@@ -52,6 +53,9 @@ just web                  # Serve the live page on 127.0.0.1:4827 and open it; `
 # For an agent's check, serve without opening a tab: `GLOVEBOX_ENV=test cargo run --quiet --release -p glovebox-web` in the background,
 # and stop it with `kill $(lsof -tiTCP:4828 -sTCP:LISTEN)`
 # A size or alignment bug is settled by measuring (`getBoundingClientRect` through `browser_evaluate`) at 1200 and 1500 wide
+# The content security policy blocks `fetch` inside `browser_evaluate`: navigate to each page and measure it there
+# To see how a page reads with the owner's records (the demo seed has one car), copy the newest backup to the scratchpad, serve it with
+# `GLOVEBOX_ENV=test GLOVEBOX_DB_PATH=<copy> target/release/glovebox-web`, and delete the copy afterwards
 # The column layout starts above 1200 px: screenshot at 1500 wide for it, and at 1200 for the stacked rows
 # In a worktree, `just seed <name>` writes that worktree's own data/, and screenshots still land in the main checkout's .playwright-mcp/
 
@@ -318,7 +322,8 @@ it. Serde does not support it together with `#[serde(flatten)]`, so input struct
 A reply list the client is told to ask the owner about (`open_incidents`) is an `Option<Vec<T>>`:
 `[]` when the call looked and found none, and absent when it did not look. A description or guide
 that tells the client to add to a list an update REPLACES says to send every stored value plus the
-new one.
+new one. A guide step that deletes the records a reply lists says which of them: `kept_part_ids`
+also holds parts recorded before the service.
 
 **`record_service` is transactional.** One call writes the service, its lines, its parts and every
 link (schedule items, work items, recalls, incidents) in one transaction. One bad id fails the call
@@ -802,6 +807,9 @@ role per control style, and `YYYY-MM-DD` dates.
   migrations before removing a `Set(None)`.
 - A filter or input struct that derives `Default` is built with `..Default::default()` unless
   every field is set on purpose.
+- **A reply key that reports what a write found is read before the commit.** A call that fails
+  after the commit is sent again, and the repeat takes the already-recorded path, which carries
+  no report (`invoice_on_other_vehicles` in `service_record::create`).
 - **A refactor that must not change a reply proves it.** Dump the tools list, or the affected
   tool replies with stamps masked, from a throwaway test before and after, and `cmp` them. Then
   pin the keys with a committed test.
