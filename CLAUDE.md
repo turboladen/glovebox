@@ -324,7 +324,11 @@ new one.
 link (schedule items, work items, recalls, incidents) in one transaction. One bad id fails the call
 and commits nothing. Re-recording an existing `invoice_ref` for the vehicle returns the stored
 record with `already_recorded: true` and a `message` and writes nothing (both keys appear only
-on that path). Completing planned work happens by naming
+on that path). That check is per vehicle: a new record whose `invoice_ref` a service of
+another vehicle holds is written, and its reply lists that service in `invoice_on_other_vehicles`
+(absent otherwise). `list_vehicles` carries each car's VIN and plate, and the prompt's opening
+step and the `filing_an_invoice` guide tell the client to match a document to a car by them
+(`docs/adr/0038-a-document-is-matched-to-its-car.md`). Completing planned work happens by naming
 `work_item_ids` in `record_service`, or in `correct_service` for a service already recorded.
 A service satisfies the schedule items its `service_schedule_links` rows name (the ones an invoice
 named) and the schedule item of each job it completes, which is read from the job and never

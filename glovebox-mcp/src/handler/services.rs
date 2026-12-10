@@ -41,9 +41,9 @@ impl GloveboxMcp {
                        (the sum of all lines) and, when it differs from `total_cost_cents`, a \
                        `note` stating both amounts; that is information, never an error, and a \
                        `fee` line records the difference. `message` is a different key: it \
-                       appears only when the call hit an already-recorded invoice number, and \
-                       list anything installed in `parts` so each part is created and installed \
-                       by this service. A part already recorded with `record_part` (e.g. bought \
+                       appears only when the call hit an already-recorded invoice number. List \
+                       anything installed in `parts` so each part is created and installed by \
+                       this service. A part already recorded with `record_part` (e.g. bought \
                        before the visit) goes in `part_ids` instead, by its id from `list_parts`, \
                        and is marked installed by this service; do not list it again under \
                        `parts`. A part with `supplied_by: \"self\"` was paid for elsewhere, so \
@@ -52,14 +52,19 @@ impl GloveboxMcp {
                        existing record with `already_recorded: true` and a `message` saying \
                        nothing was applied, and ignores everything sent this time, including \
                        lines, parts, and incident and recall ids (nothing is merged), so fix the \
-                       existing record with `correct_service` instead. If the work completes \
-                       to-do items from `list_planned_work`, pass their ids in `work_item_ids`; \
-                       each is marked done and its schedule item's reminder clears. If the work \
-                       satisfies due/overdue schedule items from `whats_coming`, pass the ids of \
-                       every item it satisfies, not only the one the owner mentioned, in \
-                       `schedule_item_ids` so the reminders clear; for records that already \
-                       exist, reconcile with `link_service_to_maintenance`. Pass \
-                       `resolved_incident_ids` for incidents this work fixed (each is marked \
+                       existing record with `correct_service` instead. When another car already \
+                       holds a service with the same `invoice_ref`, the new record is still \
+                       written and the result lists that service in `invoice_on_other_vehicles` \
+                       (the key is absent otherwise): check the VIN or plate on the paperwork \
+                       against `list_vehicles`, and when the record is on the wrong car, tell the \
+                       owner, delete it with `delete_service` and file it under the right one. If \
+                       the work completes to-do items from `list_planned_work`, pass their ids in \
+                       `work_item_ids`; each is marked done and its schedule item's reminder \
+                       clears. If the work satisfies due/overdue schedule items from \
+                       `whats_coming`, pass the ids of every item it satisfies, not only the one \
+                       the owner mentioned, in `schedule_item_ids` so the reminders clear; for \
+                       records that already exist, reconcile with `link_service_to_maintenance`. \
+                       Pass `resolved_incident_ids` for incidents this work fixed (each is marked \
                        resolved and linked to this service) and `noticed_incident_ids` for \
                        incidents first noticed during it. Pass `recall_finding_ids` (from \
                        `check_recalls`) for recalls this work performed, e.g. when the invoice \

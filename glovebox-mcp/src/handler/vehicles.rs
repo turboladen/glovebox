@@ -14,11 +14,13 @@ use crate::schemas::{
 impl GloveboxMcp {
     #[tool(
         name = "list_vehicles",
-        description = "List the garage: each car's id, name, year, make, and model. Archived \
-                       (sold) cars are left out unless `include_archived` is true; when the owner \
-                       names a car this list lacks, call it again with `include_archived`. Call \
-                       this first: almost every other tool takes a vehicle_id from here. Use \
-                       `get_vehicle` for the full record."
+        description = "List the garage: each car's id, name, year, make, model, VIN and license \
+                       plate. Before filing a document, match the VIN or plate printed on it to a \
+                       car here, and ask the owner which car it is for when it shows neither or \
+                       matches none. Archived (sold) cars are left out unless `include_archived` \
+                       is true; when the owner names a car this list lacks, call it again with \
+                       `include_archived`. Call this first: almost every other tool takes a \
+                       vehicle_id from here. Use `get_vehicle` for the full record."
     )]
     async fn list_vehicles(
         &self,

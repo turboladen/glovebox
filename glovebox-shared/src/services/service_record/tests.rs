@@ -3,7 +3,7 @@ use crate::{
     entities::{part::Supplier, service_record_line_item::WorkKind, work_item::JobStatus},
     inputs::{incident::NewIncident, part::NewPart},
     services::incident,
-    test_support::{VehicleFixture, date, row_count, test_db},
+    test_support::{VehicleFixture, assert_empty, date, row_count, test_db},
 };
 
 use crate::test_support::seed_vehicle;
@@ -593,6 +593,75 @@ async fn record_same_invoice_ref_is_hard_idempotent_and_untouched() {
         "idempotent return must not add the 2nd call's line items"
     );
     assert_eq!(list(&db, vid).await.unwrap().len(), 1, "no duplicate row");
+}
+
+// An invoice number another car holds is filed as a new record, and the
+// reply names that car's service. The other car's own record reads as before.
+#[tokio::test]
+async fn an_invoice_ref_another_vehicle_holds_is_filed_and_reported() {
+    let db = test_db().await;
+    let gti = seed_vehicle(&db).await;
+    let wagon = seed_vehicle(&db).await;
+    let with_ref = || NewServiceRecord {
+        invoice_ref: Some("INV-42".into()),
+        ..minimal_record(None)
+    };
+
+    let first = create(&db, gti, with_ref()).await.unwrap();
+    assert_empty(&first.invoice_on_other_vehicles);
+
+    let second = create(&db, wagon, with_ref()).await.unwrap();
+    assert!(!second.already_recorded);
+    assert_ne!(second.record.id, first.record.id);
+    let [other] = second.invoice_on_other_vehicles.as_slice() else {
+        panic!("got: {:?}", second.invoice_on_other_vehicles);
+    };
+    assert_eq!(other.vehicle_id, gti);
+    assert_eq!(other.service_id, first.record.id);
+    assert_eq!(other.service_date, first.record.service_date);
+    let owner = crate::services::vehicle::get(&db, gti).await.unwrap();
+    assert_eq!(other.vehicle_name, owner.name);
+
+    // Only the call that writes the record reports it: a read does not, and
+    // neither does filing the number again on the same car.
+    let read = get(&db, wagon, second.record.id).await.unwrap();
+    assert_empty(&read.invoice_on_other_vehicles);
+    let again = create(&db, wagon, with_ref()).await.unwrap();
+    assert!(again.already_recorded);
+    assert_empty(&again.invoice_on_other_vehicles);
+}
+
+// A different number on another car, and a record with no number, report
+// nothing.
+#[tokio::test]
+async fn an_invoice_ref_no_other_vehicle_holds_reports_nothing() {
+    let db = test_db().await;
+    let gti = seed_vehicle(&db).await;
+    let wagon = seed_vehicle(&db).await;
+    create(
+        &db,
+        gti,
+        NewServiceRecord {
+            invoice_ref: Some("INV-42".into()),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap();
+
+    let other_ref = create(
+        &db,
+        wagon,
+        NewServiceRecord {
+            invoice_ref: Some("INV-43".into()),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap();
+    assert_empty(&other_ref.invoice_on_other_vehicles);
+    let no_ref = create(&db, wagon, minimal_record(None)).await.unwrap();
+    assert_empty(&no_ref.invoice_on_other_vehicles);
 }
 
 // Distinct invoice_refs are distinct records.

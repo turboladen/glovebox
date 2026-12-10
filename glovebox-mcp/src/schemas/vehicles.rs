@@ -85,8 +85,9 @@ pub struct DeleteMileageInput {
     pub mileage_id: i32,
 }
 
-/// Compact vehicle row for `list_vehicles` — enough to pick a `vehicle_id`
-/// without the full record (`get_vehicle` has the rest).
+/// Compact vehicle row for `list_vehicles`: enough to pick a `vehicle_id`,
+/// and to match the VIN or plate printed on a document to a car, without
+/// the full record (`get_vehicle` has the rest).
 #[derive(Serialize)]
 pub struct VehicleBrief {
     pub id: i32,
@@ -94,6 +95,8 @@ pub struct VehicleBrief {
     pub year: Option<i32>,
     pub make: Option<String>,
     pub model: Option<String>,
+    pub vin: Option<String>,
+    pub license_plate: Option<String>,
     pub archived: bool,
 }
 
@@ -105,6 +108,8 @@ impl From<&vehicle::Model> for VehicleBrief {
             year: v.year,
             make: v.make.clone(),
             model: v.model.clone(),
+            vin: v.vin.clone(),
+            license_plate: v.license_plate.clone(),
             archived: v.archived_at.is_some(),
         }
     }

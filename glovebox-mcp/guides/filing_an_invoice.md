@@ -1,7 +1,12 @@
 # Filing an invoice
 
-1. Read the whole PDF. Note the dates, who did the work, the odometer reading, the printed invoice
-   or repair order number, every line, every part, and anything the shop wrote about what they saw.
+1. Read the whole PDF. Note the car it is for (the VIN, the plate, and the year and model as
+   printed), the dates, who did the work, the odometer reading, the printed invoice or repair order
+   number, every line, every part, and anything the shop wrote about what they saw. Match the VIN
+   or plate to a car in `list_vehicles` before you file anything. A VIN printed in part, such as
+   its last eight characters, matches the car whose VIN ends with them. When the paperwork shows
+   neither, or matches no car on file, ask Steve which car it is for. Never pick a car by year,
+   make or model alone, because two cars can share them.
 2. Call `whats_coming` to get the ids of the schedule items, planned work, open recalls and
    incidents this work might satisfy.
 3. Make one `record_service` call. Do not split an invoice across calls.
@@ -23,7 +28,11 @@
      `labor_cost_cents` only when the invoice prints those subtotals.
    - `invoice_ref` is the number printed on the invoice. Always send it when there is one: filing
      the same number again returns the existing record with `already_recorded: true` and a `message`, and ignores
-     everything else you sent, which makes a stack of scans safe to file twice.
+     everything else you sent, which makes a stack of scans safe to file twice. The check is per
+     car. When another car already holds a service with this number, the record is still written
+     and the result lists that service in `invoice_on_other_vehicles`: check the VIN or plate on
+     the paperwork again, and when the record is on the wrong car, tell Steve and follow the
+     wrong-car steps in `guide` with `topic: "fixing_mistakes"`.
    - `line_items` has one entry per job on the paperwork, each with a `work_kind` of
      `maintenance`, `mod`, `repair`, `inspection`, `recall` or `fee`. One invoice can mix kinds. A
      recall line uses `work_kind: "recall"`. File tax, shop supplies and disposal charges as `fee`

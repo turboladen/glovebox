@@ -177,6 +177,32 @@ async fn the_first_tool_of_a_workflow_names_its_guide() {
     }
 }
 
+// The rule that a document is matched to a car by its VIN or plate is stated
+// wherever a client can start filing: the prompt's opening step, the invoice
+// guide and the `list_vehicles` description.
+#[tokio::test]
+async fn every_place_a_filing_starts_says_to_match_the_car() {
+    let t = connect().await;
+    let tools = t.tools().await;
+    let guide = t
+        .call_text("guide", json!({ "topic": "filing_an_invoice" }))
+        .await;
+    for (place, text) in [
+        ("the project prompt", PROJECT_PROMPT.to_owned()),
+        ("the filing_an_invoice guide", guide),
+        (
+            "list_vehicles",
+            description_of(&tools, "list_vehicles").to_owned(),
+        ),
+    ] {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains("VIN or plate printed on it") || text.contains("Match the VIN or plate"),
+            "{place} must say to match a document's VIN or plate to a car; got: {text}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn search_records_scopes_and_rejects_bad_scope() {
     let t = connect().await;

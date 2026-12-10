@@ -465,6 +465,7 @@ async fn record_service_files_a_multi_line_invoice_in_one_call() {
     assert_eq!(out["line_items"][1]["work_kind"], "repair");
     assert!(out.get("already_recorded").is_none(), "got: {out}");
     assert!(out.get("message").is_none(), "got: {out}");
+    assert!(out.get("invoice_on_other_vehicles").is_none(), "{out}");
 
     let read = c
         .call(
@@ -483,6 +484,7 @@ async fn record_service_files_a_multi_line_invoice_in_one_call() {
         .await;
     assert_eq!(again["already_recorded"], true);
     assert_eq!(again["id"], out["id"]);
+    assert!(again.get("invoice_on_other_vehicles").is_none(), "{again}");
     let id = out["id"].as_i64().unwrap();
     assert_eq!(
         again["message"],
@@ -2339,4 +2341,41 @@ async fn deleting_a_service_names_the_wear_readings_it_kept() {
         .call("list_wear_readings", json!({ "vehicle_id": v.id }))
         .await;
     assert_eq!(left.as_array().map(Vec::len), Some(2), "got: {left}");
+}
+
+// The repeat-invoice check is per car, so an invoice number another car holds
+// is filed, and the reply names that car's service for the client to check.
+#[tokio::test]
+async fn record_service_names_another_cars_service_with_the_same_invoice_ref() {
+    let c = connect().await;
+    let hatch = common::add_vehicle(&c, "Hatch").await;
+    let wagon = common::add_vehicle(&c, "Wagon").await;
+    let file = |vehicle: i64| {
+        c.call(
+            "record_service",
+            json!({"vehicle_id": vehicle, "service_date": "2025-03-24", "invoice_ref": "RO-1182"}),
+        )
+    };
+    let first = file(hatch).await;
+    assert!(first.get("invoice_on_other_vehicles").is_none(), "{first}");
+
+    let second = file(wagon).await;
+    assert!(second.get("already_recorded").is_none(), "{second}");
+    assert_ne!(second["id"], first["id"]);
+    assert_eq!(
+        second["invoice_on_other_vehicles"],
+        json!([{
+            "vehicle_id": hatch, "vehicle_name": "Hatch",
+            "service_id": first["id"], "service_date": "2025-03-24",
+        }])
+    );
+
+    // The key reports what the write found, so a read of the record lacks it.
+    let read = c
+        .call(
+            "get_service",
+            json!({"vehicle_id": wagon, "service_id": second["id"]}),
+        )
+        .await;
+    assert!(read.get("invoice_on_other_vehicles").is_none(), "{read}");
 }
