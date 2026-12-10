@@ -176,6 +176,23 @@ labeled values, History heads with labeled values and reuses the waiting columns
 page's appointment ledger, and Costs reuses the waiting columns. The strip and the tabs use
 no color, type size or pill kind of their own.
 
+**The Garage page is a card per car (2026-12-10).** ADR 0039 sets what a card holds. A card is
+a panel. Its head prints the car's name as a heading that links to the car's Open work tab with
+no underline, as a job's name does, then the car's description, and at the end of the line the
+mileage its lists are judged at as a gray label. Under a rule, each count is a gray label over
+its number at the heading size, and the pair is one link. Only the label is underlined, so the
+line does not cross the number's box. A count above zero sits in the square accent box, because
+every count on the card is of things waiting on the owner, and a zero is plain. A list's note
+that it leaves items out is a gray label under its count. Above 76rem the counts are seven
+equal columns, so a count sits in the same column on every card and a car with no wear series
+leaves the last column empty; below it they wrap. The open appointments are a ledger with one
+new column template (`row--card`: appointment, status, date, shop and needs open) that reuses
+the phase pills, and a car with none prints one gray sentence. The milestone and the forecast
+total are labeled values whose values are underlined links, the total as a price with "At
+least" before a floor. The archived cars are one closing panel of underlined names. Every
+link on the page is at least 24 CSS pixels tall and wide, the wordmark in the site header
+included. The page holds no forms and adds no color, type size or pill kind.
+
 **The page has no script.** The content security policy in `glovebox-web/src/guard.rs` allows
 inline styles and fonts from this server, and nothing else loads.
 

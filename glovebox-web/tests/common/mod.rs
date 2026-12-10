@@ -35,6 +35,14 @@ pub fn app(db: DatabaseConnection, env_name: &str) -> Router {
     })
 }
 
+/// The `test` application over a database that holds the demo seed, dated
+/// [`today`].
+pub async fn demo_app() -> Router {
+    let db = db().await;
+    glovebox_shared::seed::demo(&db, today()).await.unwrap();
+    app(db, "test")
+}
+
 /// The application over `db`, serving `env_name` from a database file that
 /// `GLOVEBOX_DB_PATH` named.
 pub fn app_with_file(db: DatabaseConnection, env_name: &str, file: &str) -> Router {

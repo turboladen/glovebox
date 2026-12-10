@@ -24,12 +24,12 @@ use serde::Deserialize;
 use crate::{
     AppState, DeletedTodo,
     view::{
-        Banner, BudgetLine, CarHistoryView, CarStrip, CardContext, CostRow, Count, EmptyList,
-        Failure, HistoryPageView, HomeAppointmentRow, JobCard, MilestoneView, PartsPageView,
-        RetrospectPageView, ServicePageView, SheetCar, SheetJobCard, ShopLink, ShopPageView,
-        ShopRow, Steps, Tab, Tag, Target, TodoCard, TodoForm, UnsettledRow, VehicleLink,
-        WaitingRows, WearRow, cost_rows, empty_lists, job_card, sheet_car, sheet_heading,
-        sheet_jobs, steps, unsettled_rows,
+        Banner, BudgetLine, CarCard, CarHistoryView, CarStrip, CardContext, CostRow, Count,
+        EmptyList, Failure, HistoryPageView, HomeAppointmentRow, JobCard, MilestoneView,
+        PartsPageView, RetrospectPageView, ServicePageView, SheetCar, SheetJobCard, ShopLink,
+        ShopPageView, ShopRow, Steps, Tab, Tag, Target, TodoCard, TodoForm, UnsettledRow,
+        VehicleLink, WaitingRows, WearRow, cost_rows, empty_lists, job_card, sheet_car,
+        sheet_heading, sheet_jobs, steps, unsettled_rows,
     },
 };
 
@@ -121,6 +121,10 @@ fn today_label(state: &AppState) -> String {
 #[template(path = "home.html")]
 struct HomePage {
     chrome: Chrome,
+    /// One card per car that is not archived.
+    cards: Vec<CarCard>,
+    /// The archived cars, each linked to its History page.
+    archived: Vec<VehicleLink>,
 }
 
 #[derive(Template)]
@@ -240,8 +244,25 @@ async fn not_found_page(state: &AppState) -> Response {
     .await
 }
 
+async fn home_page(state: &AppState) -> DomainResult<HomePage> {
+    let homes = checklist::home(&state.db, (state.today)()).await?;
+    let archived = vehicle::list_archived(&state.db).await?;
+    Ok(HomePage {
+        chrome: Chrome::of(state).await?,
+        cards: homes.iter().map(CarCard::of).collect(),
+        archived: archived
+            .iter()
+            .map(|car| VehicleLink {
+                name: car.name.clone(),
+                href: history_path(car.id),
+            })
+            .collect(),
+    })
+}
+
 pub async fn get_home(State(state): State<AppState>) -> Response {
-    chrome_page(&state, StatusCode::OK, |chrome| HomePage { chrome }).await
+    let page = home_page(&state).await;
+    respond(&state, StatusCode::OK, page, None).await
 }
 
 pub async fn not_found(State(state): State<AppState>) -> Response {

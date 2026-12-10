@@ -9,7 +9,7 @@
 </section>
 <section class="section page">
   {% if let Some(m) = milestone %}
-  <section class="sheet" aria-labelledby="coming-milestone">
+  <section class="sheet" id="milestone" aria-labelledby="coming-milestone">
     <div class="sheet-head"><h2 id="coming-milestone">{{ m.name }}</h2>{% if m.due > 0 %}<span class="n">{{ m.due }}</span>{% endif %}<span class="aside l">Milestone {{ m.when }}</span>{% if let Some(href) = m.href %}<a href="{{ href }}">What was done at this mark</a>{% endif %}</div>
     <div class="cols cols--wait" aria-hidden="true"><span>Item</span><span>Status</span><span>Due at</span><span>Package</span><span class="at-date">Last done</span></div>
     <ul class="needs">
@@ -27,7 +27,7 @@
   {% endif %}
 
   {% if !wear.is_empty() %}
-  <section class="sheet" aria-labelledby="coming-wear">
+  <section class="sheet" id="wear" aria-labelledby="coming-wear">
     <div class="sheet-head"><h2 id="coming-wear">Brake and tire wear</h2></div>
     <div class="cols cols--wait" aria-hidden="true"><span>Series</span><span>Status</span><span>Latest reading</span><span>Limit</span><span>How far</span><span>Due on</span></div>
     <ul class="needs">
@@ -47,7 +47,7 @@
   {% endif %}
 
   {% if let Some(b) = budget %}
-  <section class="sheet" aria-labelledby="coming-forecast">
+  <section class="sheet" id="forecast" aria-labelledby="coming-forecast">
     <div class="sheet-head"><h2 id="coming-forecast">12-month forecast</h2></div>
     <div class="summary lone">
       <div><span class="l">Next 12 months</span><span class="price">{% if b.floor %}At least {% endif %}{{ b.total }}</span></div>

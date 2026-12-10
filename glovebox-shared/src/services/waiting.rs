@@ -50,6 +50,28 @@ pub struct Waiting {
     pub incidents_booked: usize,
 }
 
+impl Waiting {
+    /// Counts the `maintenance` rows that are overdue.
+    #[must_use]
+    pub fn overdue_count(&self) -> usize {
+        self.count_with(DueStatus::Overdue)
+    }
+
+    /// Counts the `maintenance` rows that are due soon. With
+    /// [`Self::overdue_count`] it adds up to the length of `maintenance`.
+    #[must_use]
+    pub fn due_soon_count(&self) -> usize {
+        self.count_with(DueStatus::DueSoon)
+    }
+
+    fn count_with(&self, status: DueStatus) -> usize {
+        self.maintenance
+            .iter()
+            .filter(|m| m.status == status)
+            .count()
+    }
+}
+
 /// Says how many items a list leaves out because their job is on an
 /// appointment, such as `plus 2 on an appointment`, or `None` when it leaves
 /// out none.
@@ -643,6 +665,57 @@ mod tests {
             (w.maintenance_booked, w.recalls_booked, w.incidents_booked),
             (1, 1, 1)
         );
+    }
+
+    #[tokio::test]
+    async fn the_overdue_and_due_soon_counts_add_up_to_the_maintenance_rows() {
+        let db = test_db().await;
+        let v = gti_at_64k(&db).await;
+
+        // At 64,000 miles the eight items with an interval of 60,000 miles
+        // or less, or of two years or less, are overdue. At 79,500 the four
+        // items due at 80,000 are due soon as well.
+        for (miles, counts) in [(64_000, (8, 0)), (79_500, (8, 4))] {
+            if miles > 64_000 {
+                mileage::create(
+                    &db,
+                    v,
+                    NewMileageEntry {
+                        mileage: miles,
+                        recorded_at: Some(crate::services::today().into()),
+                        source: None,
+                        notes: None,
+                    },
+                )
+                .await
+                .unwrap();
+            }
+
+            let w = waiting(&db, v, crate::services::today()).await.unwrap();
+
+            assert_eq!(
+                (w.overdue_count(), w.due_soon_count()),
+                counts,
+                "{:?}",
+                w.maintenance
+            );
+            assert_eq!(
+                w.overdue_count() + w.due_soon_count(),
+                w.maintenance.len(),
+                "{:?}",
+                w.maintenance
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_vehicle_with_nothing_due_counts_none_overdue_and_none_due_soon() {
+        let db = test_db().await;
+        let v = VehicleFixture::new().insert_id(&db).await;
+
+        let w = waiting(&db, v, crate::services::today()).await.unwrap();
+
+        assert_eq!((w.overdue_count(), w.due_soon_count()), (0, 0));
     }
 
     #[test]

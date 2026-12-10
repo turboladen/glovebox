@@ -575,6 +575,12 @@ impl WearOutlook {
     }
 }
 
+/// Counts the series of `outlooks` that are overdue or due soon.
+#[must_use]
+pub fn due_count(outlooks: &[WearOutlook]) -> usize {
+    outlooks.iter().filter(|o| o.status.is_due()).count()
+}
+
 /// The fewest readings a series needs before it is projected.
 const MIN_READINGS_FOR_RATE: usize = 2;
 

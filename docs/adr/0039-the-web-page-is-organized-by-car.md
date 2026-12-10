@@ -53,14 +53,19 @@ and status, whenever the page its form names cannot be built: the Open work tab 
 or an appointment, a job or a work sheet that is gone by the time the form is posted.
 
 **The home page is a dashboard.** It is headed "Garage" and shows one card per car that is not
-archived. A card prints the car's name, linking to its Open work tab, its year, make and model,
-the mileage its lists are judged at, and these counts, each linking to the list it counts:
+archived. A card prints the car's name, linking to its Open work tab, its year, make, model and
+trim, the mileage its lists are judged at, and these counts, each linking to the list it counts:
 overdue and due-soon maintenance, jobs not scheduled, open recalls, open incidents, open to-dos
 on no appointment, and wear series that are overdue or due soon. Then it lists the car's open
-appointments (purpose, phase, date, shop and open needs), the next milestone and the 12-month
-forecast. A count equals the length of the list it links to, so a card keeps the "plus 2 on an
-appointment" note of a list that leaves items out. The dashboard holds no forms. Archived cars
-are listed by name beneath the cards, so their pages stay reachable.
+appointments (purpose, phase, date, shop and open needs), the milestone the car is due for and
+the total of the 12-month forecast. Each count is the length of the list it links to, except
+three that count part of one: overdue and due soon split the maintenance list and add up to
+its rows, and the wear count is the wear panel's rows that read overdue or due soon. A card
+keeps the "plus 2 on an appointment" note of a list that leaves items out, and the maintenance
+list's note sits with the due-soon count. A card shows the wear count, the milestone and the
+forecast under the rule that shows that panel on the car's Coming up tab, whose three panels
+carry the ids `milestone`, `wear` and `forecast`. The dashboard holds no forms. Archived cars are listed by name beneath the
+cards, each linking to its History tab, so their pages stay reachable.
 
 **The site header lists the cars.** Its navigation reads Garage, each car that is not archived,
 then Shops, so any car is one click from any page.

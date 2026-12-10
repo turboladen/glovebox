@@ -3,20 +3,54 @@
 {% block content %}
 <section class="appt page">
   <h1>Garage</h1>
-  {% if chrome.cars.is_empty() %}
+  {% if cards.is_empty() && archived.is_empty() %}
   <p>No vehicles yet.</p>
   {% endif %}
 </section>
-{% if !chrome.cars.is_empty() %}
+{% if !cards.is_empty() || !archived.is_empty() %}
 <section class="section page">
-  <section class="sheet" aria-labelledby="garage-vehicles">
-    <div class="sheet-head"><h2 id="garage-vehicles">Vehicles</h2><span class="n">{{ chrome.cars.len() }}</span></div>
+  {% for c in cards %}
+  <section class="sheet card" aria-labelledby="car-{{ c.id }}">
+    <div class="sheet-head"><h2 id="car-{{ c.id }}"><a href="{{ c.car.href }}">{{ c.car.name }}</a></h2>{% if let Some(d) = c.description %}<span>{{ d }}</span>{% endif %}<span class="aside l">Judged at {{ c.judged_at }}</span></div>
+    <ul class="counts">
+      {% for n in c.counts %}
+      <li><a href="{{ n.href }}"><span class="l">{{ n.label }} </span><span class="n{% if n.n > 0 %} n--todo{% endif %}">{{ n.n }}</span></a>{% if let Some(note) = n.note %}<span class="l">{{ note }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if c.appointments.is_empty() %}
+    <p class="empty lone">No open appointments.</p>
+    {% else %}
+    <div class="cols cols--card" aria-hidden="true"><span>Appointment</span><span>Status</span><span>Date</span><span>Shop</span><span class="num">Needs open</span></div>
     <ul class="needs">
-      {% for c in chrome.cars %}
-      <li class="row row--wait"><span class="key at-key"><a href="{{ c.href }}">{{ c.name }}</a></span></li>
+      {% for a in c.appointments %}
+      <li class="row row--card">
+        <span class="key"><a href="/vehicles/{{ c.id }}/appointments/{{ a.id }}">{{ a.purpose }}</a></span>
+        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ a.status.kind }}">{{ a.status.text }}</span></span>
+        <span data-l="Date"><span class="vh">Date </span>{% if a.dated %}{{ a.when }}{% else %}<span class="empty cap">{{ a.when }}</span>{% endif %}</span>
+        <span data-l="Shop">{% if let Some(shop) = a.shop %}<span class="vh">Shop </span><a href="{{ shop.href }}">{{ shop.name }}</a>{% endif %}</span>
+        <span class="num" data-l="Needs open"><span class="vh">Needs open </span><span class="n{% if a.needs_open > 0 %} n--todo{% endif %}">{{ a.needs_open }}</span></span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if c.milestone.is_some() || c.budget.is_some() %}
+    <div class="summary lone">
+      {% if let Some(m) = c.milestone %}<div><span class="l">Milestone </span><a href="{{ c.milestone_href }}">{{ m.name }} {{ m.when }}</a></div>{% endif %}
+      {% if let Some(b) = c.budget %}<div><span class="l">Next 12 months </span><a class="price" href="{{ c.budget_href }}">{% if b.floor %}At least {% endif %}{{ b.total }}</a></div>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+  {% endfor %}
+  {% if !archived.is_empty() %}
+  <section class="sheet card" aria-labelledby="archived-title">
+    <div class="sheet-head"><h2 id="archived-title">Archived</h2></div>
+    <ul class="links lone">
+      {% for car in archived %}
+      <li><a href="{{ car.href }}">{{ car.name }}</a></li>
       {% endfor %}
     </ul>
   </section>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

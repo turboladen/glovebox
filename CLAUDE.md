@@ -673,8 +673,21 @@ A page is a view of the shared library, and a future page follows the same rules
   no page of the first car prints `seed::SECOND_CAR_WORD`. An archived car's strip links only
   History, Parts and Costs (`view::Tab::shown_for`), and `pages::car_chrome` answers a tab the
   strip does not list with a redirect to the History tab, so its Open work and Coming up
-  addresses lead there. The home page (`/`) is headed "Garage" and lists each car that is not
-  archived by name.
+  addresses lead there.
+- **The Garage page is a dashboard** (`/` from `checklist::home`, one `view::CarCard` per car
+  that is not archived). A card heads with the car's name, linked to its Open work tab, its
+  description and the mileage its lists are judged at. Its counts are links to the lists they
+  count: maintenance overdue and due soon (`Waiting::overdue_count` and `due_soon_count`, which
+  add up to the rows of `#maintenance`), jobs not scheduled, open recalls, open incidents,
+  to-dos on no appointment, and the wear series that are overdue or due soon
+  (`wear::due_count`, linked to `coming-up#wear` and left out for a car with no series). A
+  count above zero sits in the accent box, and a list's `waiting::booked_note` prints under its
+  count, the maintenance note under "due soon". Then come the open appointments (`row--card`:
+  purpose, phase, date, shop, needs open; one gray sentence with none), and the milestone and
+  the forecast total, each linked to its Coming up panel and shown under the rule that shows
+  that panel. The page holds no forms. Archived cars (`vehicle::list_archived`) are
+  listed by name under "Archived", each linked to its History tab, and a garage with no vehicle
+  gets a sentence.
 - **Open work leads with what is waiting** (`/vehicles/{vid}` from `checklist::open_work`). It
   lists the maintenance that is overdue or due soon, every planned job on no appointment, the
   open recalls and the open incidents (`waiting::waiting`), then the open appointments and the
@@ -692,7 +705,8 @@ A page is a view of the shared library, and a future page follows the same rules
   `WearOutlook::is_judged`), and a car whose outlook has no series shows none. The last panel
   prints the 12-month forecast (`budget::BudgetForecast`, a floor while `unestimated_note` names
   unpriced items), and a car with nothing to forecast shows none. A car with none of the three
-  gets a sentence. `checklist::home` reads a vehicle's reminders and planned jobs once and
+  gets a sentence. Each panel carries its `id` (`milestone`, `wear`, `forecast`), which the
+  Garage page links to. `checklist::home` reads a vehicle's reminders and planned jobs once and
   judges the waiting lists, the milestone and the forecast from them (`waiting::from_parts`,
   `milestone::from_reminders`, `budget::forecast_from`), and its entry for a vehicle holds an
   `OpenWork` and a `ComingUp`, what the two tabs read; the wear outlook reads the readings and
