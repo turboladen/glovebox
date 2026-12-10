@@ -84,7 +84,9 @@ pub struct RecordServiceInput {
     /// Re-recording the SAME ref for this vehicle returns the existing record
     /// (with `already_recorded: true` and a `message` saying nothing was
     /// applied) and ignores the lines and parts sent this time; they are not
-    /// merged. Omit for work with no paperwork number.
+    /// merged. The same ref on another vehicle is filed as a new record, and
+    /// the result names that vehicle's service in `invoice_on_other_vehicles`.
+    /// Omit for work with no paperwork number.
     pub invoice_ref: Option<String>,
     /// Ids of open to-do items (from `list_planned_work`) this service
     /// completes. Each is marked done, and its schedule item, if any, is
@@ -397,7 +399,9 @@ pub struct CorrectServiceInput {
     #[schemars(with = "Option<String>")]
     pub payer_note: Option<Option<String>>,
     /// The number printed on the invoice or repair order. Another service on
-    /// this vehicle with the same number is an error that names it.
+    /// this vehicle with the same number is an error that names it. The same
+    /// number on another vehicle is accepted, and the result names that
+    /// vehicle's service in `invoice_on_other_vehicles`.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
     #[serde(default, deserialize_with = "nullable")]

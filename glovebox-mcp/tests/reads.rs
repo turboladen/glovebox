@@ -36,6 +36,12 @@ fn description_of<'a>(tools: &'a [Value], name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("{name} must carry a description; got: {tool}"))
 }
 
+// `text` with every run of whitespace, line breaks included, as one space, so
+// a phrase is found wherever the text happens to wrap.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[tokio::test]
 async fn guide_answers_every_topic_with_its_file() {
     let t = connect().await;
@@ -113,10 +119,7 @@ async fn the_prompt_and_the_guide_description_agree_on_when_to_read_a_topic() {
     let t = connect().await;
     let tools = t.tools().await;
     let description = description_of(&tools, "guide");
-    let prompt = PROJECT_PROMPT
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let prompt = one_line(PROJECT_PROMPT);
     for name in GUIDE_TOPICS {
         let (_, rest) = prompt
             .split_once(&format!("- `{name}`: "))
@@ -173,6 +176,41 @@ async fn the_first_tool_of_a_workflow_names_its_guide() {
         assert!(
             description.contains("`guide`") && description.contains(&format!("\"{topic}\"")),
             "{tool} must say to read the {topic} guide first; got: {description}"
+        );
+    }
+}
+
+// The rule that a document is matched to a car by its VIN or plate is stated
+// wherever a client can start filing: the prompt's opening step, the invoice
+// guide and the `list_vehicles` description.
+#[tokio::test]
+async fn every_place_a_filing_starts_says_to_match_the_car() {
+    let t = connect().await;
+    let tools = t.tools().await;
+    let guide = t
+        .call_text("guide", json!({ "topic": "filing_an_invoice" }))
+        .await;
+    for (place, text, phrase) in [
+        (
+            "the project prompt",
+            PROJECT_PROMPT,
+            "Match a document to a car by the VIN or plate printed on it",
+        ),
+        (
+            "the filing_an_invoice guide",
+            guide.as_str(),
+            "Match the VIN or plate to a car in `list_vehicles`",
+        ),
+        (
+            "list_vehicles",
+            description_of(&tools, "list_vehicles"),
+            "match the VIN or plate printed on it to a car",
+        ),
+    ] {
+        let text = one_line(text);
+        assert!(
+            text.contains(phrase),
+            "{place} must say \"{phrase}\"; got: {text}"
         );
     }
 }

@@ -36,6 +36,19 @@ second service to patch the first.
   `done_another_way` (`wear_readings_kept`). Both keys list ids only, so read the service with
   `get_service` before you delete it, tell Steve which readings went, and send them again in
   `wear_readings` when you file the invoice again.
+- A service filed under the wrong car cannot be moved, because its parts, jobs, schedule items,
+  incidents and recalls all belong to that car. Tell Steve, read the service with `get_service`,
+  and with his agreement delete it with `delete_service` and `completed_work: "did_not_happen"`,
+  since the work did not happen on that car. The reply lists every part the service installed in
+  `kept_part_ids`. Delete with `delete_part` only the ones that invoice created, which are the
+  parts printed on it. A part recorded before the filing, or one a job's need holds, was bought
+  for that car and stays, so ask Steve about any part you cannot place. The quotes filed from that invoice (`quoted_work_items` in the read,
+  `quotes_unlinked` in the delete's reply) and the incidents it noticed (`noticed_incidents`)
+  stay on the wrong car too: with Steve's agreement delete each with `delete_planned_work` or
+  `delete_incident`. Then file the invoice under the right car, matched by the VIN or plate
+  printed on it, with its quotes and advisories. `correct_service` reports the same sign as
+  `record_service`: a number another car holds is listed in `invoice_on_other_vehicles`, and
+  either of the two records may be the one on the wrong car.
 - `correct_service` with `resolved_incident_ids` replaces the incidents the invoice itself names as
   fixed. A service read marks those with `named_by_invoice: true`; an incident marked `false` is
   listed only because a job filed from it was completed, so leave it out of the list unless the

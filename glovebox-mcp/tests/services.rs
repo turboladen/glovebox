@@ -2340,3 +2340,52 @@ async fn deleting_a_service_names_the_wear_readings_it_kept() {
         .await;
     assert_eq!(left.as_array().map(Vec::len), Some(2), "got: {left}");
 }
+
+// The repeat-invoice check is per car, so an invoice number another car holds
+// is filed, and the reply names that car's service for the client to check.
+#[tokio::test]
+async fn record_service_names_another_cars_service_with_the_same_invoice_ref() {
+    let c = connect().await;
+    let hatch = common::add_vehicle(&c, "Hatch").await;
+    let wagon = common::add_vehicle(&c, "Wagon").await;
+    let file = |vehicle: i64| {
+        c.call(
+            "record_service",
+            json!({"vehicle_id": vehicle, "service_date": "2025-03-24", "invoice_ref": "RO-1182"}),
+        )
+    };
+    let first = file(hatch).await;
+    assert!(first.get("invoice_on_other_vehicles").is_none(), "{first}");
+
+    let second = file(wagon).await;
+    assert!(second.get("already_recorded").is_none(), "{second}");
+    assert_ne!(second["id"], first["id"]);
+    assert_eq!(
+        second["invoice_on_other_vehicles"],
+        json!([{
+            "vehicle_id": hatch, "vehicle_name": "Hatch",
+            "service_id": first["id"], "service_date": "2025-03-24",
+        }])
+    );
+
+    // The key reports what the write found, so a read of the record lacks it.
+    let read = c
+        .call(
+            "get_service",
+            json!({"vehicle_id": wagon, "service_id": second["id"]}),
+        )
+        .await;
+    assert!(read.get("invoice_on_other_vehicles").is_none(), "{read}");
+
+    // A correction that sends the number reports it again.
+    let corrected = c
+        .call(
+            "correct_service",
+            json!({"vehicle_id": wagon, "service_id": second["id"], "invoice_ref": "RO-1182"}),
+        )
+        .await;
+    assert_eq!(
+        corrected["invoice_on_other_vehicles"][0]["service_id"],
+        first["id"]
+    );
+}

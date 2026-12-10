@@ -1,6 +1,6 @@
 mod common;
 
-use common::{connect, new_vehicle};
+use common::{add_vehicle, connect, new_vehicle};
 use glovebox_shared::services::{
     vehicle,
     vin_decode::{self, VinDecodeResult},
@@ -17,6 +17,39 @@ async fn list_vehicles_empty_then_after_seed() {
     vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
     let listed = t.call("list_vehicles", json!({})).await.to_string();
     assert!(listed.contains("Daily") && listed.contains("Volkswagen"));
+}
+
+// Two cars of one year, make and model are told apart by the VIN and the
+// plate, so the list carries both, as null for a car that has neither.
+#[tokio::test]
+async fn list_vehicles_carries_the_vin_and_the_plate() {
+    let t = connect().await;
+    let hatch = add_vehicle(&t, "Hatch").await;
+    let wagon = add_vehicle(&t, "Wagon").await;
+    t.call(
+        "update_vehicle",
+        json!({ "vehicle_id": wagon, "license_plate": "7ABC123" }),
+    )
+    .await;
+    t.call(
+        "update_vehicle",
+        json!({ "vehicle_id": hatch, "vin": "3VW447AU0HM000001" }),
+    )
+    .await;
+
+    let listed = t.call("list_vehicles", json!({})).await;
+    let row = |id: i64| {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == id)
+            .unwrap_or_else(|| panic!("no vehicle {id} in {listed}"))
+    };
+    assert_eq!(row(hatch)["vin"], "3VW447AU0HM000001");
+    assert_eq!(row(hatch)["license_plate"], json!(null));
+    assert_eq!(row(wagon)["vin"], json!(null));
+    assert_eq!(row(wagon)["license_plate"], "7ABC123");
 }
 
 #[tokio::test]

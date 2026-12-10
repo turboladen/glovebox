@@ -41,9 +41,9 @@ impl GloveboxMcp {
                        (the sum of all lines) and, when it differs from `total_cost_cents`, a \
                        `note` stating both amounts; that is information, never an error, and a \
                        `fee` line records the difference. `message` is a different key: it \
-                       appears only when the call hit an already-recorded invoice number, and \
-                       list anything installed in `parts` so each part is created and installed \
-                       by this service. A part already recorded with `record_part` (e.g. bought \
+                       appears only when the call hit an already-recorded invoice number. List \
+                       anything installed in `parts` so each part is created and installed by \
+                       this service. A part already recorded with `record_part` (e.g. bought \
                        before the visit) goes in `part_ids` instead, by its id from `list_parts`, \
                        and is marked installed by this service; do not list it again under \
                        `parts`. A part with `supplied_by: \"self\"` was paid for elsewhere, so \
@@ -52,35 +52,41 @@ impl GloveboxMcp {
                        existing record with `already_recorded: true` and a `message` saying \
                        nothing was applied, and ignores everything sent this time, including \
                        lines, parts, and incident and recall ids (nothing is merged), so fix the \
-                       existing record with `correct_service` instead. If the work completes \
-                       to-do items from `list_planned_work`, pass their ids in `work_item_ids`; \
-                       each is marked done and its schedule item's reminder clears. If the work \
-                       satisfies due/overdue schedule items from `whats_coming`, pass the ids of \
-                       every item it satisfies, not only the one the owner mentioned, in \
-                       `schedule_item_ids` so the reminders clear; for records that already \
-                       exist, reconcile with `link_service_to_maintenance`. Pass \
-                       `resolved_incident_ids` for incidents this work fixed (each is marked \
-                       resolved and linked to this service) and `noticed_incident_ids` for \
-                       incidents first noticed during it. Pass `recall_finding_ids` (from \
-                       `check_recalls`) for recalls this work performed, e.g. when the invoice \
-                       names a campaign number; completing a to-do that was planned for a recall \
-                       links that recall automatically. The result lists `performed_recalls` and \
-                       `completed_work_items`. When the invoice is for a planned appointment \
-                       (from `list_appointments`), pass `appointment_id`; naming it installs and \
-                       completes nothing by itself, so still name the finished jobs in \
-                       `work_item_ids` and the parts the shop fitted in `part_ids` (a part \
-                       already recorded) or in `parts` (a new one, which may name the need it \
-                       fills with `need_id` and, for a kit, list its `contents`). A shop does not \
-                       always fit everything that was brought. The result's `unfitted_needs` \
-                       lists every need on a completed job whose part is linked but neither \
-                       installed nor replaced; ask the owner about each one. Tell the owner each \
-                       incident in `resolved_incidents` that reads `resolved: true` by its title, \
-                       so a job that closed one never does so unnoticed. The result's \
-                       `open_incidents` lists the incidents this visit could have fixed and did \
-                       not: still unresolved, dated no later than the service, and neither \
-                       noticed during it nor brought by one of its jobs (each with \
-                       `planned_work_item_ids`, the planned jobs filed from it). Ask the owner \
-                       whether this work fixed any of them, and when it did, call \
+                       existing record with `correct_service` instead. When another car already \
+                       holds a service with the same `invoice_ref`, the new record is still \
+                       written and the result lists that service in `invoice_on_other_vehicles` \
+                       (the key is absent otherwise): either record may be the one on the wrong \
+                       car, so check the VIN or plate on the paperwork against `list_vehicles` \
+                       for both, and when one is on a car the paperwork does not match, tell the \
+                       owner and follow the wrong-car steps in `guide` with `topic: \
+                       \"fixing_mistakes\"`. If the work completes to-do items from \
+                       `list_planned_work`, pass their ids in `work_item_ids`; each is marked \
+                       done and its schedule item's reminder clears. If the work satisfies \
+                       due/overdue schedule items from `whats_coming`, pass the ids of every item \
+                       it satisfies, not only the one the owner mentioned, in `schedule_item_ids` \
+                       so the reminders clear; for records that already exist, reconcile with \
+                       `link_service_to_maintenance`. Pass `resolved_incident_ids` for incidents \
+                       this work fixed (each is marked resolved and linked to this service) and \
+                       `noticed_incident_ids` for incidents first noticed during it. Pass \
+                       `recall_finding_ids` (from `check_recalls`) for recalls this work \
+                       performed, e.g. when the invoice names a campaign number; completing a \
+                       to-do that was planned for a recall links that recall automatically. The \
+                       result lists `performed_recalls` and `completed_work_items`. When the \
+                       invoice is for a planned appointment (from `list_appointments`), pass \
+                       `appointment_id`; naming it installs and completes nothing by itself, so \
+                       still name the finished jobs in `work_item_ids` and the parts the shop \
+                       fitted in `part_ids` (a part already recorded) or in `parts` (a new one, \
+                       which may name the need it fills with `need_id` and, for a kit, list its \
+                       `contents`). A shop does not always fit everything that was brought. The \
+                       result's `unfitted_needs` lists every need on a completed job whose part \
+                       is linked but neither installed nor replaced; ask the owner about each \
+                       one. Tell the owner each incident in `resolved_incidents` that reads \
+                       `resolved: true` by its title, so a job that closed one never does so \
+                       unnoticed. The result's `open_incidents` lists the incidents this visit \
+                       could have fixed and did not: still unresolved, dated no later than the \
+                       service, and neither noticed during it nor brought by one of its jobs \
+                       (each with `planned_work_item_ids`, the planned jobs filed from it). Ask \
+                       the owner whether this work fixed any of them, and when it did, call \
                        `correct_service` with `resolved_incident_ids`. An empty list means none \
                        is open; the key is absent when the invoice was already recorded, because \
                        that call did not look. After recording the newest renewal of a schedule \
@@ -155,20 +161,22 @@ impl GloveboxMcp {
         name = "correct_service",
         description = "Fix a service record that was filed wrong: the date, cost, shop, who did \
                        it, who paid, mileage, notes, the invoice number (`invoice_ref`; another \
-                       service on the car with the same number is an error naming it), the \
-                       invoice lines, the parts it installed, the schedule items it satisfies, \
-                       the recalls it performed, the planned jobs it completed (`work_item_ids`), \
-                       or the appointment it settles (`appointment_id`). Before the first \
-                       correction or deletion of a conversation, read `guide` with `topic: \
-                       \"fixing_mistakes\"`. Send only the fields to change; null clears a field, \
-                       and a field left out is untouched. `line_items`, `schedule_item_ids`, \
-                       `part_ids`, `recall_finding_ids`, `resolved_incident_ids` and \
-                       `work_item_ids` REPLACE the existing lists with exactly what is sent. A \
-                       job taken off takes its incident, its recall, the parts fitted to its \
-                       needs and the reminder baseline of its schedule item with it, and a job \
-                       added resolves its incident and performs its recall, as `record_service` \
-                       does. `resolved_incident_ids` holds the incidents the invoice itself names \
-                       as fixed (`named_by_invoice` in a service read): one named there stays \
+                       service on the car with the same number is an error naming it, and one on \
+                       another car is listed in the result's `invoice_on_other_vehicles`, a sign \
+                       to check which car the paperwork is for), the invoice lines, the parts it \
+                       installed, the schedule items it satisfies, the recalls it performed, the \
+                       planned jobs it completed (`work_item_ids`), or the appointment it settles \
+                       (`appointment_id`). Before the first correction or deletion of a \
+                       conversation, read `guide` with `topic: \"fixing_mistakes\"`. Send only \
+                       the fields to change; null clears a field, and a field left out is \
+                       untouched. `line_items`, `schedule_item_ids`, `part_ids`, \
+                       `recall_finding_ids`, `resolved_incident_ids` and `work_item_ids` REPLACE \
+                       the existing lists with exactly what is sent. A job taken off takes its \
+                       incident, its recall, the parts fitted to its needs and the reminder \
+                       baseline of its schedule item with it, and a job added resolves its \
+                       incident and performs its recall, as `record_service` does. \
+                       `resolved_incident_ids` holds the incidents the invoice itself names as \
+                       fixed (`named_by_invoice` in a service read): one named there stays \
                        resolved by this service when its job is taken off, and the reply lists it \
                        in `incidents_kept_resolved`. When the call takes recorded work off the \
                        service (a job, a fitted part, a recall, or an incident no other service \

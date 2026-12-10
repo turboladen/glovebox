@@ -12,7 +12,7 @@ use crate::{
         job_need, mileage_log,
         part::{self, PartStatus},
         service_record::{self, Payer, Performer},
-        service_record_line_item, service_schedule_link,
+        service_record_line_item, service_schedule_link, vehicle,
         work_item::{self as job, JobStatus},
     },
     error::{DomainError, DomainResult},
@@ -122,6 +122,13 @@ pub struct ServiceRecordWithLinks {
     /// coexist. Empty (and omitted from JSON) on every other path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub possible_duplicates: Vec<PossibleDuplicate>,
+    /// Services of other vehicles that carry this record's `invoice_ref`, so
+    /// the caller can check the record is filed under the right car. Filled
+    /// only by `create` when it writes a new record and by `update` when the
+    /// call sets an `invoice_ref`; empty (and omitted from JSON) on every
+    /// other path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invoice_on_other_vehicles: Vec<InvoiceOnOtherVehicle>,
     /// Needs on the jobs this service completed whose part is linked but
     /// neither installed nor replaced, so the caller can ask whether each was
     /// fitted. Filled only
@@ -404,6 +411,15 @@ pub struct PossibleDuplicate {
     pub total_cost_cents: Option<i32>,
 }
 
+/// A service of another vehicle that carries the same `invoice_ref`.
+#[derive(Debug, Serialize)]
+pub struct InvoiceOnOtherVehicle {
+    pub vehicle_id: i32,
+    pub vehicle_name: String,
+    pub service_id: i32,
+    pub service_date: chrono::NaiveDate,
+}
+
 impl ServiceRecordWithLinks {
     fn assemble(
         record: service_record::Model,
@@ -453,6 +469,7 @@ impl ServiceRecordWithLinks {
             already_recorded: false,
             message: None,
             possible_duplicates: Vec::new(),
+            invoice_on_other_vehicles: Vec::new(),
             unfitted_needs: Vec::new(),
             reopened_appointment_ids: Vec::new(),
             unassigned_job_ids: Vec::new(),
@@ -906,6 +923,33 @@ async fn same_day_peers(
         .collect())
 }
 
+/// The services of other vehicles, archived ones included, that carry
+/// `invoice_ref`, oldest first.
+async fn same_invoice_elsewhere(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    invoice_ref: &str,
+) -> DomainResult<Vec<InvoiceOnOtherVehicle>> {
+    Ok(service_record::Entity::find()
+        .find_also_related(vehicle::Entity)
+        .filter(service_record::Column::InvoiceRef.eq(invoice_ref))
+        .filter(service_record::Column::VehicleId.ne(vehicle_id))
+        .order_by_asc(service_record::Column::ServiceDate)
+        .order_by_asc(service_record::Column::Id)
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|(service, owner)| {
+            owner.map(|owner| InvoiceOnOtherVehicle {
+                vehicle_id: owner.id,
+                vehicle_name: owner.name,
+                service_id: service.id,
+                service_date: service.service_date,
+            })
+        })
+        .collect())
+}
+
 /// Links the record to the incidents its invoice says it fixed and the ones
 /// it noticed. A completed job that came from an incident fixes that incident
 /// too, so the incident is marked resolved.
@@ -1125,6 +1169,15 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
     let mut created = load_service_links(&txn, record).await?;
     created.unfitted_needs = unfitted_needs(&txn, &created.completed_work_items).await?;
     created.open_incidents = Some(open_incidents(&txn, &created).await?);
+    // An invoice number another car already holds is the one sign the server
+    // has that a record may be filed under the wrong car. Two shops can print
+    // the same number, so it is reported and never refused. It is read before
+    // the commit: a call that failed here after writing would be filed again,
+    // and the repeat returns the stored record with no report.
+    if let Some(invoice_ref) = &created.record.invoice_ref {
+        created.invoice_on_other_vehicles =
+            same_invoice_elsewhere(&txn, vehicle_id, invoice_ref).await?;
+    }
 
     txn.commit().await?;
 
@@ -1459,6 +1512,7 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         input.work_item_ids.is_some() || input.resolved_incident_ids.is_some();
     let plan = plan_correction(db, vehicle_id, &existing, &input).await?;
     let (shop_id, invoice_ref) = check_correction(db, vehicle_id, &existing, &input).await?;
+    let sets_invoice_ref = matches!(invoice_ref, Some(Some(_)));
 
     let before = (existing.service_date, existing.mileage);
     let mut active = apply_fields(existing, &input, shop_id, invoice_ref);
@@ -1538,6 +1592,10 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         .filter(|i| i.resolved && plan.removal.incidents_kept.contains(&i.id))
         .map(|i| i.id)
         .collect();
+    if let (true, Some(invoice_ref)) = (sets_invoice_ref, &updated.record.invoice_ref) {
+        updated.invoice_on_other_vehicles =
+            same_invoice_elsewhere(&txn, vehicle_id, invoice_ref).await?;
+    }
 
     txn.commit().await?;
 
