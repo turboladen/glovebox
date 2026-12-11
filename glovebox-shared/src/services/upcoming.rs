@@ -141,6 +141,12 @@ pub(crate) async fn open_recalls(
         .collect())
 }
 
+/// Whether the incident is unresolved and is not a note: the incidents that
+/// are open for the Open work page, `whats_coming` and the disclosures.
+pub(crate) fn is_open_incident(i: &incident::Model) -> bool {
+    !i.resolved && i.category != IncidentCategory::Note
+}
+
 /// The vehicle's unresolved incidents, newest first, excluding notes.
 pub(crate) async fn open_incidents(
     db: &impl ConnectionTrait,
@@ -149,7 +155,7 @@ pub(crate) async fn open_incidents(
     Ok(incident_svc::list_rows(db, vehicle_id, Some(false))
         .await?
         .into_iter()
-        .filter(|i| i.category != IncidentCategory::Note)
+        .filter(is_open_incident)
         .collect())
 }
 

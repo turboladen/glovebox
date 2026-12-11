@@ -12,7 +12,7 @@ use glovebox_shared::{
     services::{
         appointment,
         checklist::{self, NeedView},
-        costs, history, milestone,
+        costs, disclosures, history, milestone,
         need::{self, Stage},
         part, parts_history, service_detail, shop, todo as todo_svc, vehicle,
         vehicle_detail::{self, VehicleHead},
@@ -25,9 +25,9 @@ use crate::{
     AppState, DeletedTodo,
     view::{
         Banner, BudgetLine, CarCard, CarHistoryView, CarStrip, CardContext, CostRow, Count,
-        EmptyList, Failure, HistoryPageView, HomeAppointmentRow, JobCard, MilestoneView,
-        PartsPageView, RetrospectPageView, ServicePageView, SheetCar, SheetJobCard, ShopLink,
-        ShopPageView, ShopRow, Steps, Tab, Tag, Target, TodoCard, TodoForm, UnsettledRow,
+        DisclosuresPageView, EmptyList, Failure, HistoryPageView, HomeAppointmentRow, JobCard,
+        MilestoneView, PartsPageView, RetrospectPageView, ServicePageView, SheetCar, SheetJobCard,
+        ShopLink, ShopPageView, ShopRow, Steps, Tab, Tag, Target, TodoCard, TodoForm, UnsettledRow,
         VehicleLink, WaitingRows, WearRow, cost_rows, empty_lists, job_card, sheet_car,
         sheet_heading, sheet_jobs, steps, unsettled_rows,
     },
@@ -471,6 +471,11 @@ pub fn history_path(vid: i32) -> String {
 /// The path of a vehicle's printable service history.
 pub fn history_print_path(vid: i32) -> String {
     format!("/vehicles/{vid}/history/print")
+}
+
+/// The path of a vehicle's printable disclosures.
+pub fn disclosures_print_path(vid: i32) -> String {
+    format!("/vehicles/{vid}/disclosures/print")
 }
 
 /// The path of a vehicle's Parts page.
@@ -917,6 +922,30 @@ async fn history_print_page(state: &AppState, vid: i32) -> Built<HistoryPage> {
 
 pub async fn get_history_print(State(state): State<AppState>, Path(vid): Path<i32>) -> Response {
     let page = history_print_page(&state, vid).await;
+    respond(&state, StatusCode::OK, page, None).await
+}
+
+#[derive(Template)]
+#[template(path = "disclosures.html")]
+struct DisclosuresPage {
+    chrome: Chrome,
+    v: DisclosuresPageView,
+}
+
+async fn disclosures_print_page(state: &AppState, vid: i32) -> Built<DisclosuresPage> {
+    let found = disclosures::for_vehicle(&state.db, vid, (state.today)()).await?;
+    let (_, chrome) = car_chrome(state, vid, None).await?;
+    Ok(DisclosuresPage {
+        chrome,
+        v: DisclosuresPageView::from(&found),
+    })
+}
+
+pub async fn get_disclosures_print(
+    State(state): State<AppState>,
+    Path(vid): Path<i32>,
+) -> Response {
+    let page = disclosures_print_page(&state, vid).await;
     respond(&state, StatusCode::OK, page, None).await
 }
 
