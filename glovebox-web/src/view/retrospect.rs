@@ -131,7 +131,7 @@ fn records_text(r: &MilestoneRetrospect) -> Option<String> {
     (!notes.is_empty()).then(|| notes.join(" "))
 }
 
-/// A passed milestone linked to its page, as a vehicle's page lists it.
+/// A passed milestone linked to its page, as a car's History page lists it.
 pub struct MilestoneLink {
     pub name: String,
     pub href: String,

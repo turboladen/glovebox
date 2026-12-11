@@ -29,8 +29,9 @@ use crate::{
     view::{Failure, Target},
 };
 
-/// The page a form returns to: a path on this site, or the home page.
-fn safe_back(back: Option<&str>) -> String {
+/// The page a form returns to: a path on this site, or the Open work page of
+/// vehicle `vid`, which every post names.
+fn safe_back(back: Option<&str>, vid: i32) -> String {
     match back {
         Some(path)
             if path.starts_with('/')
@@ -40,36 +41,33 @@ fn safe_back(back: Option<&str>) -> String {
         {
             path.to_owned()
         }
-        _ => "/".to_owned(),
+        _ => pages::vehicle_path(vid),
     }
 }
 
-/// The page a path names, when it is one the server renders.
+/// A page of one vehicle that holds forms, which a failed write shows again.
 enum Page {
-    Home,
-    Appointment(i32, i32),
-    Job(i32, i32),
-    Sheet(i32, i32),
+    OpenWork,
+    Appointment(i32),
+    Job(i32),
+    Sheet(i32),
 }
 
+// The page of `vehicle` that the path `back` names, when it is one that
+// holds forms.
 fn page_of(back: &str, vehicle: i32) -> Option<Page> {
     let path = back.split(['?', '#']).next()?;
-    if path == "/" {
-        return Some(Page::Home);
-    }
     let parts: Vec<&str> = path.split('/').collect();
-    let (page, vid, id): (fn(i32, i32) -> Page, &str, &str) = match parts.as_slice() {
-        [_, "vehicles", vid, "appointments", id] => (Page::Appointment, vid, id),
-        [_, "vehicles", vid, "appointments", id, "print"] => (Page::Sheet, vid, id),
-        [_, "vehicles", vid, "jobs", id] => (Page::Job, vid, id),
+    let id = |text: &str| text.parse::<i32>().ok();
+    let (vid, page) = match parts.as_slice() {
+        [_, "vehicles", vid] => (id(vid)?, Page::OpenWork),
+        [_, "vehicles", vid, "appointments", a] => (id(vid)?, Page::Appointment(id(a)?)),
+        [_, "vehicles", vid, "appointments", a, "print"] => (id(vid)?, Page::Sheet(id(a)?)),
+        [_, "vehicles", vid, "jobs", job] => (id(vid)?, Page::Job(id(job)?)),
         _ => return None,
     };
-    let (vid, id): (i32, i32) = (vid.parse().ok()?, id.parse().ok()?);
     // A page of another vehicle is never shown for this vehicle's write.
-    if vid != vehicle {
-        return None;
-    }
-    Some(page(vid, id))
+    (vid == vehicle).then_some(page)
 }
 
 fn field_label(field: &str) -> &str {
@@ -155,7 +153,7 @@ impl<'a> Post<'a> {
         Self {
             state,
             vid,
-            back: safe_back(back),
+            back: safe_back(back, vid),
             target,
             form,
             values: HashMap::new(),
@@ -186,7 +184,6 @@ impl<'a> Post<'a> {
         };
         let refused = refusal(&error, self.form);
         let failure = Failure {
-            vid: self.vid,
             target: self.target,
             form: self.form,
             message: refused.message.clone(),
@@ -197,18 +194,15 @@ impl<'a> Post<'a> {
             failure: Some(&failure),
             ..Default::default()
         };
-        match page_of(&self.back, self.vid) {
-            Some(Page::Home) => pages::home_response(self.state, view, refused.status).await,
-            Some(Page::Appointment(vid, id)) => {
-                pages::appointment_response(self.state, vid, id, view, refused.status).await
+        let (state, vid, status) = (self.state, self.vid, refused.status);
+        match page_of(&self.back, vid) {
+            Some(Page::OpenWork) => pages::open_work_response(state, vid, view, status).await,
+            Some(Page::Appointment(id)) => {
+                pages::appointment_response(state, vid, id, view, status).await
             }
-            Some(Page::Job(vid, id)) => {
-                pages::job_response(self.state, vid, id, view, refused.status).await
-            }
-            Some(Page::Sheet(vid, id)) => {
-                pages::sheet_response(self.state, vid, id, view, refused.status).await
-            }
-            None => pages::failure_page(self.state, refused.status, refused.message),
+            Some(Page::Job(id)) => pages::job_response(state, vid, id, view, status).await,
+            Some(Page::Sheet(id)) => pages::sheet_response(state, vid, id, view, status).await,
+            None => pages::failure_page(state, status, refused.message).await,
         }
     }
 
@@ -535,13 +529,13 @@ pub async fn post_todo_undo(
 ) -> Response {
     let mut post = Post::new(&state, vid, form.back.as_deref(), Target::Todo, "todo_undo");
     let result = todo::reopen(&state.db, vid, id).await;
-    // A to-do that comes off a cancelled appointment shows only on the home
-    // page.
+    // A to-do that comes off a cancelled appointment shows only on the car's
+    // Open work page.
     if result
         .as_ref()
         .is_ok_and(|r| r.left_appointment_id.is_some())
     {
-        "/".clone_into(&mut post.back);
+        post.back = pages::vehicle_path(vid);
     }
     post.answer(result).await
 }
@@ -589,9 +583,9 @@ pub async fn post_todo_restore(
     let result = todo::restore(&state.db, vid, id, deleted.clone()).await;
     match &result {
         // A to-do whose appointment closed meanwhile comes back on no
-        // appointment, which only the home page lists.
+        // appointment, which only the car's Open work page lists.
         Ok(restored) if had_appointment && restored.appointment_id.is_none() => {
-            "/".clone_into(&mut post.back);
+            post.back = pages::vehicle_path(vid);
         }
         Ok(_) => {}
         Err(_) => {

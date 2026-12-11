@@ -1,9 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Parts of {{ v.vehicle.name }} - Glovebox{% endblock %}
+{% block title %}{{ chrome.heading() }} - Glovebox{% endblock %}
 {% block content %}
 <section class="appt page" aria-labelledby="parts-title">
-  <p><a href="/">Garage</a> <span class="l">·</span> <a href="{{ v.vehicle.href }}">{{ v.vehicle.name }}</a></p>
-  <h1 id="parts-title">Parts of {{ v.vehicle.name }}</h1>
+  <h1 id="parts-title">{{ chrome.heading() }}</h1>
   {% if v.groups.is_empty() %}
   <p class="empty">No parts are recorded for this vehicle.</p>
   {% else %}

@@ -1,196 +1,22 @@
 {% extends "base.html" %}
-{% block title %}Glovebox{% endblock %}
-{% block banner %}{% if let Some(b) = banner %}{% include "banner.html" %}{% endif %}{% endblock %}
+{% block title %}Garage - Glovebox{% endblock %}
 {% block content %}
-{% if let Some(e) = top_error %}<div class="page notice"><p class="error" role="alert"><b>Not saved.</b> {{ e }}</p></div>{% endif %}
 <section class="appt page">
-  <h1>Open work</h1>
-  {% if vehicles.is_empty() %}
+  <h1>Garage</h1>
+  {% if chrome.cars.is_empty() %}
   <p>No vehicles yet.</p>
   {% endif %}
 </section>
-{% for hv in vehicles %}
-{% let v = hv.home %}
+{% if !chrome.cars.is_empty() %}
 <section class="section page">
-  <h2><a href="/vehicles/{{ v.vehicle.id }}">{{ v.vehicle.name }}</a></h2>
-
-  <section class="sheet">
-    <div class="sheet-head"><h3>Maintenance due</h3><span class="n">{{ hv.waiting.due.len() }}</span>{% if let Some(note) = hv.waiting.due_note %}<span class="l">{{ note }}</span>{% endif %}<span class="aside l">Judged at {{ hv.waiting.judged_at }}</span></div>
-    {% if hv.waiting.due.is_empty() %}
-    <p class="empty lone">{% if hv.waiting.due_note.is_some() %}None waiting for an appointment.{% else %}No maintenance is due.{% endif %}</p>
-    {% else %}
-    <div class="cols cols--wait" aria-hidden="true"><span>Item</span><span>Status</span><span>Due at</span><span>How far</span><span>Last done</span><span>Job</span></div>
+  <section class="sheet" aria-labelledby="garage-vehicles">
+    <div class="sheet-head"><h2 id="garage-vehicles">Vehicles</h2><span class="n">{{ chrome.cars.len() }}</span></div>
     <ul class="needs">
-      {% for m in hv.waiting.due %}
-      <li class="row row--wait">
-        <span class="key">{{ m.name }}</span>
-        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ m.status.kind }}">{{ m.status.text }}</span></span>
-        <span data-l="Due at"><span class="vh">Due at </span>{{ m.due_at }}</span>
-        <span data-l="How far"><span class="vh">How far </span>{{ m.how_far }}</span>
-        <span data-l="Last done"><span class="vh">Last done </span>{% if let Some(d) = m.last_done %}{{ d }}{% else %}<span class="empty">No record</span>{% endif %}</span>
-        <span data-l="Job"><span class="vh">Job </span>{% if let Some(id) = m.job_id %}<a href="/vehicles/{{ v.vehicle.id }}/jobs/{{ id }}">Job planned</a>{% else %}<span class="empty">Not planned</span>{% endif %}</span>
-      </li>
+      {% for c in chrome.cars %}
+      <li class="row row--wait"><span class="key at-key"><a href="{{ c.href }}">{{ c.name }}</a></span></li>
       {% endfor %}
     </ul>
-    {% endif %}
-  </section>
-
-  <section class="sheet">
-    <div class="sheet-head"><h3>Jobs not scheduled</h3><span class="n">{{ hv.waiting.jobs.len() }}</span></div>
-    {% if hv.waiting.jobs.is_empty() %}
-    <p class="empty lone">No jobs waiting for an appointment.</p>
-    {% else %}
-    <div class="cols cols--wait" aria-hidden="true"><span>Job</span><span>Revisit</span><span>Estimate</span><span class="at-job num">Needs open</span></div>
-    <ul class="needs">
-      {% for j in hv.waiting.jobs %}
-      <li class="row row--wait">
-        <span class="key"><a href="/vehicles/{{ v.vehicle.id }}/jobs/{{ j.id }}">{{ j.title }}</a></span>
-        <span data-l="Revisit">{% if let Some(t) = j.revisit %}<span class="vh">Revisit </span><span class="pill pill--{{ t.kind }}">{{ t.text }}</span>{% endif %}</span>
-        <span data-l="Estimate">{% if let Some(e) = j.estimate %}<span class="vh">Estimate </span>{{ e }}{% endif %}</span>
-        <span class="at-job num" data-l="Needs open"><span class="vh">Needs open </span><span class="n{% if j.needs_open > 0 %} n--todo{% endif %}">{{ j.needs_open }}</span></span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-  </section>
-
-  <section class="sheet">
-    <div class="sheet-head"><h3>Open recalls</h3><span class="n">{{ hv.waiting.recalls.len() }}</span>{% if let Some(note) = hv.waiting.recalls_note %}<span class="l">{{ note }}</span>{% endif %}</div>
-    {% if hv.waiting.recalls.is_empty() %}
-    <p class="empty lone">{% if hv.waiting.recalls_note.is_some() %}None waiting for an appointment.{% else %}No open recalls.{% endif %}</p>
-    {% else %}
-    <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Recall</span><span class="at-wide">Campaign</span><span class="at-job">Job</span></div>
-    <ul class="needs">
-      {% for r in hv.waiting.recalls %}
-      <li class="row row--wait">
-        <span class="key at-key">{{ r.title }}</span>
-        <span class="at-wide" data-l="Campaign">{% if let Some(c) = r.campaign %}<span class="vh">Campaign </span>{{ c }}{% endif %}</span>
-        <span class="at-job" data-l="Job"><span class="vh">Job </span>{% if let Some(id) = r.job_id %}<a href="/vehicles/{{ v.vehicle.id }}/jobs/{{ id }}">Job planned</a>{% else %}<span class="empty">Not planned</span>{% endif %}</span>
-        {% if let Some(n) = r.line_note %}<span class="memo"><span class="line">{{ n }}</span></span>{% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-  </section>
-
-  <section class="sheet">
-    <div class="sheet-head"><h3>Open incidents</h3><span class="n">{{ hv.waiting.incidents.len() }}</span>{% if let Some(note) = hv.waiting.incidents_note %}<span class="l">{{ note }}</span>{% endif %}</div>
-    {% if hv.waiting.incidents.is_empty() %}
-    <p class="empty lone">{% if hv.waiting.incidents_note.is_some() %}None waiting for an appointment.{% else %}No open incidents.{% endif %}</p>
-    {% else %}
-    <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Incident</span><span class="at-wide">Kind</span><span class="at-date">Date</span><span class="at-job">Job</span></div>
-    <ul class="needs">
-      {% for i in hv.waiting.incidents %}
-      <li class="row row--wait">
-        <span class="key at-key">{{ i.title }}</span>
-        <span class="at-wide" data-l="Kind"><span class="vh">Kind </span>{{ i.category }}</span>
-        <span class="at-date" data-l="Date"><span class="vh">Date </span>{{ i.date }}</span>
-        <span class="at-job" data-l="Job"><span class="vh">Job </span>{% if let Some(id) = i.job_id %}<a href="/vehicles/{{ v.vehicle.id }}/jobs/{{ id }}">Job planned</a>{% else %}<span class="empty">Not planned</span>{% endif %}</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-  </section>
-
-  {% if let Some(m) = hv.milestone %}
-  <section class="sheet">
-    <div class="sheet-head"><h3>{{ m.name }}</h3>{% if m.due > 0 %}<span class="n">{{ m.due }}</span>{% endif %}<span class="aside l">Milestone {{ m.when }}</span>{% if let Some(href) = m.href %}<a href="{{ href }}">What was done at this mark</a>{% endif %}</div>
-    <div class="cols cols--wait" aria-hidden="true"><span>Item</span><span>Status</span><span>Due at</span><span>Package</span><span class="at-date">Last done</span></div>
-    <ul class="needs">
-      {% for r in m.rows %}
-      <li class="row row--wait">
-        <span class="key">{{ r.name }}</span>
-        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ r.status.kind }}">{{ r.status.text }}</span></span>
-        <span data-l="Due at"><span class="vh">Due at </span>{{ r.due_at }}</span>
-        <span data-l="Package"><span class="vh">Package </span>{{ r.package }}</span>
-        <span class="at-date" data-l="Last done"><span class="vh">Last done </span>{% if let Some(d) = r.last_done %}{{ d }}{% else %}<span class="empty">No record</span>{% endif %}</span>
-      </li>
-      {% endfor %}
-    </ul>
-  </section>
-  {% endif %}
-
-  {% if !hv.wear.is_empty() %}
-  <section class="sheet">
-    <div class="sheet-head"><h3>Brake and tire wear</h3></div>
-    <div class="cols cols--wait" aria-hidden="true"><span>Series</span><span>Status</span><span>Latest reading</span><span>Limit</span><span>How far</span><span>Due on</span></div>
-    <ul class="needs">
-      {% for w in hv.wear %}
-      <li class="row row--wait">
-        <span class="key">{{ w.name }}</span>
-        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ w.status.kind }}">{{ w.status.text }}</span></span>
-        <span data-l="Latest reading"><span class="vh">Latest reading </span>{{ w.latest }}</span>
-        <span data-l="Limit"><span class="vh">Limit </span>{% if let Some(l) = w.limit %}{{ l }}{% else %}<span class="empty">Not known</span>{% endif %}</span>
-        <span data-l="How far">{% if let Some(m) = w.how_far %}<span class="vh">How far </span>{{ m }}{% endif %}</span>
-        <span data-l="Due on">{% if let Some(d) = w.due_on %}<span class="vh">Due on </span>{{ d }}{% endif %}</span>
-        {% if let Some(n) = w.note %}<span class="memo"><span class="line">{{ n }}</span></span>{% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-  </section>
-  {% endif %}
-
-  {% if let Some(o) = hv.outlook %}
-  <section class="sheet">
-    <div class="sheet-head"><h3>Budget and latest activity</h3><a class="aside" href="{{ o.vehicle_href }}">All costs and activity</a></div>
-    {% if let Some(b) = o.budget %}
-    <div class="summary lone">
-      <div><span class="l">Next 12 months</span><span class="price">{% if b.floor %}At least {% endif %}{{ b.total }}</span></div>
-      <div><span class="l">Scheduled maintenance</span><span class="price">{{ b.maintenance }}</span></div>
-      <div><span class="l">Planned work</span><span class="price">{{ b.planned }}</span></div>
-      {% if let Some(n) = b.unpriced %}<div><span class="l">Not in the total</span>{{ n }}</div>{% endif %}
-    </div>
-    {% endif %}
-    {% if !o.activity.is_empty() %}
-    <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Record</span><span class="at-wide">Kind</span><span>Odometer</span><span class="at-date">Date</span><span class="at-job num">Total</span></div>
-    <ul class="needs">
-      {% for a in o.activity %}
-      <li class="row row--wait">
-        <span class="key at-key">{% if let Some(s) = a.summary %}{% if let Some(href) = a.href %}<a href="{{ href }}">{{ s }}</a>{% else %}{{ s }}{% endif %}{% else %}<span class="empty">No note</span>{% endif %}</span>
-        <span class="at-wide" data-l="Kind"><span class="vh">Kind </span>{{ a.kind }}</span>
-        <span data-l="Odometer">{% if let Some(o) = a.odometer %}<span class="vh">Odometer </span>{{ o }}{% endif %}</span>
-        <span class="at-date" data-l="Date"><span class="vh">Date </span>{{ a.date }}</span>
-        <span class="at-job num price" data-l="Total">{% if let Some(t) = a.total %}<span class="vh">Total </span>{{ t }}{% endif %}</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-  </section>
-  {% endif %}
-
-  <section class="sheet">
-    <div class="sheet-head"><h3>Appointments</h3><span class="n">{{ hv.appointments.len() }}</span></div>
-    {% if hv.appointments.is_empty() %}
-    <p class="empty lone">No open appointments.</p>
-    {% else %}
-    <div class="cols cols--home" aria-hidden="true"><span>Appointment</span><span>Status</span><span>Date</span><span>Shop</span><span class="num">Jobs</span><span class="num">Needs open</span><span class="num">To-dos open</span></div>
-    <ul class="needs">
-      {% for a in hv.appointments %}
-      <li class="row row--home">
-        <span class="key"><a href="/vehicles/{{ v.vehicle.id }}/appointments/{{ a.id }}">{{ a.purpose }}</a></span>
-        <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ a.status.kind }}">{{ a.status.text }}</span></span>
-        <span data-l="Date"><span class="vh">Date </span>{% if a.dated %}{{ a.when }}{% else %}<span class="empty cap">{{ a.when }}</span>{% endif %}</span>
-        <span data-l="Shop">{% if let Some(shop) = a.shop %}<span class="vh">Shop </span><a href="{{ shop.href }}">{{ shop.name }}</a>{% endif %}</span>
-        <span class="num" data-l="Jobs"><span class="vh">Jobs </span>{{ a.jobs }}</span>
-        <span class="num" data-l="Needs open"><span class="vh">Needs open </span><span class="n{% if a.needs_open > 0 %} n--todo{% endif %}">{{ a.needs_open }}</span></span>
-        <span class="num" data-l="To-dos open"><span class="vh">To-dos open </span><span class="n{% if a.todos_open > 0 %} n--todo{% endif %}">{{ a.todos_open }}</span></span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-  </section>
-
-  <section class="sheet">
-    <div class="sheet-head"><h3>To-dos with no appointment</h3><span class="n">{{ hv.todos.len() }}</span></div>
-    {% if hv.todos.is_empty() %}
-    <p class="empty lone">No open to-dos.</p>
-    {% endif %}
-    <ol>
-      {% for t in hv.todos %}{% include "todo_row.html" %}{% endfor %}
-      {% let add = hv.todo_form %}
-      {% include "todo_add.html" %}
-    </ol>
   </section>
 </section>
-{% endfor %}
+{% endif %}
 {% endblock %}

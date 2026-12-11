@@ -2,7 +2,6 @@
 {% block title %}{{ v.title }} - {{ v.vehicle.name }} - Glovebox{% endblock %}
 {% block content %}
 <section class="appt page" aria-labelledby="milestone-title">
-  <p><a href="/">Garage</a> <span class="l">·</span> <a href="{{ v.vehicle.href }}">{{ v.vehicle.name }}</a></p>
   <h1 id="milestone-title">{{ v.title }}</h1>
   <div class="summary">
     <div><span class="l">Vehicle</span><a href="{{ v.vehicle.href }}">{{ v.vehicle.name }}</a></div>

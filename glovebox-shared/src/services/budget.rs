@@ -285,7 +285,7 @@ mod tests {
         ));
     }
 
-    // The home page prints these two readings of a forecast.
+    // The Coming up page prints these two readings of a forecast.
     #[tokio::test]
     async fn a_forecast_says_how_many_items_it_could_not_price() {
         let db = test_db().await;

@@ -383,7 +383,7 @@ async fn price_schedule(
     Ok(())
 }
 
-// The owner halves the wiper blades' interval, so the vehicle page lists one
+// The owner halves the wiper blades' interval, so the History page lists one
 // schedule change. The blades are overdue at either interval.
 async fn shorten_wiper_interval(
     db: &(impl ConnectionTrait + TransactionTrait),
@@ -604,7 +604,7 @@ async fn shop_service(
 
 // Two open incidents and a note. The clunk has a job on the appointment, so
 // the work sheet prints it as the reported symptom, and the rock chip has no
-// job, so the home page lists it.
+// job, so the Open work page lists it.
 async fn incidents(db: &(impl ConnectionTrait + TransactionTrait), at: &Visit) -> DomainResult<()> {
     let v = at.vehicle;
     let clunk = incident::create(
@@ -931,8 +931,8 @@ async fn small_jobs(
     at: &Visit,
 ) -> DomainResult<()> {
     let (v, a) = (at.vehicle, Some(at.appointment));
-    // The cabin filter is due and its job is on the appointment, so the home
-    // page counts the item as booked. The job has no estimate.
+    // The cabin filter is due and its job is on the appointment, so the Open
+    // work page counts the item as booked. The job has no estimate.
     let small = job(
         db,
         v,
@@ -1411,7 +1411,7 @@ async fn haldex_job(
 }
 
 // What the second car has on no appointment: a planned job, an open to-do
-// and an open incident with no job, so the home page lists all three.
+// and an open incident with no job, so the Open work page lists all three.
 async fn wagon_loose_ends(
     db: &(impl ConnectionTrait + TransactionTrait),
     at: &Visit,
@@ -1562,7 +1562,7 @@ mod tests {
         .concat()
     }
 
-    // The home page's maintenance list is a mix, and no item reads overdue
+    // The Open work page's maintenance list is a mix, and no item reads overdue
     // only because the car has no purchase date.
     #[tokio::test]
     async fn demo_seed_shows_a_mix_of_due_maintenance() {
@@ -1658,8 +1658,8 @@ mod tests {
         let db = test_db().await;
         let v = seeded_vehicle(&db).await;
 
-        let detail = vehicle_detail::get(&db, v, day()).await.unwrap();
-        assert_eq!(detail.passed_marks, [60_000, 50_000]);
+        let records = vehicle_detail::history(&db, v, day()).await.unwrap();
+        assert_eq!(records.passed_marks, [60_000, 50_000]);
         let r = milestone::retrospect(&db, v, 60_000, day()).await.unwrap();
 
         let rows = |items: &[RetrospectItem]| -> Vec<(String, SlotResult)> {
@@ -1709,7 +1709,7 @@ mod tests {
 
         let homes = checklist::home(&db, day()).await.unwrap();
 
-        let wear = &homes[0].wear;
+        let wear = &homes[0].coming.wear;
         let names: Vec<String> = wear.iter().map(WearOutlook::name).collect();
         assert_eq!(
             names,
@@ -1735,10 +1735,10 @@ mod tests {
                 .is_some_and(|n| n.starts_with("No limit is known"))
         );
 
-        let detail = vehicle_detail::get(&db, homes[0].vehicle.id, day())
+        let records = vehicle_detail::history(&db, homes[0].vehicle.id, day())
             .await
             .unwrap();
-        assert_eq!(detail.wear_readings.len(), 11);
+        assert_eq!(records.wear_readings.len(), 11);
     }
 
     #[tokio::test]
@@ -1762,21 +1762,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn demo_seed_gives_the_vehicle_page_an_estimate_and_a_history() {
+    async fn demo_seed_gives_the_vehicle_an_estimate_and_a_history() {
         let db = test_db().await;
         let v = seeded_vehicle(&db).await;
 
-        let detail = vehicle_detail::get(&db, v, day()).await.unwrap();
+        let head = vehicle_detail::head(&db, v, day()).await.unwrap();
+        let records = vehicle_detail::history(&db, v, day()).await.unwrap();
 
-        assert_eq!(detail.odometer, Some(59_900));
-        assert!(detail.estimated_mileage.is_some(), "{detail:?}");
-        let kinds: std::collections::HashSet<&str> = detail
+        assert_eq!(head.odometer, Some(59_900));
+        assert!(head.estimated_mileage.is_some(), "{head:?}");
+        let kinds: std::collections::HashSet<&str> = records
             .recent_activity
             .iter()
             .map(|a| a.kind.as_str())
             .collect();
         assert_eq!(kinds.len(), 3, "{kinds:?}");
-        let changes: Vec<(&str, String, String)> = detail
+        let changes: Vec<(&str, String, String)> = records
             .interval_changes
             .iter()
             .map(|c| (c.schedule_item_name.as_str(), c.old_text(), c.new_text()))
@@ -1971,7 +1972,7 @@ mod tests {
         assert_eq!(summary.todos, 4 + 1);
     }
 
-    // The vehicle's page lists a hand-closed and a cancelled appointment
+    // The History page lists a hand-closed and a cancelled appointment
     // after the open one.
     #[tokio::test]
     async fn demo_seed_puts_away_two_past_appointments() {
@@ -2007,7 +2008,7 @@ mod tests {
 
         let vehicle = named(&db, "Demo GTI").await;
         assert!(vehicle.vin.is_none() && vehicle.license_plate.is_none());
-        // The home page lists only the open appointment.
+        // The Open work page lists only the open appointment.
         let appointments = appointment::list(&db, vehicle.id, false, day())
             .await
             .unwrap();
@@ -2129,7 +2130,32 @@ mod tests {
         );
     }
 
-    // The second car's home panel has an open appointment whose job has
+    // `checklist::home` reads the appointments and the to-dos of every car in
+    // one query each. Each car's entry holds what the car's own read lists,
+    // over data that gives both cars an appointment and a to-do.
+    #[tokio::test]
+    async fn demo_seed_home_read_gives_each_car_its_own_appointments_and_todos() {
+        fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
+            serde_json::to_value(value).unwrap()
+        }
+        let db = test_db().await;
+        demo(&db, day()).await.unwrap();
+
+        let homes = checklist::home(&db, day()).await.unwrap();
+
+        assert_eq!(homes.len(), 2);
+        for home in &homes {
+            let own = checklist::open_work(&db, home.vehicle.id, day())
+                .await
+                .unwrap();
+            assert_ne!(own.appointments.len(), 0);
+            assert_ne!(own.todos.len(), 0);
+            assert_eq!(json(&own.appointments), json(&home.open.appointments));
+            assert_eq!(own.todos, home.open.todos);
+        }
+    }
+
+    // The second car has an open appointment whose job has
     // needs, a planned job on no appointment, an open to-do on no
     // appointment, an open incident and a brake series with an outlook.
     #[tokio::test]
@@ -2148,7 +2174,7 @@ mod tests {
             (Some(2017), Some("Golf Alltrack"))
         );
         assert!(car.vin.is_some() && car.license_plate.is_some());
-        let waiting = &home.waiting;
+        let waiting = &home.open.waiting;
         assert!(waiting.mileage_is_estimate);
         assert!(
             (38_500..38_800).contains(&waiting.estimated_mileage),
@@ -2159,9 +2185,10 @@ mod tests {
         assert_eq!(jobs, ["Replace the wagon's hatch struts"]);
         let incidents: Vec<&str> = waiting.incidents.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(incidents, ["Rattle from the wagon's cargo cover"]);
-        let todos: Vec<&str> = home.todos.iter().map(|t| t.title.as_str()).collect();
+        let todos: Vec<&str> = home.open.todos.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(todos, ["Find the wagon's roof rack key"]);
         let wear: Vec<(String, bool, DueStatus)> = home
+            .coming
             .wear
             .iter()
             .map(|w| (w.name(), w.is_judged(), w.status))
@@ -2172,12 +2199,13 @@ mod tests {
         );
 
         let open: Vec<&str> = home
+            .open
             .appointments
             .iter()
             .map(|a| a.purpose.as_str())
             .collect();
         assert_eq!(open, ["Haldex service for the wagon"]);
-        let list = checklist::for_appointment(&db, v, home.appointments[0].id, day())
+        let list = checklist::for_appointment(&db, v, home.open.appointments[0].id, day())
             .await
             .unwrap();
         let needs: Vec<(&str, Stage)> = list

@@ -1,6 +1,7 @@
 # ADR-0033: The web page shows past appointments and parts
 
 - **Status:** Accepted
+- **Where it shows:** ADR-0039 puts the list of every appointment on the car's History tab and the parts page on its Parts tab.
 - **Date:** 2026-12-02
 
 ## Context

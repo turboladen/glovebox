@@ -1,7 +1,7 @@
 mod common;
 
 use axum::{body::Body, http::StatusCode};
-use common::{app, app_with_file, db, get, page, request, send, send_bytes};
+use common::{app, app_with_file, db, get, page, request, send, send_bytes, site_nav};
 use glovebox_shared::{
     db::DatabaseConnection,
     entities::incident::IncidentCategory,
@@ -21,7 +21,7 @@ const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self
     clippy::too_many_lines,
     reason = "one page's fixture, then a check per row"
 )]
-async fn home_lists_open_appointments_and_jobs_not_scheduled() {
+async fn open_work_lists_open_appointments_and_jobs_not_scheduled() {
     let db = db().await;
     let v = VehicleFixture::new().name("Golf GTI").insert_id(&db).await;
     let a = appointment::create(
@@ -107,10 +107,14 @@ async fn home_lists_open_appointments_and_jobs_not_scheduled() {
         .unwrap();
     }
 
-    let (status, body) = page(app(db, "live"), get("/")).await;
+    let (status, body) = page(app(db, "live"), get(&open_work_path(v))).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("Golf GTI"), "{body}");
+    assert!(body.contains("<h1>Golf GTI: Open work</h1>"), "{body}");
+    assert!(
+        body.contains("<title>Golf GTI: Open work - Glovebox</title>"),
+        "{body}"
+    );
     assert!(body.contains("60k service"), "{body}");
     assert!(body.contains("2026-12-01"), "{body}");
     assert!(
@@ -181,6 +185,18 @@ async fn home_lists_open_appointments_and_jobs_not_scheduled() {
     );
 }
 
+fn open_work_path(v: i32) -> String {
+    format!("/vehicles/{v}")
+}
+
+fn coming_up_path(v: i32) -> String {
+    format!("/vehicles/{v}/coming-up")
+}
+
+fn costs_path(v: i32) -> String {
+    format!("/vehicles/{v}/costs")
+}
+
 // A GTI on the seeded schedule at 64,000 miles, where the 60k spark plugs are
 // overdue.
 async fn gti_at_64k(db: &DatabaseConnection) -> i32 {
@@ -222,22 +238,28 @@ async fn gti(db: &DatabaseConnection, purchased: &str, mileage: i32) -> i32 {
 // bought 2024-11-23 has its 24-month air filter due 2026-11-23, ten days
 // after the test clock's 2026-11-13.
 #[tokio::test]
-async fn home_judges_what_is_due_by_the_page_clock() {
+async fn open_work_judges_what_is_due_by_the_page_clock() {
     let db = db().await;
-    gti(&db, "2024-11-23", 1_000).await;
+    let v = gti(&db, "2024-11-23", 1_000).await;
 
-    let (_, body) = page(app(db, "live"), get("/")).await;
+    let (_, body) = page(app(db, "live"), get(&open_work_path(v))).await;
 
     let block = waiting_block(&body);
     assert!(block.contains("Air Filter"), "{block}");
     assert!(block.contains("in 10 days"), "{block}");
 }
 
-// The part of the home page from the first waiting sheet up to Appointments.
-fn waiting_block(body: &str) -> &str {
-    let start = body.find("Maintenance due").expect("the waiting sheets");
-    let end = body.find("<h3>Appointments</h3>").expect("appointments");
-    &body[start..end]
+// The lists of an Open work page other than the to-dos: the panels before
+// the to-do panel, and the closing panel that names the lists with no row.
+fn waiting_block(body: &str) -> String {
+    let main = body.split_once("<main>").expect("the page's content").1;
+    let (lists, rest) = main
+        .split_once(r#"<section class="sheet" id="todos""#)
+        .expect("the to-do panel");
+    let closing = rest
+        .split_once(r#"<section class="sheet" aria-labelledby="nothing-title">"#)
+        .map_or("", |(_, panel)| panel);
+    format!("{lists}{closing}")
 }
 
 #[tokio::test]
@@ -245,7 +267,7 @@ fn waiting_block(body: &str) -> &str {
     clippy::too_many_lines,
     reason = "one page's fixture, then a check per row"
 )]
-async fn home_shows_what_is_waiting_before_the_appointments() {
+async fn open_work_shows_what_is_waiting_before_the_appointments() {
     let db = db().await;
     let v = gti_at_64k(&db).await;
     let plugs = waiting::waiting(&db, v, common::today())
@@ -295,11 +317,38 @@ async fn home_shows_what_is_waiting_before_the_appointments() {
     )
     .await
     .unwrap();
+    appointment::create(
+        &db,
+        v,
+        NewAppointment {
+            purpose: "Winter tires".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 
-    let (status, body) = page(app(db, "live"), get("/")).await;
+    let (status, body) = page(app(db, "live"), get(&open_work_path(v))).await;
 
     assert_eq!(status, StatusCode::OK);
     let block = waiting_block(&body);
+    let at = |id: &str| {
+        let marker = format!(r#"<section class="sheet" id="{id}""#);
+        body.find(&marker)
+            .unwrap_or_else(|| panic!("no panel with the id {id}: {body}"))
+    };
+    let order = [
+        "maintenance",
+        "jobs",
+        "recalls",
+        "incidents",
+        "appointments",
+    ]
+    .map(at);
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(at("appointments") < at("todos"), "{body}");
+    // Every list has a row, so no closing panel names an empty one.
+    assert!(!body.contains("Nothing waiting"), "{body}");
     assert!(!block.contains("<form"), "the waiting sheets only show");
     assert!(block.contains("Judged at 64,000 mi"), "{block}");
     assert!(block.contains("Spark Plugs"), "{block}");
@@ -355,25 +404,48 @@ async fn home_shows_what_is_waiting_before_the_appointments() {
 }
 
 #[tokio::test]
-async fn home_says_so_when_nothing_is_waiting() {
+async fn open_work_says_so_when_nothing_is_waiting() {
     let db = db().await;
-    VehicleFixture::new().name("Golf GTI").insert_id(&db).await;
+    let v = VehicleFixture::new().name("Golf GTI").insert_id(&db).await;
 
-    let (_, body) = page(app(db, "live"), get("/")).await;
+    let (_, body) = page(app(db, "live"), get(&open_work_path(v))).await;
 
     let block = waiting_block(&body);
-    for line in [
-        "No maintenance is due.",
-        "No jobs waiting for an appointment.",
-        "No open recalls.",
-        "No open incidents.",
+    // An empty list is a sentence in the one closing panel, under the id a
+    // link to the list names, and it is no panel of its own.
+    for entry in [
+        r#"<div id="maintenance"><span class="l">Maintenance due</span>No maintenance is due.<span class="l">Judged at about 0 mi (estimated)</span></div>"#,
+        r#"<div id="jobs"><span class="l">Jobs not scheduled</span>No jobs waiting for an appointment.</div>"#,
+        r#"<div id="recalls"><span class="l">Open recalls</span>No open recalls.</div>"#,
+        r#"<div id="incidents"><span class="l">Open incidents</span>No open incidents.</div>"#,
+        r#"<div id="appointments"><span class="l">Appointments</span>No open appointments.</div>"#,
     ] {
-        assert!(block.contains(line), "{line}: {block}");
+        assert!(block.contains(entry), "{entry}: {block}");
+    }
+    assert_eq!(
+        body.matches("<section class=\"sheet\"").count(),
+        2,
+        "{body}"
+    );
+    // The to-do panel shows with no to-do, because it holds the add form.
+    assert!(
+        body.contains(r#"<section class="sheet" id="todos""#) && body.contains("No open to-dos."),
+        "{body}"
+    );
+    for id in [
+        "maintenance",
+        "jobs",
+        "recalls",
+        "incidents",
+        "appointments",
+        "todos",
+    ] {
+        assert_eq!(body.matches(&format!(r#" id="{id}""#)).count(), 1, "{id}");
     }
 }
 
 #[tokio::test]
-async fn home_leaves_out_an_archived_car() {
+async fn the_garage_leaves_out_an_archived_car() {
     let db = db().await;
     VehicleFixture::new().name("Golf GTI").insert_id(&db).await;
     let sold = VehicleFixture::new().name("Old Jetta").insert_id(&db).await;
@@ -392,7 +464,7 @@ async fn home_leaves_out_an_archived_car() {
 }
 
 #[tokio::test]
-async fn home_says_how_many_due_items_are_already_on_an_appointment() {
+async fn open_work_says_how_many_due_items_are_already_on_an_appointment() {
     let db = db().await;
     let v = gti_at_64k(&db).await;
     let due = waiting::waiting(&db, v, common::today())
@@ -425,15 +497,14 @@ async fn home_says_how_many_due_items_are_already_on_an_appointment() {
         .unwrap();
     }
 
-    let (_, body) = page(app(db, "live"), get("/")).await;
+    let (_, body) = page(app(db, "live"), get(&open_work_path(v))).await;
 
     let block = waiting_block(&body);
     assert!(
-        block.contains(&format!("plus {} on an appointment", due.len())),
-        "{block}"
-    );
-    assert!(
-        block.contains("None waiting for an appointment."),
+        block.contains(&format!(
+            r#"<div id="maintenance"><span class="l">Maintenance due</span>None waiting for an appointment.<span class="l">plus {} on an appointment</span><span class="l">Judged at 64,000 mi</span></div>"#,
+            due.len()
+        )),
         "{block}"
     );
     assert!(!block.contains("No maintenance is due."), "{block}");
@@ -1457,7 +1528,7 @@ async fn a_shop_name_links_to_its_page_wherever_it_is_printed() {
     let (smith, golf, planning) = shop_fixture(&db).await;
     let link = format!(r#"<a href="/shops/{smith}">Smith Auto</a>"#);
     for path in [
-        "/".to_owned(),
+        open_work_path(golf),
         format!("/vehicles/{golf}/appointments/{planning}"),
         format!("/vehicles/{golf}/appointments/{planning}/print"),
     ] {
@@ -1634,7 +1705,8 @@ async fn a_service_page_lists_its_lines_totals_and_linked_work() {
     let shop_link = format!(r#"<a href="/shops/{smith}">Smith Auto</a>"#);
     for detail in [
         r#"<h1 id="service-title">Brakes &#38; glass</h1>"#.to_owned(),
-        r#"<a href="/">Garage</a>"#.to_owned(),
+        r#"<nav class="car" aria-label="Golf">"#.to_owned(),
+        format!(r#"<p><span class="l">Shop</span> {shop_link}</p>"#),
         format!(r#"<span class="l">Vehicle</span><a href="/vehicles/{golf}">Golf</a>"#),
         r#"<span class="l">Date</span>2026-10-01 to 2026-10-03"#.to_owned(),
         format!(r#"<span class="l">Shop</span>{shop_link}"#),
@@ -2006,27 +2078,32 @@ async fn vehicle_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
 }
 
 #[tokio::test]
-async fn a_vehicle_page_shows_its_facts_costs_and_recent_activity() {
+async fn a_cars_history_and_costs_show_its_facts_costs_and_recent_activity() {
     let db = db().await;
     let (_, golf, service) = vehicle_fixture(&db).await;
-    let (status, body) = page(app(db, "test"), get(&format!("/vehicles/{golf}"))).await;
+    let app = app(db, "test");
+    let (status, body) = page(app.clone(), get(&car_history_path(golf))).await;
+    let (costs_status, costs) = page(app, get(&costs_path(golf))).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(costs_status, StatusCode::OK);
     for detail in [
-        r#"<h1 id="vehicle-title">Steve&#39;s Golf</h1>"#.to_owned(),
-        "<p>2017 Volkswagen Golf GTI SE</p>".to_owned(),
-        r#"<a href="/">Garage</a>"#.to_owned(),
-        r#"<span class="l">VIN</span><span class="pn">3VW447AU9HM012345</span>"#.to_owned(),
-        r#"<span class="l">Plate</span><span class="pn">ABC 123</span>"#.to_owned(),
+        "<h1>Steve&#39;s Golf: History</h1>".to_owned(),
+        "<title>Steve&#39;s Golf: History - Glovebox</title>".to_owned(),
+        // The strip under the site header carries the facts a shop asks for.
+        r#"<nav class="car" aria-label="Steve&#39;s Golf">"#.to_owned(),
+        "<b>Steve&#39;s Golf</b> <span>2017 Volkswagen Golf GTI SE</span>".to_owned(),
+        r#"<span class="l">VIN </span><span class="pn">3VW447AU9HM012345</span>"#.to_owned(),
+        r#"<span class="l">Plate </span><span class="pn">ABC 123</span>"#.to_owned(),
         r#"<span class="l">Color</span>White"#.to_owned(),
         format!(r#"<span class="l">Purchased</span>{}"#, day_label(800)),
         r#"<span class="l">Purchased at</span>40,000 mi"#.to_owned(),
         format!(
-            r#"<span class="l">Odometer</span>61,000 mi on {}"#,
+            r#"<span class="l">Odometer </span>61,000 mi on {}"#,
             day_label(10)
         ),
         // The readings climb 1,000 miles in 90 days, and the last is ten
         // days old.
-        r#"<span class="l">Estimated today</span>about 61,111 mi (estimated)"#.to_owned(),
+        r#"<span class="l">Estimated today </span>about 61,111 mi"#.to_owned(),
         format!(
             r#"<span class="l">Warranty ends</span>72,000 mi or {}"#,
             day_label(900)
@@ -2035,8 +2112,12 @@ async fn a_vehicle_page_shows_its_facts_costs_and_recent_activity() {
     ] {
         assert!(body.contains(&detail), "missing {detail}: {body}");
     }
+    assert!(
+        costs.contains("<h1>Steve&#39;s Golf: Costs</h1>"),
+        "{costs}"
+    );
     assert_eq!(
-        section_rows(&body, "Costs"),
+        section_rows(&costs, "Cost summary"),
         [
             "Total spent $500.00".to_owned(),
             "Service invoices 1 service $500.00".to_owned(),
@@ -2060,13 +2141,14 @@ async fn a_vehicle_page_shows_its_facts_costs_and_recent_activity() {
     );
     for absent in ["<form", "<script", ">Garage</span>Archived", ">Sold<"] {
         assert!(!body.contains(absent), "{absent} is shown: {body}");
+        assert!(!costs.contains(absent), "{absent} is shown: {costs}");
     }
 }
 
 // A service with a blank description still has text to click, and a reading
 // with notes shows them where one without shows "No note".
 #[tokio::test]
-async fn a_vehicle_pages_activity_names_a_blank_service_and_shows_a_readings_notes() {
+async fn a_cars_history_names_a_blank_service_and_shows_a_readings_notes() {
     use glovebox_shared::{inputs::service_record::NewServiceRecord, services::service_record};
     let db = db().await;
     let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
@@ -2084,7 +2166,7 @@ async fn a_vehicle_pages_activity_names_a_blank_service_and_shows_a_readings_not
     };
     mileage::create(&db, v, entry).await.unwrap();
     log_reading(&db, v, 60_000, 60).await;
-    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+    let (_, body) = page(app(db, "test"), get(&car_history_path(v))).await;
     assert!(
         body.contains(&format!(
             r#"<a href="/vehicles/{v}/services/{}">Service on {}</a>"#,
@@ -2111,36 +2193,56 @@ async fn a_vehicle_pages_activity_names_a_blank_service_and_shows_a_readings_not
 }
 
 #[tokio::test]
-async fn a_vehicle_page_omits_its_empty_sections() {
+async fn a_car_with_no_records_has_a_bare_strip_and_no_panel_on_three_tabs() {
     let db = db().await;
     let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
-    let (status, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(
-        body.contains(r#"<h1 id="vehicle-title">Golf</h1>"#),
-        "{body}"
-    );
-    assert!(
-        body.contains(r#"<span class="l">Odometer</span><span class="empty">No reading</span>"#),
-        "{body}"
-    );
-    for absent in [
-        "<h2",
-        ">VIN<",
-        ">Plate<",
-        ">Color<",
-        ">Purchased<",
-        ">Purchased at<",
-        ">Estimated today<",
-        ">Warranty ends<",
-        ">Sold<",
+    let app = app(db, "test");
+    for (path, heading, sentence) in [
+        (
+            car_history_path(v),
+            "<h1>Golf: History</h1>",
+            "Printable service history",
+        ),
+        (
+            coming_up_path(v),
+            "<h1>Golf: Coming up</h1>",
+            r#"<p class="empty">No milestone, wear outlook or forecast for this vehicle yet.</p>"#,
+        ),
+        (
+            costs_path(v),
+            "<h1>Golf: Costs</h1>",
+            r#"<p class="empty">No services or parts are recorded for this vehicle.</p>"#,
+        ),
     ] {
-        assert!(!body.contains(absent), "{absent} is shown: {body}");
+        let (status, body) = page(app.clone(), get(&path)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(body.contains(heading), "{path}: {body}");
+        assert!(body.contains(sentence), "{path}: {body}");
+        // The strip names the car and prints no fact the car does not have.
+        assert!(
+            body.contains(r#"<p class="car-name"><b>Golf</b></p>"#),
+            "{path}: {body}"
+        );
+        for absent in [
+            "<h2",
+            r#"class="car-facts""#,
+            ">VIN <",
+            ">Plate <",
+            ">Odometer <",
+            ">Estimated today <",
+            ">Color<",
+            ">Purchased<",
+            ">Purchased at<",
+            ">Warranty ends<",
+            ">Sold<",
+        ] {
+            assert!(!body.contains(absent), "{path}: {absent} is shown: {body}");
+        }
     }
 }
 
 #[tokio::test]
-async fn an_archived_vehicles_page_says_so_with_its_sale() {
+async fn an_archived_cars_history_says_so_with_its_sale() {
     use glovebox_shared::{inputs::vehicle::VehicleSale, services::vehicle};
     let db = db().await;
     let (_, golf, _) = vehicle_fixture(&db).await;
@@ -2150,14 +2252,15 @@ async fn an_archived_vehicles_page_says_so_with_its_sale() {
         ..Default::default()
     };
     vehicle::archive(&db, golf, sale).await.unwrap();
-    let (status, body) = page(app(db, "test"), get(&format!("/vehicles/{golf}"))).await;
+    let app = app(db, "test");
+    let (status, body) = page(app.clone(), get(&car_history_path(golf))).await;
     assert_eq!(status, StatusCode::OK);
     for detail in [
         r#"<span class="l">Garage</span>Archived"#.to_owned(),
         format!(r#"<span class="l">Sold</span>{}"#, day_label(5)),
         r#"<span class="l">Sold at</span>61,050 mi"#.to_owned(),
         format!(
-            r#"<span class="l">Odometer</span>61,000 mi on {}"#,
+            r#"<span class="l">Odometer </span>61,000 mi on {}"#,
             day_label(10)
         ),
     ] {
@@ -2166,18 +2269,155 @@ async fn an_archived_vehicles_page_says_so_with_its_sale() {
     // A sold car's mileage is not projected.
     assert!(!body.contains("Estimated today"), "{body}");
     assert_eq!(section_rows(&body, "Recent activity").len(), 4);
+    // Nothing is judged for a sold car, so its strip links only the tabs
+    // that read its records back, and the site header leaves it out.
+    assert_eq!(
+        strip_tabs(&body),
+        [
+            (
+                format!("/vehicles/{golf}/history"),
+                "History".to_owned(),
+                true
+            ),
+            (format!("/vehicles/{golf}/parts"), "Parts".to_owned(), false),
+            (format!("/vehicles/{golf}/costs"), "Costs".to_owned(), false),
+        ]
+    );
+    assert!(!site_nav(&body).contains("Steve&#39;s Golf"), "{body}");
+    for path in [open_work_path(golf), coming_up_path(golf)] {
+        let (res, _) = send(app.clone(), get(&path)).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(
+            res.headers()["location"],
+            car_history_path(golf).as_str(),
+            "{path}"
+        );
+    }
+    for path in [format!("/vehicles/{golf}/parts"), costs_path(golf)] {
+        let (status, body) = page(app.clone(), get(&path)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(strip_tabs(&body).len(), 3, "{path}: {body}");
+    }
 }
 
+// The tabs a page's car strip links, each as its path, its label and whether
+// it is marked as the current page.
+fn strip_tabs(body: &str) -> Vec<(String, String, bool)> {
+    let tabs = body
+        .split_once(r#"<ul class="tabs">"#)
+        .unwrap_or_else(|| panic!("no car strip: {body}"))
+        .1;
+    let tabs = tabs.split_once("</ul>").expect("the end of the tabs").0;
+    tabs.split("<li><a href=\"")
+        .skip(1)
+        .map(|link| {
+            let (href, rest) = link.split_once('"').expect("the link's path");
+            let (attributes, rest) = rest.split_once('>').expect("the link's text");
+            let label = rest.split_once("</a>").expect("the link's end").0;
+            (
+                href.to_owned(),
+                label.to_owned(),
+                attributes.contains(r#"aria-current="page""#),
+            )
+        })
+        .collect()
+}
+
+// The five tabs of vehicle `v`, with `current` marked.
+fn five_tabs(v: i32, current: Option<&str>) -> Vec<(String, String, bool)> {
+    [
+        (open_work_path(v), "Open work"),
+        (coming_up_path(v), "Coming up"),
+        (car_history_path(v), "History"),
+        (format!("/vehicles/{v}/parts"), "Parts"),
+        (costs_path(v), "Costs"),
+    ]
+    .into_iter()
+    .map(|(path, label)| (path, label.to_owned(), current == Some(label)))
+    .collect()
+}
+
+// Each tab prints its own sections and none of another tab's. The demo's
+// first car has a row for every section.
 #[tokio::test]
-async fn a_missing_vehicle_is_the_not_found_page() {
+async fn each_tab_prints_its_sections_and_not_the_others() {
     let db = db().await;
-    let (status, body) = page(app(db, "test"), get("/vehicles/999")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(body.contains("Page not found"), "{body}");
+    glovebox_shared::seed::demo(&db, common::today())
+        .await
+        .unwrap();
+    let app = app(db, "test");
+    let tabs = [
+        (
+            open_work_path(1),
+            vec![
+                "maintenance-title",
+                "jobs-title",
+                "recalls-title",
+                "incidents-title",
+                "appointments-title",
+                "todos-title",
+            ],
+        ),
+        (
+            coming_up_path(1),
+            vec!["coming-milestone", "coming-wear", "coming-forecast"],
+        ),
+        (
+            car_history_path(1),
+            vec![
+                "history-activity",
+                "history-appointments",
+                "history-milestones",
+                "history-wear",
+                "history-schedule-changes",
+            ],
+        ),
+        ("/vehicles/1/parts".to_owned(), vec!["parts-title"]),
+        (costs_path(1), vec!["costs-summary"]),
+    ];
+    for (path, own) in &tabs {
+        let (status, body) = page(app.clone(), get(path)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let headings: Vec<&str> = body
+            .split("<h2 id=\"")
+            .skip(1)
+            .chain(body.split("<h1 id=\"").skip(1))
+            .map(|rest| rest.split(&['"']).next().unwrap_or_default())
+            .collect();
+        for id in own {
+            assert!(headings.contains(id), "{path} has no {id}: {headings:?}");
+        }
+        for (other, theirs) in &tabs {
+            for id in theirs.iter().filter(|_| other != path) {
+                assert!(!headings.contains(id), "{path} shows {id} of {other}");
+            }
+        }
+    }
 }
 
 #[tokio::test]
-async fn the_home_service_job_and_appointment_pages_link_to_the_vehicle_page() {
+async fn every_page_of_a_missing_vehicle_is_the_not_found_page() {
+    let db = db().await;
+    let app = app(db, "test");
+    for path in [
+        "/vehicles/999",
+        "/vehicles/999/coming-up",
+        "/vehicles/999/history",
+        "/vehicles/999/history/print",
+        "/vehicles/999/parts",
+        "/vehicles/999/costs",
+    ] {
+        let (status, body) = page(app.clone(), get(path)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(body.contains("Page not found"), "{path}: {body}");
+        assert!(!body.contains(r#"<nav class="car""#), "{path}: {body}");
+    }
+}
+
+// A tab's own page marks that tab current and is headed by the car and the
+// tab, and a page of the car that is no tab marks none.
+#[tokio::test]
+async fn a_tabs_page_marks_itself_current_and_no_other_page_marks_a_tab() {
     let db = db().await;
     let (_, golf, service, brakes, _) = service_fixture(&db).await;
     let planned = appointment::create(
@@ -2191,11 +2431,144 @@ async fn the_home_service_job_and_appointment_pages_link_to_the_vehicle_page() {
     .await
     .unwrap()
     .id;
-    let (_, home) = page(app(db.clone(), "test"), get("/")).await;
+    log_reading(&db, golf, 62_000, 0).await;
+    let app = app(db, "test");
+    for (path, current) in [
+        (open_work_path(golf), Some("Open work")),
+        (coming_up_path(golf), Some("Coming up")),
+        (car_history_path(golf), Some("History")),
+        (format!("/vehicles/{golf}/parts"), Some("Parts")),
+        (costs_path(golf), Some("Costs")),
+        (history_print_path(golf), None),
+        (service_path(golf, service), None),
+        (format!("/vehicles/{golf}/jobs/{brakes}"), None),
+        (format!("/vehicles/{golf}/appointments/{planned}"), None),
+        (
+            format!("/vehicles/{golf}/appointments/{planned}/print"),
+            None,
+        ),
+        (format!("/vehicles/{golf}/milestones/60000"), None),
+    ] {
+        let (status, body) = page(app.clone(), get(&path)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(strip_tabs(&body), five_tabs(golf, current), "{path}");
+        assert!(
+            body.contains(r#"<nav class="car" aria-label="Golf">"#),
+            "{path}: {body}"
+        );
+        if let Some(tab) = current {
+            assert!(
+                body.contains(&format!("<title>Golf: {tab} - Glovebox</title>")),
+                "{path}: {body}"
+            );
+            assert!(
+                body.contains(&format!(">Golf: {tab}</h1>")),
+                "{path}: {body}"
+            );
+        }
+    }
+    // A page that prints leaves the strip off the paper with the header.
+    let (_, sheet) = page(app, get(&history_print_path(golf))).await;
     assert!(
-        home.contains(&format!(r#"<h2><a href="/vehicles/{golf}">Golf</a></h2>"#)),
-        "{home}"
+        sheet.contains("body:has(.ws) :is(.chrome, .hint, .car), .noprint { display: none; }"),
+        "{sheet}"
     );
+}
+
+// The site header names every car that is not archived, in the order the
+// vehicle list gives, on a page of either car and on the pages of none.
+#[tokio::test]
+async fn the_site_header_links_every_car_that_is_not_archived() {
+    let db = db().await;
+    let golf = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let wagon = VehicleFixture::new().name("Alltrack").insert_id(&db).await;
+    let sold = VehicleFixture::new().name("Old Jetta").insert_id(&db).await;
+    glovebox_shared::services::vehicle::archive(
+        &db,
+        sold,
+        glovebox_shared::inputs::vehicle::VehicleSale::default(),
+    )
+    .await
+    .unwrap();
+    let names: Vec<String> = glovebox_shared::services::vehicle::list(&db, false)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|v| format!(r#"<a href="/vehicles/{}">{}</a>"#, v.id, v.name))
+        .collect();
+    let app = app(db, "test");
+    let expected = format!(
+        r#"<a href="/">Garage</a> {} <a href="/shops">Shops</a>"#,
+        names.join(" ")
+    );
+    for path in [
+        "/".to_owned(),
+        "/shops".to_owned(),
+        "/nowhere".to_owned(),
+        open_work_path(golf),
+        costs_path(wagon),
+        car_history_path(sold),
+    ] {
+        let (_, body) = page(app.clone(), get(&path)).await;
+        assert_eq!(site_nav(&body), expected, "{path}");
+    }
+    assert!(expected.contains("Golf") && expected.contains("Alltrack"));
+    assert!(!expected.contains("Old Jetta"), "{expected}");
+}
+
+// The Garage page lists the cars and nothing of their records.
+#[tokio::test]
+async fn the_garage_lists_each_car_and_says_so_when_there_is_none() {
+    let (status, empty) = page(app(db().await, "test"), get("/")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(empty.contains("<h1>Garage</h1>"), "{empty}");
+    assert!(empty.contains("<p>No vehicles yet.</p>"), "{empty}");
+    assert!(!empty.contains("<h2"), "{empty}");
+
+    let db = db().await;
+    let v = gti_at_64k(&db).await;
+    planned_job(&db, v, "Brakes", Some(65_000)).await;
+    let (_, body) = page(app(db, "test"), get("/")).await;
+    assert!(
+        body.contains("<title>Garage - Glovebox</title>") && body.contains("<h1>Garage</h1>"),
+        "{body}"
+    );
+    assert_eq!(body.matches("<h1").count(), 1, "{body}");
+    assert_eq!(section_rows(&body, "Vehicles"), ["Golf GTI"]);
+    assert!(
+        body.contains(&format!(
+            r#"<span class="key at-key"><a href="/vehicles/{v}">Golf GTI</a></span>"#
+        )),
+        "{body}"
+    );
+    for absent in [
+        "No vehicles yet.",
+        "Maintenance due",
+        "Spark Plugs",
+        "Brakes",
+        "$650.00",
+        "<form",
+        r#"<nav class="car""#,
+    ] {
+        assert!(!body.contains(absent), "{absent} is shown: {body}");
+    }
+}
+
+#[tokio::test]
+async fn the_service_job_and_appointment_pages_link_to_the_cars_open_work() {
+    let db = db().await;
+    let (_, golf, service, brakes, _) = service_fixture(&db).await;
+    let planned = appointment::create(
+        &db,
+        golf,
+        NewAppointment {
+            purpose: "Winter tires".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .id;
     let labeled = format!(r#"<span class="l">Vehicle</span><a href="/vehicles/{golf}">Golf</a>"#);
     for path in [
         service_path(golf, service),
@@ -2265,15 +2638,19 @@ async fn history_fixture(db: &DatabaseConnection) -> (i32, i32, i32, i32) {
     (smith, golf, brakes, filter)
 }
 
-fn history_path(v: i32) -> String {
+fn car_history_path(v: i32) -> String {
     format!("/vehicles/{v}/history")
 }
 
+fn history_print_path(v: i32) -> String {
+    format!("/vehicles/{v}/history/print")
+}
+
 #[tokio::test]
-async fn a_history_page_lists_every_service_oldest_first_and_the_parts_on_the_car() {
+async fn a_printable_history_lists_every_service_oldest_first_and_the_parts_on_the_car() {
     let db = db().await;
     let (smith, golf, brakes, filter) = history_fixture(&db).await;
-    let (status, body) = page(app(db, "test"), get(&history_path(golf))).await;
+    let (status, body) = page(app(db, "test"), get(&history_print_path(golf))).await;
     assert_eq!(status, StatusCode::OK);
     for detail in [
         "<h1>Service history</h1>".to_owned(),
@@ -2320,36 +2697,46 @@ async fn a_history_page_lists_every_service_oldest_first_and_the_parts_on_the_ca
     }
 }
 
-// The links that leave the history sit in the strip that paper leaves out.
+// The links that leave the printable history sit in the car's strip and the
+// site header, which paper leaves out.
 #[tokio::test]
-async fn a_vehicle_page_links_to_its_history_and_the_history_links_back_on_screen_only() {
+async fn a_cars_history_links_to_the_printable_one_which_links_back_on_screen_only() {
     let db = db().await;
     let (_, golf, _, _) = history_fixture(&db).await;
-    let (_, vehicle) = page(app(db.clone(), "test"), get(&format!("/vehicles/{golf}"))).await;
+    let (_, tab) = page(app(db.clone(), "test"), get(&car_history_path(golf))).await;
     assert!(
-        vehicle.contains(&format!(
-            r#"<a href="/vehicles/{golf}/history">Service history</a>"#
+        tab.contains(&format!(
+            r#"<p><a href="/vehicles/{golf}/history/print">Printable service history</a></p>"#
         )),
-        "{vehicle}"
+        "{tab}"
     );
-    let (_, body) = page(app(db, "test"), get(&history_path(golf))).await;
-    let (strip, sheet) = body.split_once(r#"<article class="ws page">"#).unwrap();
-    let strip = strip.split_once(r#"<div class="noprint page">"#).unwrap().1;
-    for link in [
-        r#"<a href="/">Garage</a>"#.to_owned(),
-        format!(r#"<a href="/vehicles/{golf}">Steve&#39;s Golf</a>"#),
-    ] {
-        assert!(strip.contains(&link), "missing {link}: {strip}");
-    }
-    assert!(strip.contains("use the browser's print command"), "{strip}");
+    let (_, body) = page(app(db, "test"), get(&history_print_path(golf))).await;
+    let (screen, sheet) = body.split_once(r#"<article class="ws page">"#).unwrap();
+    assert!(
+        site_nav(screen).contains(r#"<a href="/">Garage</a>"#),
+        "{screen}"
+    );
+    assert!(
+        strip_tabs(screen).contains(&(open_work_path(golf), "Open work".to_owned(), false)),
+        "{screen}"
+    );
+    let hint = screen
+        .split_once(r#"<div class="noprint page">"#)
+        .unwrap()
+        .1;
+    assert!(hint.contains("use the browser's print command"), "{hint}");
     assert!(!sheet.contains("Steve&#39;s Golf"), "{sheet}");
+    assert!(
+        !sheet.contains(&format!(r#"href="/vehicles/{golf}""#)),
+        "{sheet}"
+    );
 }
 
 #[tokio::test]
-async fn a_history_page_omits_its_empty_sections() {
+async fn a_printable_history_omits_its_empty_sections() {
     let db = db().await;
     let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
-    let (status, body) = page(app(db, "test"), get(&history_path(v))).await;
+    let (status, body) = page(app(db, "test"), get(&history_print_path(v))).await;
     assert_eq!(status, StatusCode::OK);
     for detail in [
         r#"<p class="ws-car">Golf</p>"#,
@@ -2367,14 +2754,6 @@ async fn a_history_page_omits_its_empty_sections() {
     ] {
         assert!(!body.contains(absent), "{absent} is shown: {body}");
     }
-}
-
-#[tokio::test]
-async fn a_missing_vehicles_history_is_the_not_found_page() {
-    let db = db().await;
-    let (status, body) = page(app(db, "test"), get(&history_path(999))).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(body.contains("Page not found"), "{body}");
 }
 
 // A self-performed service on `vehicle`, `days_ago` days before the page's
@@ -2410,8 +2789,10 @@ async fn planned_job(db: &DatabaseConnection, vehicle: i32, title: &str, cents: 
     work_item::create(db, vehicle, job).await.unwrap();
 }
 
+// The forecast is on Coming up, and every service is on History, which
+// lists the latest 20 records.
 #[tokio::test]
-async fn home_shows_each_cars_budget_and_latest_activity() {
+async fn coming_up_shows_a_cars_forecast_and_history_its_services() {
     let db = db().await;
     let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
     planned_job(&db, v, "Brakes", Some(65_000)).await;
@@ -2426,45 +2807,43 @@ async fn home_shows_each_cars_budget_and_latest_activity() {
         latest.push((plain_service(&db, v, days_ago, text).await, text));
     }
 
-    let (status, body) = page(app(db, "test"), get("/")).await;
+    let app = app(db, "test");
+    let (status, body) = page(app.clone(), get(&coming_up_path(v))).await;
+    let (_, history) = page(app.clone(), get(&car_history_path(v))).await;
+    let (_, open_work) = page(app, get(&open_work_path(v))).await;
 
     assert_eq!(status, StatusCode::OK);
     for detail in [
-        "<h3>Budget and latest activity</h3>".to_owned(),
-        format!(r#"<a class="aside" href="/vehicles/{v}">All costs and activity</a>"#),
-        r#"<span class="l">Next 12 months</span><span class="price">At least $650.00</span>"#
-            .to_owned(),
-        r#"<span class="l">Scheduled maintenance</span><span class="price">$0.00</span>"#
-            .to_owned(),
-        r#"<span class="l">Planned work</span><span class="price">$650.00</span>"#.to_owned(),
-        r#"<span class="l">Not in the total</span>1 item has no estimate"#.to_owned(),
-        day_label(20),
+        r#"<h2 id="coming-forecast">12-month forecast</h2>"#,
+        r#"<span class="l">Next 12 months</span><span class="price">At least $650.00</span>"#,
+        r#"<span class="l">Scheduled maintenance</span><span class="price">$0.00</span>"#,
+        r#"<span class="l">Planned work</span><span class="price">$650.00</span>"#,
+        r#"<span class="l">Not in the total</span>1 item has no estimate"#,
     ] {
-        assert!(body.contains(&detail), "missing {detail}: {body}");
+        assert!(body.contains(detail), "missing {detail}: {body}");
     }
+    assert!(history.contains(&day_label(20)), "{history}");
+    latest.push((oldest, "Oldest service"));
     for (id, text) in latest {
         let link = format!(r#"<a href="/vehicles/{v}/services/{id}">{text}</a>"#);
-        assert!(body.contains(&link), "missing {link}: {body}");
+        assert!(history.contains(&link), "missing {link}: {history}");
+        // A service is on History alone.
+        assert!(!body.contains(text), "{text}: {body}");
+        assert!(!open_work.contains(text), "{text}: {open_work}");
     }
-    // Only the three latest records are listed.
-    assert!(!body.contains("Oldest service"), "{body}");
-    assert!(!body.contains(&format!("/services/{oldest}\"")), "{body}");
-    // The panel comes after the waiting lists and before the appointments.
-    let at = |text: &str| {
-        body.find(text)
-            .unwrap_or_else(|| panic!("no {text}: {body}"))
-    };
-    assert!(at("<h3>Open incidents</h3>") < at("<h3>Budget and latest activity</h3>"));
-    assert!(at("<h3>Budget and latest activity</h3>") < at("<h3>Appointments</h3>"));
+    // The forecast is on Coming up alone.
+    for other in [&history, &open_work] {
+        assert!(!other.contains("Next 12 months"), "{other}");
+    }
 }
 
 #[tokio::test]
-async fn home_prints_an_exact_budget_when_every_item_has_an_estimate() {
+async fn coming_up_prints_an_exact_budget_when_every_item_has_an_estimate() {
     let db = db().await;
     let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
     planned_job(&db, v, "Brakes", Some(123_456)).await;
 
-    let (_, body) = page(app(db, "test"), get("/")).await;
+    let (_, body) = page(app(db, "test"), get(&coming_up_path(v))).await;
 
     assert!(
         body.contains(
@@ -2472,31 +2851,27 @@ async fn home_prints_an_exact_budget_when_every_item_has_an_estimate() {
         ),
         "{body}"
     );
-    for absent in ["At least", "Not in the total", ">Record<"] {
+    for absent in ["At least", "Not in the total"] {
         assert!(!body.contains(absent), "{absent} is shown: {body}");
     }
 }
 
 #[tokio::test]
-async fn home_shows_no_budget_or_activity_for_a_car_with_neither() {
+async fn coming_up_shows_no_forecast_for_a_car_with_nothing_to_forecast() {
     let db = db().await;
-    VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
 
-    let (status, body) = page(app(db, "test"), get("/")).await;
+    let (status, body) = page(app(db, "test"), get(&coming_up_path(v))).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("Golf"), "{body}");
-    for absent in [
-        "Budget and latest activity",
-        "Next 12 months",
-        "All costs and activity",
-    ] {
+    assert!(body.contains("<h1>Golf: Coming up</h1>"), "{body}");
+    for absent in ["12-month forecast", "Next 12 months"] {
         assert!(!body.contains(absent), "{absent} is shown: {body}");
     }
 }
 
 #[tokio::test]
-async fn home_lists_no_budget_or_activity_of_an_archived_car() {
+async fn the_garage_lists_no_record_of_an_archived_car() {
     let db = db().await;
     let sold = VehicleFixture::new().name("Old Jetta").insert_id(&db).await;
     plain_service(&db, sold, 30, "Jetta oil change").await;
@@ -2514,7 +2889,7 @@ async fn home_lists_no_budget_or_activity_of_an_archived_car() {
     for absent in [
         "Old Jetta",
         "Jetta oil change",
-        "Budget and latest activity",
+        "12-month forecast",
         "$45.00",
     ] {
         assert!(!body.contains(absent), "{absent} is shown: {body}");
@@ -2522,7 +2897,7 @@ async fn home_lists_no_budget_or_activity_of_an_archived_car() {
 }
 
 #[tokio::test]
-async fn home_names_the_next_milestone_and_what_was_done_recently() {
+async fn coming_up_names_the_next_milestone_and_what_was_done_recently() {
     use glovebox_shared::{
         entities::service_record::Performer,
         inputs::{schedule::NewScheduleItem, service_record::NewServiceRecord},
@@ -2563,12 +2938,14 @@ async fn home_names_the_next_milestone_and_what_was_done_recently() {
     .await
     .unwrap();
 
-    let (status, body) = page(app(db, "test"), get("/")).await;
+    let app = app(db, "test");
+    let (status, body) = page(app.clone(), get(&coming_up_path(v))).await;
+    let (_, open_work) = page(app, get(&open_work_path(v))).await;
 
     assert_eq!(status, StatusCode::OK);
     let done_on = format!("60,500 mi on {}", day_label(10));
     for detail in [
-        "<h3>70k service</h3>",
+        r#"<h2 id="coming-milestone">70k service</h2>"#,
         "Milestone at 70,000 mi",
         r#"<span class="key">Wheel alignment</span>"#,
         r#"<span class="pill pill--plain">By the mark</span>"#,
@@ -2584,26 +2961,25 @@ async fn home_names_the_next_milestone_and_what_was_done_recently() {
         body.find(text)
             .unwrap_or_else(|| panic!("no {text}: {body}"))
     };
-    // The item due comes before the one done recently, and the panel sits
-    // after the waiting lists and before the budget.
+    // The item due comes before the one done recently, and the milestone
+    // is on Coming up alone.
     assert!(at("Wheel alignment</span>") < at("Done recently"));
-    assert!(at("<h3>Open incidents</h3>") < at("<h3>70k service"));
-    assert!(at("<h3>70k service") < at("<h3>Budget and latest activity</h3>"));
+    assert!(!open_work.contains("Milestone at"), "{open_work}");
     assert!(!body.contains("What was done at this mark"), "{body}");
 }
 
 #[tokio::test]
-async fn home_shows_no_milestone_for_a_car_with_no_schedule() {
+async fn coming_up_shows_no_milestone_for_a_car_with_no_schedule() {
     let db = db().await;
-    VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
 
-    let (_, body) = page(app(db, "test"), get("/")).await;
+    let (_, body) = page(app(db, "test"), get(&coming_up_path(v))).await;
 
     assert!(!body.contains("Milestone at"), "{body}");
 }
 
 #[tokio::test]
-async fn a_recall_found_under_a_model_line_says_so_on_the_home_and_service_pages() {
+async fn a_recall_found_under_a_model_line_says_so_on_the_open_work_and_service_pages() {
     use glovebox_shared::{
         entities::service_record::Performer, inputs::service_record::NewServiceRecord,
         services::service_record, test_support::seed_recall_under,
@@ -2629,14 +3005,14 @@ async fn a_recall_found_under_a_model_line_says_so_on_the_home_and_service_pages
     .id;
     let note = r#"<span class="memo"><span class="line">Listed for the Golf line, so it may not apply to this car.</span></span>"#;
 
-    let (_, home) = page(app(db.clone(), "test"), get("/")).await;
+    let (_, home) = page(app(db.clone(), "test"), get(&open_work_path(v))).await;
     let (_, sheet) = page(
         app(db, "test"),
         get(&format!("/vehicles/{v}/services/{service}")),
     )
     .await;
 
-    // The open recall on the home page, and the performed one on its service.
+    // The open recall on Open work, and the performed one on its service.
     assert_eq!(home.matches(note).count(), 1, "{home}");
     assert!(sheet.contains(note), "{sheet}");
 }
@@ -2661,7 +3037,7 @@ fn wear_reading(
 }
 
 #[tokio::test]
-async fn home_shows_each_wear_series_with_its_projection_or_its_note() {
+async fn coming_up_shows_each_wear_series_with_its_projection_or_its_note() {
     use glovebox_shared::{
         entities::wear_reading::{Axle, WearComponent},
         inputs::wear::NewWearReading,
@@ -2693,12 +3069,14 @@ async fn home_shows_each_wear_series_with_its_projection_or_its_note() {
         wear::create(&db, v, reading).await.unwrap();
     }
 
-    let (status, body) = page(app(db, "test"), get("/")).await;
+    let app = app(db, "test");
+    let (status, body) = page(app.clone(), get(&coming_up_path(v))).await;
+    let (_, open_work) = page(app, get(&open_work_path(v))).await;
 
     assert_eq!(status, StatusCode::OK);
     let latest = format!("5 mm on {}", day_label(10));
     for detail in [
-        "<h3>Brake and tire wear</h3>",
+        r#"<h2 id="coming-wear">Brake and tire wear</h2>"#,
         r#"<span class="key">Front brake pads</span>"#,
         r#"<span class="pill pill--todo">Due soon</span>"#,
         latest.as_str(),
@@ -2713,7 +3091,7 @@ async fn home_shows_each_wear_series_with_its_projection_or_its_note() {
         assert!(body.contains(detail), "missing {detail}: {body}");
     }
     let panel = body
-        .split("<h3>Brake and tire wear</h3>")
+        .split("Brake and tire wear</h2>")
         .nth(1)
         .and_then(|rest| rest.split("</section>").next())
         .unwrap_or_default();
@@ -2722,11 +3100,10 @@ async fn home_shows_each_wear_series_with_its_projection_or_its_note() {
         body.find(text)
             .unwrap_or_else(|| panic!("no {text}: {body}"))
     };
-    // The series due soon comes first, and the panel sits after the waiting
-    // lists and before the budget.
+    // The series due soon comes first, and the outlook is on Coming up
+    // alone.
     assert!(at("Front brake pads") < at("Front brake rotors"));
-    assert!(at("<h3>Open incidents</h3>") < at("<h3>Brake and tire wear</h3>"));
-    assert!(at("<h3>Brake and tire wear</h3>") < at("<h3>Budget and latest activity</h3>"));
+    assert!(!open_work.contains("Brake and tire wear"), "{open_work}");
 }
 
 #[tokio::test]
@@ -2734,7 +3111,7 @@ async fn home_shows_each_wear_series_with_its_projection_or_its_note() {
     clippy::too_many_lines,
     reason = "one service's readings, then both pages that list them"
 )]
-async fn a_vehicle_page_lists_its_wear_readings_and_a_service_page_its_own() {
+async fn a_cars_history_lists_its_wear_readings_and_a_service_page_its_own() {
     use glovebox_shared::{
         entities::{
             service_record::Performer,
@@ -2799,7 +3176,7 @@ async fn a_vehicle_page_lists_its_wear_readings_and_a_service_page_its_own() {
 
     let app = app(db, "test");
 
-    let (status, body) = page(app.clone(), get(&format!("/vehicles/{v}"))).await;
+    let (status, body) = page(app.clone(), get(&car_history_path(v))).await;
     let (service_status, service_page) =
         page(app, get(&format!("/vehicles/{v}/services/{service}"))).await;
 
@@ -2850,18 +3227,18 @@ async fn a_car_with_no_wear_readings_shows_no_wear_on_either_page() {
     log_reading(&db, v, 60_000, 10).await;
     let app = app(db, "test");
 
-    let (_, home) = page(app.clone(), get("/")).await;
-    let (_, vehicle) = page(app, get(&format!("/vehicles/{v}"))).await;
+    let (_, coming_up) = page(app.clone(), get(&coming_up_path(v))).await;
+    let (_, history) = page(app, get(&car_history_path(v))).await;
 
-    assert!(!home.contains("Brake and tire wear"), "{home}");
-    assert!(!vehicle.contains("Wear readings"), "{vehicle}");
+    assert!(!coming_up.contains("Brake and tire wear"), "{coming_up}");
+    assert!(!history.contains("Wear readings"), "{history}");
 }
 
 // An open, a hand-closed and two cancelled appointments are each linked to
 // their page with a phase pill, newest first. Each cancelled one was called
 // off before any planned date, so it shows the day it was cancelled.
 #[tokio::test]
-async fn a_vehicle_page_lists_every_appointment_whatever_its_status() {
+async fn a_cars_history_lists_every_appointment_whatever_its_status() {
     use glovebox_shared::inputs::appointment::{StatusChange, UpdateAppointment};
     let db = db().await;
     let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
@@ -2912,7 +3289,7 @@ async fn a_vehicle_page_lists_every_appointment_whatever_its_status() {
     }
     let app = app(db, "test");
 
-    let (status, body) = page(app.clone(), get(&format!("/vehicles/{v}"))).await;
+    let (status, body) = page(app.clone(), get(&car_history_path(v))).await;
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -2953,23 +3330,15 @@ async fn a_vehicle_page_lists_every_appointment_whatever_its_status() {
         "{shop_page}"
     );
     assert!(!shop_page.contains("Cancelled 2026-11-05"), "{shop_page}");
-    // The home page still lists only the open appointment.
-    let (_, home) = page(app, get("/")).await;
-    assert!(home.contains("Winter tires"), "{home}");
-    for put_away in ["Spring service", "Window tint", "Roof rack"] {
-        assert!(!home.contains(put_away), "{put_away}: {home}");
-    }
-}
-
-#[tokio::test]
-async fn a_vehicle_page_links_to_its_parts_page() {
-    let db = db().await;
-    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
-    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
-    let strip = format!(
-        r#"<a href="/vehicles/{v}/history">Service history</a> <span class="l">·</span> <a href="/vehicles/{v}/parts">Parts</a>"#
+    // Open work lists only the open appointment.
+    let (_, open_work) = page(app, get(&open_work_path(v))).await;
+    assert_eq!(
+        section_rows(&open_work, "Appointments"),
+        ["Winter tires Booked 2026-11-20 Demo Auto Works 0 0 0"]
     );
-    assert!(body.contains(&strip), "{body}");
+    for put_away in ["Spring service", "Window tint", "Roof rack"] {
+        assert!(!open_work.contains(put_away), "{put_away}: {open_work}");
+    }
 }
 
 // The fixture records one part of each status: a purchased part with its
@@ -3081,13 +3450,14 @@ async fn a_parts_page_groups_every_part_by_status() {
 
     assert_eq!(status, StatusCode::OK);
     assert!(
-        body.contains(r#"<h1 id="parts-title">Parts of Golf</h1>"#),
+        body.contains(r#"<h1 id="parts-title">Golf: Parts</h1>"#),
         "{body}"
     );
-    let crumbs = format!(
-        r#"<a href="/">Garage</a> <span class="l">·</span> <a href="/vehicles/{v}">Golf</a>"#
+    assert!(
+        body.contains("<title>Golf: Parts - Glovebox</title>"),
+        "{body}"
     );
-    assert!(body.contains(&crumbs), "{body}");
+    assert_eq!(strip_tabs(&body), five_tabs(v, Some("Parts")));
     assert!(body.contains(r#"<span class="l">Parts</span>4"#), "{body}");
     assert!(
         body.contains(
@@ -3301,14 +3671,14 @@ async fn a_passed_milestones_page_reads_each_item_back() {
 }
 
 #[tokio::test]
-async fn a_vehicle_page_links_each_passed_milestone_newest_first() {
+async fn a_cars_history_links_each_passed_milestone_newest_first() {
     let db = db().await;
     let (v, _) = milestone_fixture(&db).await;
 
-    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+    let (_, body) = page(app(db, "test"), get(&car_history_path(v))).await;
 
     assert!(
-        body.contains(r#"<h2 id="vehicle-milestones">Milestones</h2>"#),
+        body.contains(r#"<h2 id="history-milestones">Milestones</h2>"#),
         "{body}"
     );
     let link = |mark: i32| {
@@ -3324,19 +3694,19 @@ async fn a_vehicle_page_links_each_passed_milestone_newest_first() {
     assert!(!body.contains("/milestones/80000"), "{body}");
     assert!(!body.contains("/milestones/20000"), "{body}");
     assert!(
-        body.contains(r#"<h2 id="vehicle-milestones">Milestones</h2></div>"#),
+        body.contains(r#"<h2 id="history-milestones">Milestones</h2></div>"#),
         "the head shows no count: {body}"
     );
     assert!(body.find(&link(70_000)) < body.find(&link(60_000)));
 }
 
 #[tokio::test]
-async fn a_vehicle_page_lists_no_milestone_below_the_first_mark() {
+async fn a_cars_history_lists_no_milestone_below_the_first_mark() {
     let db = db().await;
     let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
     log_reading(&db, v, 9_000, 0).await;
 
-    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+    let (_, body) = page(app(db, "test"), get(&car_history_path(v))).await;
 
     assert!(!body.contains("Milestones"), "{body}");
 }
@@ -3344,7 +3714,7 @@ async fn a_vehicle_page_lists_no_milestone_below_the_first_mark() {
 // A car bought at 126,000 mi on no recorded day, with no service mileage and
 // no logged reading, has no record a passed mark could be read from.
 #[tokio::test]
-async fn a_vehicle_page_lists_no_milestone_with_no_recorded_reading() {
+async fn a_cars_history_lists_no_milestone_with_no_recorded_reading() {
     let db = db().await;
     let v = VehicleFixture::new()
         .name("Golf")
@@ -3352,7 +3722,7 @@ async fn a_vehicle_page_lists_no_milestone_with_no_recorded_reading() {
         .insert_id(&db)
         .await;
 
-    let (_, body) = page(app(db.clone(), "test"), get(&format!("/vehicles/{v}"))).await;
+    let (_, body) = page(app(db.clone(), "test"), get(&car_history_path(v))).await;
 
     assert!(!body.contains("Milestones"), "{body}");
     // An unlisted mark still opens by its address.
@@ -3364,18 +3734,21 @@ async fn a_vehicle_page_lists_no_milestone_with_no_recorded_reading() {
     assert_eq!(status, StatusCode::OK);
 }
 
-// A passed milestone on the home panel keeps a plain heading and links to its
-// page from the panel's head; a coming one has nothing to read back, so
-// `home_names_the_next_milestone_and_what_was_done_recently` checks it has no
-// such link.
+// A passed milestone on the Coming up panel keeps a plain heading and links
+// to its page from the panel's head; a coming one has nothing to read back,
+// so `coming_up_names_the_next_milestone_and_what_was_done_recently` checks it
+// has no such link.
 #[tokio::test]
-async fn home_links_a_passed_milestone_to_its_page() {
+async fn coming_up_links_a_passed_milestone_to_its_page() {
     let db = db().await;
     let v = gti_at_64k(&db).await;
 
-    let (_, body) = page(app(db, "test"), get("/")).await;
+    let (_, body) = page(app(db, "test"), get(&coming_up_path(v))).await;
 
-    assert!(body.contains("<h3>60k service</h3>"), "{body}");
+    assert!(
+        body.contains(r#"<h2 id="coming-milestone">60k service</h2>"#),
+        "{body}"
+    );
     let link =
         format!(r#"<a href="/vehicles/{v}/milestones/60000">What was done at this mark</a></div>"#);
     assert!(body.contains(&link), "{body}");
@@ -3400,7 +3773,7 @@ async fn a_mark_off_the_grid_not_reached_or_of_a_missing_vehicle_is_not_found() 
 }
 
 #[tokio::test]
-async fn a_vehicle_page_lists_its_schedule_changes_newest_first() {
+async fn a_cars_history_lists_its_schedule_changes_newest_first() {
     use glovebox_shared::{
         inputs::schedule::{NewScheduleItem, UpdateScheduleItem},
         services::schedule,
@@ -3446,7 +3819,7 @@ async fn a_vehicle_page_lists_its_schedule_changes_newest_first() {
         .await
         .unwrap();
 
-    let (status, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+    let (status, body) = page(app(db, "test"), get(&car_history_path(v))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         section_rows(&body, "Schedule changes"),
@@ -3465,10 +3838,10 @@ async fn a_vehicle_page_lists_its_schedule_changes_newest_first() {
 }
 
 #[tokio::test]
-async fn a_vehicle_page_with_no_schedule_changes_leaves_the_section_out() {
+async fn a_cars_history_with_no_schedule_changes_leaves_the_section_out() {
     let db = db().await;
     let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
     log_reading(&db, v, 60_000, 10).await;
-    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}"))).await;
+    let (_, body) = page(app(db, "test"), get(&car_history_path(v))).await;
     assert!(!body.contains("Schedule changes"), "{body}");
 }

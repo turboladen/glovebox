@@ -3,9 +3,9 @@ mod common;
 use std::collections::BTreeMap;
 
 use axum::http::StatusCode;
-use common::{app, db, get, page};
+use common::{app, db, get, page, without_site_nav};
 
-// Every page the demo data reaches by following links from the home page,
+// Every page the demo data reaches by following links from the Garage page,
 // keyed by its path.
 async fn demo_pages() -> BTreeMap<String, String> {
     let db = db().await;
@@ -49,18 +49,24 @@ async fn the_demo_reaches_every_kind_of_page() {
         "/shops",
         "/shops/1",
         "/vehicles/1",
+        "/vehicles/1/coming-up",
         "/vehicles/1/history",
+        "/vehicles/1/history/print",
         "/vehicles/1/parts",
+        "/vehicles/1/costs",
         "/vehicles/2",
+        "/vehicles/2/coming-up",
         "/vehicles/2/history",
+        "/vehicles/2/history/print",
         "/vehicles/2/parts",
+        "/vehicles/2/costs",
     ]
     .into_iter()
     .filter(|path| !pages.contains_key(*path))
     .collect();
     glovebox_shared::test_support::assert_empty(&kinds);
-    // The first vehicle's page links to its open, its closed and its
-    // cancelled appointment, and the second vehicle's page to its open one.
+    // The first vehicle's History page links to its open, its closed and its
+    // cancelled appointment, and the second vehicle's pages to its open one.
     let appointments: Vec<&str> = pages
         .keys()
         .filter(|path| path.contains("/appointments/") && !path.ends_with("/print"))
@@ -260,9 +266,11 @@ async fn every_form_control_has_a_label() {
 #[tokio::test]
 async fn the_tick_is_a_24_pixel_target_and_focus_has_its_own_token() {
     let pages = demo_pages().await;
-    let body = &pages["/"];
+    let body = &pages["/vehicles/1"];
     for rule in [
         ".tick { display: block; position: relative; width: 1.5rem; height: 1.5rem;",
+        ".chrome nav a { display: inline-flex; align-items: center; min-height: 1.5rem; }",
+        ".tabs a { display: inline-flex; align-items: center; min-height: 2.25rem;",
         ".btn--quiet, .drawer--quiet > summary { min-height: 1.5rem;",
         ".drawer--quiet[open] > summary { min-height: 1.5rem; }",
         ":focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }",
@@ -285,8 +293,113 @@ async fn the_tick_is_a_24_pixel_target_and_focus_has_its_own_token() {
         .into_iter()
         .filter(|tag| tag.contains(r#"class="tick""#))
         .collect();
-    assert!(!ticks.is_empty(), "the home page shows no tick");
+    assert!(!ticks.is_empty(), "the Open work page shows no tick");
     for tick in ticks {
         assert!(tick.contains("aria-label=\"Tick: "), "{tick}");
     }
+}
+
+// The vehicle a path under `/vehicles/` belongs to.
+fn vehicle_of(path: &str) -> Option<i32> {
+    path.strip_prefix("/vehicles/")?
+        .split('/')
+        .next()?
+        .parse()
+        .ok()
+}
+
+// Every page under a vehicle carries that car's strip once, after the site
+// header and before the page, and the strip marks at most one tab current.
+// A page of no car carries no strip.
+#[tokio::test]
+async fn every_page_of_a_car_carries_one_strip_that_marks_at_most_one_tab() {
+    const STRIP: &str = r#"<nav class="car""#;
+    let pages = demo_pages().await;
+    let mut checked = 0;
+    for (path, body) in &pages {
+        let strips = body.matches(STRIP).count();
+        if vehicle_of(path).is_none() {
+            assert_eq!(strips, 0, "{path}: {body}");
+            continue;
+        }
+        assert_eq!(strips, 1, "{path}: {body}");
+        let at = |text: &str| {
+            body.find(text)
+                .unwrap_or_else(|| panic!("{path}: no {text}: {body}"))
+        };
+        assert!(at("</header>") < at(STRIP), "{path}");
+        assert!(at(STRIP) < at("<main>"), "{path}");
+        let strip = &body[at(STRIP)..];
+        let strip = strip.split_once("</nav>").expect("the strip's end").0;
+        let current = strip.matches(r#"aria-current="page""#).count();
+        assert!(current <= 1, "{path} marks {current} tabs: {strip}");
+        checked += 1;
+    }
+    assert!(checked > 26, "only {checked} pages of a car were checked");
+}
+
+// Every link and every form on a page of one car leads to a page of that
+// car or to a page of no car. The site header is the one place that links
+// the other cars, so the check reads the page without it.
+#[tokio::test]
+async fn a_page_of_one_car_links_and_posts_to_no_other_car() {
+    let pages = demo_pages().await;
+    let (mut checked, mut links, mut forms) = ([0, 0], 0, 0);
+    for (path, body) in &pages {
+        let Some(car) = vehicle_of(path) else {
+            continue;
+        };
+        let body = without_site_nav(body);
+        for (attribute, count) in [("href=\"", &mut links), ("action=\"", &mut forms)] {
+            for link in body.split(attribute).skip(1) {
+                let target = link.split('"').next().unwrap_or_default();
+                if let Some(other) = vehicle_of(target) {
+                    assert_eq!(other, car, "{path} names {target} in {attribute}");
+                    *count += 1;
+                }
+            }
+        }
+        checked[usize::from(car == 2)] += 1;
+    }
+    assert!(
+        checked[0] > 20,
+        "only {} pages of the first car",
+        checked[0]
+    );
+    assert!(
+        checked[1] >= 6,
+        "only {} pages of the second car",
+        checked[1]
+    );
+    assert!(links > 100, "only {links} links were checked");
+    assert!(forms > 10, "only {forms} forms were checked");
+}
+
+// Every record of the demo's second car carries one word, and no record of
+// the first car does, so a page of the first car that prints the word shows
+// a record of the second. Nothing marks the first car's records, so the
+// second car's pages are not checked for them.
+#[tokio::test]
+async fn no_page_of_the_first_demo_car_shows_a_record_of_the_second() {
+    let word = glovebox_shared::seed::SECOND_CAR_WORD;
+    let pages = demo_pages().await;
+    let (mut checked, mut named) = (0, 0);
+    for (path, body) in &pages {
+        let names_it = without_site_nav(body).to_lowercase().contains(word);
+        match vehicle_of(path) {
+            Some(1) => {
+                assert!(!names_it, "{path} shows a record of the second car: {body}");
+                checked += 1;
+            }
+            Some(2) => named += usize::from(names_it),
+            _ => {}
+        }
+    }
+    assert!(checked > 20, "only {checked} pages of the first car");
+    // The word is on the second car's pages, so its absence above is no
+    // accident of spelling.
+    assert!(
+        named >= 4,
+        "only {named} pages of the second car carry {word}"
+    );
 }

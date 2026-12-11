@@ -24,13 +24,16 @@ use crate::{
     inputs::checklist::ChecklistScope,
     money::format_cents,
     services::{
-        activity::{self, ActivityItem},
         appointment::{self, AppointmentSummary},
         budget::{self, BudgetForecast},
         incident::ServiceRef,
+        milestone::Milestone,
         need::{self, Stage, stage},
-        reminders, todo as todo_svc, upcoming,
+        reminders::{self, RemindersResponse},
+        todo as todo_svc, upcoming,
         waiting::{self, Waiting},
+        wear::WearOutlook,
+        work_item::PlannedItem,
     },
 };
 
@@ -704,35 +707,44 @@ fn step_detail(view: &NeedView) -> String {
     }
 }
 
-/// Holds one vehicle's open work for the home page.
+/// Holds one vehicle with its open work and what it has ahead of it.
 #[derive(Debug, Serialize)]
 pub struct VehicleHome {
     pub vehicle: vehicle::Model,
-    /// Lists the open appointments, soonest planned date first, unbooked ones last.
-    pub appointments: Vec<HomeAppointment>,
+    /// What [`open_work`] returns for the vehicle.
+    pub open: OpenWork,
+    /// What [`coming_up`] returns for the vehicle, judged from the same
+    /// reminders and planned jobs as the waiting lists of `open`.
+    pub coming: ComingUp,
+}
+
+/// Holds one vehicle's open work: what its Open work page lists.
+#[derive(Debug, Serialize)]
+pub struct OpenWork {
     /// Holds what is not yet on an appointment: due maintenance, planned
     /// jobs, open recalls and open incidents.
     pub waiting: Waiting,
+    /// Lists the open appointments, soonest planned date first, unbooked ones last.
+    pub appointments: Vec<HomeAppointment>,
     /// Lists the open to-dos that are on no appointment.
     pub todos: Vec<todo::Model>,
-    /// The 12-month cost forecast, judged from the same reminders and planned
-    /// jobs as `waiting`.
-    pub budget: BudgetForecast,
-    /// The next mileage milestone, judged from the same reminders.
-    pub milestone: Option<super::milestone::Milestone>,
-    /// The outlook of each series of wear readings, most urgent first and
-    /// the series that are not judged last, with
-    /// the estimated mileage and daily rate of the same reminders. Empty when
-    /// the outlook has no series, which includes a car whose only readings
-    /// predate the install of a part tagged for them.
-    pub wear: Vec<super::wear::WearOutlook>,
-    /// The latest [`HOME_ACTIVITY_LIMIT`] services, incidents and odometer
-    /// readings, newest first.
-    pub recent_activity: Vec<ActivityItem>,
 }
 
-/// How many recent records [`home`] lists for each vehicle.
-pub const HOME_ACTIVITY_LIMIT: usize = 3;
+/// Holds what one vehicle has ahead of it: what its Coming up page lists.
+#[derive(Debug, Serialize)]
+pub struct ComingUp {
+    /// The next mileage milestone, or none for a vehicle with no schedule.
+    pub milestone: Option<Milestone>,
+    /// The outlook of each series of wear readings, most urgent first and
+    /// the series that are not judged last, with the estimated mileage and
+    /// daily rate of the reminders the milestone is judged from. Empty when
+    /// the outlook has no series, which includes a car whose only readings
+    /// predate the install of a part tagged for them.
+    pub wear: Vec<WearOutlook>,
+    /// The 12-month cost forecast, judged from the same reminders and the
+    /// vehicle's planned jobs.
+    pub budget: BudgetForecast,
+}
 
 /// Describes an open appointment and what is still open on it.
 #[derive(Debug, Serialize)]
@@ -747,7 +759,7 @@ pub struct HomeAppointment {
     pub when: String,
     /// True when the appointment has a planned date.
     pub dated: bool,
-    /// Holds the appointment's phase on the day the home page was read.
+    /// Holds the appointment's phase on the day the appointment was read.
     pub phase: super::appointment::AppointmentPhase,
     /// Counts the jobs on the appointment.
     pub jobs: usize,
@@ -757,12 +769,8 @@ pub struct HomeAppointment {
     pub todos_open: usize,
 }
 
-/// What the home page shows for every vehicle that is not archived: what is
-/// waiting for an appointment, its open appointments, its to-dos that are
-/// on no appointment, its next milestone, its wear outlook, its 12-month
-/// forecast and its latest records. An
-/// appointment whose jobs are all done stays listed while it has an open
-/// to-do.
+/// Reads every vehicle that is not archived with what [`open_work`] and
+/// [`coming_up`] return for it.
 ///
 /// # Errors
 /// `Db` when a query fails.
@@ -771,38 +779,99 @@ pub async fn home(
     today: chrono::NaiveDate,
 ) -> DomainResult<Vec<VehicleHome>> {
     // The appointments and the to-dos of every vehicle come from one batched
-    // query each. The rest is read per vehicle, through the functions the
-    // tools use, so the page and the tools agree: the reminders and the
-    // planned jobs are read once, and both the waiting lists and the forecast
-    // are judged from them.
+    // query each, and the rest is read per vehicle.
     let vehicles = super::vehicle::list(db, false).await?;
     let ids: Vec<i32> = vehicles.iter().map(|v| v.id).collect();
     let mut appointments = appointment::open_by_vehicle(db, &ids, today).await?;
     let mut todos: HashMap<i32, Vec<todo::Model>> = HashMap::new();
-    for open in todo_svc::list_unchecked(db, &ids, Some(None), false).await? {
+    for open in open_todos(db, &ids).await? {
         todos.entry(open.vehicle_id).or_default().push(open);
     }
     let mut homes = Vec::with_capacity(vehicles.len());
     for vehicle in vehicles {
+        // One read of the reminders and the planned jobs judges the waiting
+        // lists, the milestone and the forecast, so they agree.
         let reminders = reminders::calculate_reminders_on(db, vehicle.id, today).await?;
         let planned = upcoming::planned_work(db, vehicle.id, today).await?;
         homes.push(VehicleHome {
-            waiting: waiting::from_parts(db, vehicle.id, &reminders, &planned).await?,
-            budget: budget::forecast_from(&reminders, &planned, today),
-            milestone: super::milestone::from_reminders(&reminders, today),
-            wear: super::wear::outlook(db, vehicle.id, &reminders, today).await?,
-            recent_activity: activity::recent_of(db, &vehicle, HOME_ACTIVITY_LIMIT).await?,
-            appointments: appointments
-                .remove(&vehicle.id)
-                .unwrap_or_default()
-                .into_iter()
-                .map(home_appointment)
-                .collect(),
-            todos: todos.remove(&vehicle.id).unwrap_or_default(),
+            open: OpenWork {
+                waiting: waiting::from_parts(db, vehicle.id, &reminders, &planned).await?,
+                appointments: home_appointments(appointments.remove(&vehicle.id)),
+                todos: todos.remove(&vehicle.id).unwrap_or_default(),
+            },
+            coming: coming_up_from(db, vehicle.id, &reminders, &planned, today).await?,
             vehicle,
         });
     }
     Ok(homes)
+}
+
+/// The open work of vehicle `vehicle_id` on `today`: what is waiting for an
+/// appointment, its open appointments and its open to-dos that are on no
+/// appointment. An appointment whose jobs are all done stays listed while it
+/// has an open to-do.
+///
+/// # Errors
+/// `NotFound` for a vehicle that does not exist.
+pub async fn open_work(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    today: chrono::NaiveDate,
+) -> DomainResult<OpenWork> {
+    // The waiting read refuses a missing vehicle, so it runs first.
+    let waiting = waiting::waiting(db, vehicle_id, today).await?;
+    let mut appointments = appointment::open_by_vehicle(db, &[vehicle_id], today).await?;
+    Ok(OpenWork {
+        waiting,
+        appointments: home_appointments(appointments.remove(&vehicle_id)),
+        todos: open_todos(db, &[vehicle_id]).await?,
+    })
+}
+
+/// What vehicle `vehicle_id` has ahead of it on `today`: its next milestone,
+/// its wear outlook and its 12-month forecast.
+///
+/// # Errors
+/// `NotFound` for a vehicle that does not exist.
+pub async fn coming_up(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    today: chrono::NaiveDate,
+) -> DomainResult<ComingUp> {
+    let reminders = reminders::calculate_reminders_on(db, vehicle_id, today).await?;
+    let planned = upcoming::planned_work(db, vehicle_id, today).await?;
+    coming_up_from(db, vehicle_id, &reminders, &planned, today).await
+}
+
+// `coming_up` from the vehicle's reminders and its planned jobs, for a
+// caller that has read both.
+async fn coming_up_from(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    reminders: &RemindersResponse,
+    planned: &[PlannedItem],
+    today: chrono::NaiveDate,
+) -> DomainResult<ComingUp> {
+    Ok(ComingUp {
+        milestone: super::milestone::from_reminders(reminders, today),
+        wear: super::wear::outlook(db, vehicle_id, reminders, today).await?,
+        budget: budget::forecast_from(reminders, planned, today),
+    })
+}
+
+// The open to-dos of `vehicle_ids` that are on no appointment.
+async fn open_todos(
+    db: &impl ConnectionTrait,
+    vehicle_ids: &[i32],
+) -> DomainResult<Vec<todo::Model>> {
+    todo_svc::list_unchecked(db, vehicle_ids, Some(None), false).await
+}
+
+fn home_appointments(open: Option<Vec<AppointmentSummary>>) -> Vec<HomeAppointment> {
+    open.unwrap_or_default()
+        .into_iter()
+        .map(home_appointment)
+        .collect()
 }
 
 fn home_appointment(s: AppointmentSummary) -> HomeAppointment {

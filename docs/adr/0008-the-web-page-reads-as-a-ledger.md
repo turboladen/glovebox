@@ -91,8 +91,8 @@ labeled value in its head.
 title, the year, make, model and trim on one line, and the car's facts as labeled values, like an
 appointment's head. The VIN and the plate use the part-number style, because each mixes letters
 and digits. The odometer is the last logged reading with its day, "No reading" in gray when
-there is none, and the projected mileage is a separate value labeled "Estimated today" that
-carries the word "estimated". An archived vehicle shows "Archived" as a labeled value and adds no
+there is none, and the projected mileage is a separate value labeled "Estimated today" and
+written as "about 61,200 mi". An archived vehicle shows "Archived" as a labeled value and adds no
 pill kind. The costs, the recent activity and the wear readings are panels that reuse the home
 page's waiting columns, with amounts right aligned as prices, and a panel with no rows is left
 out. An odometer
@@ -159,6 +159,22 @@ accent stands 1.2:1 to 1.7:1 against the light theme's grounds, below the 3:1 a 
 indicator needs, so the ring is the ink there (10.7:1 or more) and stays the accent on the dark
 theme (8:1 or more). The light theme's label gray is `#46626A`, which stands 4.7:1 against the
 tinted ground, where small label text needs 4.5:1.
+
+**A car's pages share a strip and five tabs (2026-12-10).** ADR 0039 sets what the strip and the
+tabs hold. The site header's navigation lists Garage, each car and Shops as underlined links,
+each at least 24 CSS pixels tall, and wraps onto a second line when they do not fit. Under the
+header and its hint, every page of a car shows one panel: the car's name at the panel-heading
+size with its description beside it, one line of facts as gray labels with dark values (the VIN
+and the plate with the slashed zero, as part numbers have), and under a rule the tabs. A tab is
+a link with no underline, 36 CSS pixels tall, and the current one is semibold over a 3-pixel ink
+bar, so it is told apart without color. The strip is navigation: it holds no heading, no pill
+and no form, its three lines wrap on a narrow window, and paper leaves it out with the site
+header. A tab's page heads with the car and the tab in one title. Open work keeps the waiting
+columns and the appointments ledger and names its empty lists in one closing panel of labeled
+values, headed "Nothing waiting". Coming up keeps the waiting columns and prints the forecast as
+labeled values, History heads with labeled values and reuses the waiting columns and the shop
+page's appointment ledger, and Costs reuses the waiting columns. The strip and the tabs use
+no color, type size or pill kind of their own.
 
 **The page has no script.** The content security policy in `glovebox-web/src/guard.rs` allows
 inline styles and fonts from this server, and nothing else loads.

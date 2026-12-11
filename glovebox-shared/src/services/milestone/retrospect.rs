@@ -773,10 +773,10 @@ mod tests {
             );
         }
         assert_eq!(read(&db, v, 70_000).await.passed_by, None);
-        // The vehicle's page stops at 60k, the first mark at or above the
+        // The vehicle's History page stops at 60k, the first mark at or above the
         // last reading, although the 70k page opens. It starts at 20k, one
         // step below the purchase reading of 30,000.
-        let detail = crate::services::vehicle_detail::get(&db, v, today())
+        let detail = crate::services::vehicle_detail::history(&db, v, today())
             .await
             .unwrap();
         assert_eq!(
@@ -1111,7 +1111,7 @@ mod tests {
         let r = read(&db, v, 10_000).await;
         assert_eq!(r.records_start_miles, Some(10));
         assert_eq!(only(&r).result, SlotResult::NotDone);
-        let detail = crate::services::vehicle_detail::get(&db, v, today())
+        let detail = crate::services::vehicle_detail::history(&db, v, today())
             .await
             .unwrap();
         assert_eq!(detail.passed_marks, [40_000, 30_000, 20_000, 10_000]);
@@ -1130,7 +1130,7 @@ mod tests {
         assert_eq!(r.records_end_miles, Some(72_000));
         assert_eq!(r.passed_by.map(|p| p.miles), Some(72_000));
         assert!(retrospect(&db, v, 90_000, today()).await.is_err());
-        let detail = crate::services::vehicle_detail::get(&db, v, today())
+        let detail = crate::services::vehicle_detail::history(&db, v, today())
             .await
             .unwrap();
         assert_eq!(detail.passed_marks.first(), Some(&70_000));
@@ -1151,7 +1151,7 @@ mod tests {
         let r = read(&db, v, 60_000).await;
         assert_eq!(r.records_start_miles, Some(60_000));
         assert_eq!(only(&r).result, SlotResult::NoRecord);
-        let detail = crate::services::vehicle_detail::get(&db, v, today())
+        let detail = crate::services::vehicle_detail::history(&db, v, today())
             .await
             .unwrap();
         assert_eq!(detail.passed_marks, [70_000, 60_000, 50_000]);

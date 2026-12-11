@@ -149,6 +149,11 @@ impl World {
         format!("/vehicles/{}/jobs/{}", self.vehicle, self.job)
     }
 
+    // The vehicle's Open work page, which lists its to-dos on no appointment.
+    fn open_work(&self) -> String {
+        format!("/vehicles/{}", self.vehicle)
+    }
+
     fn need_path(&self, action: &str) -> String {
         format!("/vehicles/{}/needs/{}/{action}", self.vehicle, self.need)
     }
@@ -332,8 +337,8 @@ async fn an_appointment_reads_in_the_shop_from_its_date() {
 
         let (_, page) = w.get(&w.page_path()).await;
         assert!(page.contains(pill), "{planned}: {page}");
-        let (_, home) = w.get("/").await;
-        assert!(home.contains(pill), "{planned}: {home}");
+        let (_, open_work) = w.get(&w.open_work()).await;
+        assert!(open_work.contains(pill), "{planned}: {open_work}");
     }
 }
 
@@ -1134,7 +1139,7 @@ async fn a_closed_appointment_shows_no_add_form_and_refuses_a_new_todo() {
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let expected = format!(
-        r#"<div class="page notice"><p class="error" role="alert"><b>Not saved.</b> Appointment {} is closed, so it takes no new work</p><p>The to-do you typed: Bring wheel locks. Add it from the home page.</p></div>"#,
+        r#"<div class="page notice"><p class="error" role="alert"><b>Not saved.</b> Appointment {} is closed, so it takes no new work</p><p>The to-do you typed: Bring wheel locks. Add it from the vehicle's Open work page.</p></div>"#,
         w.appointment
     );
     assert!(body.contains(&expected), "{body}");
@@ -1144,44 +1149,54 @@ async fn a_closed_appointment_shows_no_add_form_and_refuses_a_new_todo() {
 }
 
 #[tokio::test]
-async fn home_todos_can_be_added_ticked_and_deleted() {
+async fn open_work_todos_can_be_added_ticked_deleted_and_restored() {
     let w = World::new().await;
+    let home = w.open_work();
+    let back = [("back", home.as_str())];
     let add_path = format!("/vehicles/{}/todos", w.vehicle);
-    let (_, home) = w.get("/").await;
+    let (_, page) = w.get(&home).await;
     assert!(
-        home.contains(&format!(r#"action="{add_path}""#)),
-        "the home page has an add form: {home}"
+        page.contains(&format!(r#"action="{add_path}""#)),
+        "the Open work page has an add form: {page}"
+    );
+    assert!(
+        page.contains(&format!(
+            r#"<input type="hidden" name="back" value="{home}">"#
+        )),
+        "the form returns to the page: {page}"
     );
 
     let (status, location, _) = w
         .post(
             &add_path,
-            &[("title", "Return the HP Plus pads"), ("back", "/")],
+            &[("title", "Return the HP Plus pads"), ("back", &home)],
         )
         .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(location.as_deref(), Some("/"));
+    assert_eq!(location.as_deref(), Some(home.as_str()));
     let id = todo::list(&w.db, w.vehicle, Some(None), false)
         .await
         .unwrap()[0]
         .id;
     let todo_path = |action: &str| format!("/vehicles/{}/todos/{id}/{action}", w.vehicle);
-    let (_, home) = w.get("/").await;
-    assert!(home.contains(&todo_path("done")), "{home}");
-    assert!(home.contains(&todo_path("delete")), "{home}");
+    let (_, page) = w.get(&home).await;
+    assert!(page.contains(&todo_path("done")), "{page}");
+    assert!(page.contains(&todo_path("delete")), "{page}");
 
-    let (status, location, _) = w.post(&todo_path("done"), &[("back", "/")]).await;
+    let (status, location, _) = w.post(&todo_path("done"), &back).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    let expected = format!("/?done=todo-{id}");
+    let expected = format!("{home}?done=todo-{id}");
     assert_eq!(location.as_deref(), Some(expected.as_str()));
     let (_, ticked) = w.get(&expected).await;
     assert!(ticked.contains(r#"role="status""#), "{ticked}");
     assert!(ticked.contains(&todo_path("done/undo")), "{ticked}");
 
-    w.post(&todo_path("done/undo"), &[("back", "/")]).await;
-    let (status, location, _) = w.post(&todo_path("delete"), &[("back", "/")]).await;
+    let (status, location, _) = w.post(&todo_path("done/undo"), &back).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    let deleted = format!("/?done=deleted-todo-{id}");
+    assert_eq!(location.as_deref(), Some(home.as_str()));
+    let (status, location, _) = w.post(&todo_path("delete"), &back).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let deleted = format!("{home}?done=deleted-todo-{id}");
     assert_eq!(location.as_deref(), Some(deleted.as_str()));
     let (_, gone) = w.get(&deleted).await;
     assert!(
@@ -1191,24 +1206,80 @@ async fn home_todos_can_be_added_ticked_and_deleted() {
     assert!(gone.contains(&todo_path("restore")), "{gone}");
     assert!(!gone.contains(&todo_path("done")), "{gone}");
 
-    let (status, location, _) = w.post(&todo_path("restore"), &[("back", "/")]).await;
+    let (status, location, _) = w.post(&todo_path("restore"), &back).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(location.as_deref(), Some("/"));
-    let (_, home) = w.get("/").await;
-    assert!(home.contains(&todo_path("done")), "{home}");
-    assert!(!home.contains(r#"role="status""#), "{home}");
+    assert_eq!(location.as_deref(), Some(home.as_str()));
+    let (_, page) = w.get(&home).await;
+    assert!(page.contains(&todo_path("done")), "{page}");
+    assert!(!page.contains(r#"role="status""#), "{page}");
 
-    w.post(&todo_path("delete"), &[("back", "/")]).await;
-    let (_, gone) = w.get("/").await;
+    w.post(&todo_path("delete"), &back).await;
+    let (_, gone) = w.get(&home).await;
     assert!(!gone.contains("Return the HP Plus pads"), "{gone}");
 
+    // A failed add shows the Open work page again with the error in its
+    // add form, which stays open on what was typed.
+    let (status, _, body) = w.post(&add_path, &[("title", " "), ("back", &home)]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        body.contains("<h1>Golf GTI: Open work</h1>"),
+        "the Open work page is shown again: {body}"
+    );
+    let form = body
+        .split_once(r#"<details class="drawer drawer--quiet" open>"#)
+        .unwrap_or_else(|| panic!("the add form is open: {body}"))
+        .1;
+    let form = form.split_once("</form>").unwrap().0;
+    assert!(
+        form.contains(r#"<p class="error" role="alert"><b>Not saved.</b> "#),
+        "{form}"
+    );
+    assert!(form.contains(r#"aria-invalid="true""#), "{form}");
+    assert_eq!(body.matches("Not saved").count(), 1, "{body}");
+}
+
+// An archived car has no Open work page, so a write that fails for it is
+// shown on a page of its own and never as a redirect to its History page.
+#[tokio::test]
+async fn a_failed_post_for_an_archived_car_gets_the_failure_page() {
+    let w = World::new().await;
+    let sold = VehicleFixture::new()
+        .name("Old Jetta")
+        .insert_id(&w.db)
+        .await;
+    let sale = glovebox_shared::inputs::vehicle::VehicleSale::default();
+    vehicle::archive(&w.db, sold, sale).await.unwrap();
+    let open_work = format!("/vehicles/{sold}");
+
+    let (status, location, body) = w
+        .post(
+            &format!("{open_work}/todos"),
+            &[("title", " "), ("back", &open_work)],
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(location, None);
+    assert!(body.contains("<h1>Not saved</h1>"), "{body}");
+    assert!(body.contains(r#"<p class="error" role="alert">"#), "{body}");
+}
+
+// The Garage page holds no forms, so a failed write that names it is shown
+// on a page of its own, and no undo strip shows there.
+#[tokio::test]
+async fn a_failed_post_that_names_the_garage_gets_the_failure_page() {
+    let w = World::new().await;
+    let add_path = format!("/vehicles/{}/todos", w.vehicle);
     let (status, _, body) = w.post(&add_path, &[("title", " "), ("back", "/")]).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(body.contains("Not saved"), "{body}");
-    assert!(
-        body.contains("Open work"),
-        "the home page is shown again: {body}"
-    );
+    assert!(!body.contains("Open work</h1>"), "{body}");
+    assert!(!body.contains("<h1>Garage</h1>"), "{body}");
+    assert!(!body.contains("<form"), "{body}");
+
+    let id = add_todo(&w, "Wash").await;
+    todo::complete(&w.db, w.vehicle, id, None).await.unwrap();
+    let (_, garage) = w.get(&format!("/?done=todo-{id}")).await;
+    assert!(!garage.contains(r#"role="status""#), "{garage}");
 }
 
 async fn add_todo(w: &World, title: &str) -> i32 {
@@ -1231,19 +1302,21 @@ async fn deleting_a_second_todo_replaces_the_first_undo() {
     let a = add_todo(&w, "Wash").await;
     let b = add_todo(&w, "Wax").await;
     let path = |id: i32, action: &str| format!("/vehicles/{}/todos/{id}/{action}", w.vehicle);
-    w.post(&path(a, "delete"), &[("back", "/")]).await;
-    w.post(&path(b, "delete"), &[("back", "/")]).await;
+    let home = w.open_work();
+    let back = [("back", home.as_str())];
+    w.post(&path(a, "delete"), &back).await;
+    w.post(&path(b, "delete"), &back).await;
 
-    let (_, first) = w.get(&format!("/?done=deleted-todo-{a}")).await;
+    let (_, first) = w.get(&format!("{home}?done=deleted-todo-{a}")).await;
     assert!(!first.contains(r#"role="status""#), "{first}");
-    let (status, _, body) = w.post(&path(a, "restore"), &[("back", "/")]).await;
+    let (status, _, body) = w.post(&path(a, "restore"), &back).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         body.contains("That delete can no longer be undone."),
         "{body}"
     );
 
-    let (status, _, _) = w.post(&path(b, "restore"), &[("back", "/")]).await;
+    let (status, _, _) = w.post(&path(b, "restore"), &back).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let left = todo::list(&w.db, w.vehicle, None, true).await.unwrap();
     assert_eq!(left.iter().map(|t| t.id).collect::<Vec<_>>(), vec![b]);
@@ -1254,28 +1327,30 @@ async fn a_second_post_of_a_delete_keeps_the_undo() {
     let w = World::new().await;
     let id = add_todo(&w, "Wash").await;
     let delete = format!("/vehicles/{}/todos/{id}/delete", w.vehicle);
-    let deleted = format!("/?done=deleted-todo-{id}");
+    let home = w.open_work();
+    let back = [("back", home.as_str())];
+    let deleted = format!("{home}?done=deleted-todo-{id}");
     for _ in 0..2 {
-        let (status, location, _) = w.post(&delete, &[("back", "/")]).await;
+        let (status, location, _) = w.post(&delete, &back).await;
         assert_eq!(status, StatusCode::SEE_OTHER);
         assert_eq!(location.as_deref(), Some(deleted.as_str()));
     }
-    let (_, home) = w.get(&deleted).await;
-    assert!(home.contains(r#"role="status""#), "{home}");
+    let (_, page) = w.get(&deleted).await;
+    assert!(page.contains(r#"role="status""#), "{page}");
 
     // Once the undo has run, a delete of a to-do that is gone is refused.
     w.post(
         &format!("/vehicles/{}/todos/{id}/restore", w.vehicle),
-        &[("back", "/")],
+        &back,
     )
     .await;
     todo::delete(&w.db, w.vehicle, id).await.unwrap();
-    let (status, _, _) = w.post(&delete, &[("back", "/")]).await;
+    let (status, _, _) = w.post(&delete, &back).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
-async fn an_undo_onto_a_closed_appointment_returns_home() {
+async fn an_undo_onto_a_closed_appointment_returns_to_open_work() {
     let w = World::new().await;
     let back = w.page_path();
     let id = todo::add(
@@ -1296,13 +1371,13 @@ async fn an_undo_onto_a_closed_appointment_returns_home() {
 
     let (status, location, _) = w.post(&path("restore"), &[("back", &back)]).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(location.as_deref(), Some("/"));
-    let (_, home) = w.get("/").await;
-    assert!(home.contains("Bring wheel locks"), "{home}");
+    assert_eq!(location.as_deref(), Some(w.open_work().as_str()));
+    let (_, open_work) = w.get(&w.open_work()).await;
+    assert!(open_work.contains("Bring wheel locks"), "{open_work}");
 }
 
 #[tokio::test]
-async fn un_ticking_a_todo_on_a_cancelled_appointment_returns_home() {
+async fn un_ticking_a_todo_on_a_cancelled_appointment_returns_to_open_work() {
     let w = World::new().await;
     let back = w.page_path();
     let id = todo::add(
@@ -1325,9 +1400,9 @@ async fn un_ticking_a_todo_on_a_cancelled_appointment_returns_home() {
     let undo = format!("/vehicles/{}/todos/{id}/done/undo", w.vehicle);
     let (status, location, _) = w.post(&undo, &[("back", &back)]).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(location.as_deref(), Some("/"));
-    let (_, home) = w.get("/").await;
-    assert!(home.contains("Bring wheel locks"), "{home}");
+    assert_eq!(location.as_deref(), Some(w.open_work().as_str()));
+    let (_, open_work) = w.get(&w.open_work()).await;
+    assert!(open_work.contains("Bring wheel locks"), "{open_work}");
 }
 
 // A refused restore keeps the undo, so the next try meets the same refusal
@@ -1348,11 +1423,13 @@ async fn a_refused_undo_keeps_its_row() {
     .unwrap()
     .id;
     let path = |action: &str| format!("/vehicles/{spare}/todos/{id}/{action}");
-    w.post(&path("delete"), &[("back", "/")]).await;
+    let home = format!("/vehicles/{spare}");
+    let back = [("back", home.as_str())];
+    w.post(&path("delete"), &back).await;
     vehicle::delete_unused(&w.db, spare).await.unwrap();
 
     for _ in 0..2 {
-        let (status, _, body) = w.post(&path("restore"), &[("back", "/")]).await;
+        let (status, _, body) = w.post(&path("restore"), &back).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
         assert!(!body.contains("can no longer be undone"), "{body}");
     }
@@ -1396,24 +1473,33 @@ async fn a_delete_undo_shows_only_on_the_page_that_listed_the_todo() {
     for page in [
         format!("/vehicles/{}/appointments/{other}{done}", w.vehicle),
         format!("{}{done}", w.job_path()),
+        format!("{}{done}", w.open_work()),
         format!("/{done}"),
     ] {
         let (_, body) = w.get(&page).await;
         assert!(!body.contains(r#"role="status""#), "{page}: {body}");
     }
 
-    // A to-do on no appointment is listed on the home page, never a job's.
+    // A to-do on no appointment is listed on the Open work page, never a
+    // job's or another tab's.
     let home_todo = add_todo(&w, "Wash").await;
     w.post(
         &format!("/vehicles/{}/todos/{home_todo}/delete", w.vehicle),
-        &[("back", "/")],
+        &[("back", &w.open_work())],
     )
     .await;
     let done = format!("?done=deleted-todo-{home_todo}");
-    let (_, home) = w.get(&format!("/{done}")).await;
-    assert!(home.contains(r#"role="status""#), "{home}");
-    let (_, job) = w.get(&format!("{}{done}", w.job_path())).await;
-    assert!(!job.contains(r#"role="status""#), "{job}");
+    let (_, open_work) = w.get(&format!("{}{done}", w.open_work())).await;
+    assert!(open_work.contains(r#"role="status""#), "{open_work}");
+    for page in [
+        format!("{}{done}", w.job_path()),
+        format!("{}/coming-up{done}", w.open_work()),
+        format!("{}/history{done}", w.open_work()),
+        format!("/{done}"),
+    ] {
+        let (_, body) = w.get(&page).await;
+        assert!(!body.contains(r#"role="status""#), "{page}: {body}");
+    }
 }
 
 #[tokio::test]
@@ -1422,9 +1508,13 @@ async fn a_delete_undo_belongs_to_its_vehicle() {
     let other = VehicleFixture::new().name("Other").insert_id(&w.db).await;
     let id = add_todo(&w, "Wash").await;
     let path = |vid: i32, action: &str| format!("/vehicles/{vid}/todos/{id}/{action}");
-    w.post(&path(w.vehicle, "delete"), &[("back", "/")]).await;
+    let home = w.open_work();
+    let other_home = format!("/vehicles/{other}");
+    w.post(&path(w.vehicle, "delete"), &[("back", &home)]).await;
 
-    let (status, _, body) = w.post(&path(other, "restore"), &[("back", "/")]).await;
+    let (status, _, body) = w
+        .post(&path(other, "restore"), &[("back", &other_home)])
+        .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         body.contains("That delete can no longer be undone."),
@@ -1434,15 +1524,18 @@ async fn a_delete_undo_belongs_to_its_vehicle() {
         &todo::list(&w.db, other, None, true).await.unwrap(),
     );
 
-    let (_, home) = w.get(&format!("/?done=deleted-todo-{id}")).await;
+    // The other vehicle's Open work page offers no undo of it.
+    let (_, theirs) = w.get(&format!("{other_home}?done=deleted-todo-{id}")).await;
+    assert!(!theirs.contains(r#"role="status""#), "{theirs}");
+    let (_, page) = w.get(&format!("{home}?done=deleted-todo-{id}")).await;
     let restore = path(w.vehicle, "restore");
-    assert!(home.contains(&format!(r#"action="{restore}""#)), "{home}");
-    let (status, _, _) = w.post(&restore, &[("back", "/")]).await;
+    assert!(page.contains(&format!(r#"action="{restore}""#)), "{page}");
+    let (status, _, _) = w.post(&restore, &[("back", &home)]).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
 }
 
 #[tokio::test]
-async fn back_outside_the_site_falls_back_to_home() {
+async fn back_outside_the_site_falls_back_to_the_cars_open_work() {
     let w = World::new().await;
     for back in [
         "https://evil.example/",
@@ -1460,7 +1553,11 @@ async fn back_outside_the_site_falls_back_to_home() {
             )
             .await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{back:?}");
-        assert_eq!(location.as_deref(), Some("/"), "{back:?}");
+        assert_eq!(
+            location.as_deref(),
+            Some(w.open_work().as_str()),
+            "{back:?}"
+        );
     }
     let (_, location, _) = w
         .post(
@@ -1488,7 +1585,11 @@ async fn need_of_another_vehicle_is_404() {
     let (control, _, _) = w
         .post(
             &w.need_path("supplier"),
-            &[("supplied_by", "self"), ("approach", ""), ("back", "/")],
+            &[
+                ("supplied_by", "self"),
+                ("approach", ""),
+                ("back", &w.open_work()),
+            ],
         )
         .await;
     assert_eq!(control, StatusCode::SEE_OTHER);
@@ -1585,9 +1686,10 @@ async fn page_contains_no_script_tag() {
     let (_, appointment) = w.get(&w.page_path()).await;
     let (_, job) = w.get(&w.job_path()).await;
     let (_, home) = w.get("/").await;
+    let (_, open_work) = w.get(&w.open_work()).await;
     assert!(appointment.contains("Front pads") && job.contains("Front pads"));
 
-    for body in [failed, appointment, job, home] {
+    for body in [failed, appointment, job, home, open_work] {
         assert!(body.contains("<html"), "{body}");
         let lower = body.to_ascii_lowercase();
         assert!(!lower.contains("<script"), "{body}");
@@ -2063,6 +2165,8 @@ async fn a_failed_write_never_shows_another_vehicles_page() {
         .await;
 
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // The site header names every car, so the check reads the rest.
+    let body = common::without_site_nav(&body);
     assert!(!body.contains("Other car"), "{body}");
     assert!(!body.contains("Other visit"), "{body}");
     assert!(body.contains("Not saved"), "{body}");
@@ -2233,19 +2337,48 @@ async fn a_failed_write_whose_form_is_gone_still_shows_its_error() {
 }
 
 #[tokio::test]
-async fn a_failed_to_do_add_for_a_vehicle_the_home_page_does_not_list_shows_its_error() {
+async fn a_failed_to_do_add_for_a_missing_vehicle_shows_its_error() {
     let w = World::new().await;
 
-    let (status, _, body) = w
-        .post(
-            "/vehicles/99999/todos",
-            &[("title", "Rotate the tires"), ("back", "/")],
-        )
-        .await;
+    for back in ["/vehicles/99999", "/"] {
+        let (status, _, body) = w
+            .post(
+                "/vehicles/99999/todos",
+                &[("title", "Rotate the tires"), ("back", back)],
+            )
+            .await;
 
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(body.contains("Not saved"), "{body}");
-    assert!(body.contains("Vehicle 99999 not found"), "{body}");
+        assert_eq!(status, StatusCode::NOT_FOUND, "{back}");
+        assert!(body.contains("Not saved"), "{back}: {body}");
+        assert!(body.contains("Vehicle 99999 not found"), "{back}: {body}");
+    }
+}
+
+// The record a form's page shows can be deleted between the page's load and
+// the post. The page is then missing, and the refusal is still shown with
+// its status.
+#[tokio::test]
+async fn a_failed_write_whose_page_is_gone_gets_the_failure_page() {
+    let w = World::new().await;
+    let v = w.vehicle;
+    let add_path = format!("/vehicles/{v}/todos");
+
+    for back in [
+        format!("/vehicles/{v}/appointments/99999"),
+        format!("/vehicles/{v}/appointments/99999/print"),
+        format!("/vehicles/{v}/jobs/99999"),
+    ] {
+        let (status, location, body) = w.post(&add_path, &[("title", " "), ("back", &back)]).await;
+
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{back}");
+        assert_eq!(location, None, "{back}");
+        assert!(body.contains("<h1>Not saved</h1>"), "{back}: {body}");
+        assert!(
+            body.contains(r#"<p class="error" role="alert">"#),
+            "{back}: {body}"
+        );
+        assert!(!body.contains("Page not found"), "{back}: {body}");
+    }
 }
 
 #[tokio::test]
@@ -2775,7 +2908,7 @@ async fn ask_the_shop_refusal_shows_beside_its_row() {
     assert!(row.contains("Supplier:"), "{body}");
 }
 
-// A closed appointment's page is reached from the vehicle's page. Its need
+// A closed appointment's page is reached from the car's History page. Its need
 // forms render by stage, and every one of them posts as it does on an open
 // appointment: no need write looks at the appointment, so none is refused
 // and none reopens it.
