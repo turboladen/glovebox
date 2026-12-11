@@ -1031,10 +1031,11 @@ bd close <id>         # Complete work
 - Use `bd` for ALL task tracking — do NOT use TodoWrite, TaskCreate, or markdown TODO lists
 - Run `bd prime` for detailed command reference and session close protocol
 - Use `bd remember` for persistent knowledge — do NOT use MEMORY.md files
-- Make every `bd` write, then run `bd export -o .beads/issues.jsonl`, before the `chore(beads):`
-  commit; `bd dolt push` exports again and the commit misses the last change otherwise.
-- A `bd` write on `main` leaves `.beads/issues.jsonl` modified, and `git pull --rebase` refuses a
-  dirty tree: commit the export first, then pull, `bd dolt push` and `git push`.
+- Git ignores `.beads/issues.jsonl` (the top-level `.gitignore`), so a bead change makes no
+  commit: make the `bd` writes, then run `bd dolt push`. The Dolt database is the record, and
+  `bd init` rebuilds it from `refs/dolt/data` on the GitHub remote.
+- That remote is public, so a bead names a record by its id and never carries a VIN, a claim
+  number, an order number or a file path.
 
 ## Session Completion
 

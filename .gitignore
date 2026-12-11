@@ -11,6 +11,8 @@ data/
 # Beads / Dolt files (added by bd init)
 .beads-credential-key
 .beads.gate.lock
+# The issue export is generated from the Dolt database, which syncs on its own.
+.beads/issues.jsonl
 .superpowers/
 # Brainstorming specs and task plans are working files. A decision that should
 # outlive the work is written as an ADR in docs/adr/.
