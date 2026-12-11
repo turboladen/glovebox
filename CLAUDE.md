@@ -69,6 +69,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, t
 # Run from another checkout, it removes the branch's worktree and local branch itself: join cleanup steps with `;`, not `&&`
 # Agent worktrees live in .claude/worktrees/ and stay locked while the agent's process lives:
 # `git worktree unlock <path>` before `git worktree remove --force <path>`
+# Review fixes go back to the worktree agent that wrote the branch (a message to its name resumes it with its context),
+# as a numbered list that says which commit of the stack each fix folds into
 # A branch stacked on a squash-merged PR: `git rebase --onto origin/main origin/<merged-branch>`
 # `/code-review <branch>` can leave that branch's worktree on a detached HEAD: check it out again
 # A forked `/code-review <branch>` runs in the session's current directory: start it from that branch's worktree so it can run the tests
@@ -81,6 +83,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, t
 # PRs from one session that share files (`base.html`, `view.rs`, `vehicle_detail.rs`, CLAUDE.md) go up as a stack, not as
 # independent PRs: build each branch on the one below, then `gh stack init <lower> <upper>`, `gh stack link <lower-pr> <upper-pr>`
 # and `gh stack merge <top-pr> --yes --squash`; the merge leaves the remote branches, so `git push origin --delete` them after
+# Merging the bottom PR of a registered stack makes GitHub rebase the upper branches onto `main` and retarget the next PR:
+# `git fetch`, then move each local branch to its remote head before committing to it
 # After rebasing one branch onto another, a read one adds meets the data the other adds (a renewal on the milestone page):
 # `just ci` runs the seed tests that catch it, so read a failure there as a rule to decide and not as a count to update
 # A conflict inside a tool `description` is a rewrapped string: take one side, add the other side's sentence, and run `just fmt`
@@ -1033,7 +1037,8 @@ crate. Run `cargo clippy --workspace --all-targets --locked -- -D warnings` to v
 warnings; it lints test code too. Add a per-function `#[expect(..., reason = "...")]` for
 unavoidable cases, such as a test that tells one long story. A test checks a list is empty with
 `test_support::assert_empty`, which prints the list when it is not, in preference to a bare
-`assert!(… .is_empty())`.
+`assert!(… .is_empty())`. Clippy refuses `assert!(!x.is_empty())` in a test as well: write
+`assert_ne!(x.len(), 0)`.
 Pedantic caps a function at 100 lines (`too_many_lines`), and `work_item::update`,
 `vehicle::update` and `budget::forecast_from` sit near it: move a new step into a helper. No
 service function carries an `#[allow]` for it; `service_record::update` and `incident::update`
