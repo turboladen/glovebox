@@ -720,3 +720,171 @@ async fn a_bad_due_date_is_a_tool_error_naming_the_argument() {
         .await;
     assert!(err.starts_with("next_due_on:"), "got: {err}");
 }
+
+// A car whose records run from 40,000 mi three years ago to 72,000 mi
+// yesterday, with oil changes at 40,000 mi and 70,000 mi only. The tool
+// judges on the server's clock, so the dates count from it.
+async fn car_with_an_oil_gap(t: &common::TestClient) -> i64 {
+    let year = common::today_text()[..4].parse::<i32>().unwrap();
+    let yesterday = glovebox_shared::services::today()
+        .pred_opt()
+        .unwrap()
+        .to_string();
+    let v = common::add_vehicle(t, "Gap").await;
+    let oil = t
+        .call(
+            "add_schedule_item",
+            json!({
+                "vehicle_id": v, "name": "Oil", "interval_miles": 10_000,
+                "interval_months": 12, "is_factory_recommended": true
+            }),
+        )
+        .await["id"]
+        .clone();
+    for (mileage, recorded_at) in [(40_000, format!("{}-01-01", year - 3)), (72_000, yesterday)] {
+        t.call(
+            "log_mileage",
+            json!({ "vehicle_id": v, "mileage": mileage, "recorded_at": recorded_at }),
+        )
+        .await;
+    }
+    for (mileage, on) in [
+        (40_000, format!("{}-01-01", year - 3)),
+        (70_000, format!("{}-06-01", year - 1)),
+    ] {
+        t.call(
+            "record_service",
+            json!({
+                "vehicle_id": v, "service_date": on, "mileage": mileage,
+                "description": "Oil change", "performed_by": "self",
+                "schedule_item_ids": [oil]
+            }),
+        )
+        .await;
+    }
+    v
+}
+
+fn marks(listed: &serde_json::Value) -> Vec<i64> {
+    let all = listed.as_array().expect("an array");
+    all.iter()
+        .map(|m| m["mark_miles"].as_i64().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn list_passed_milestones_lists_the_gaps_and_counts_every_result() {
+    let t = connect().await;
+    let v = car_with_an_oil_gap(&t).await;
+
+    let listed = t
+        .call("list_passed_milestones", json!({ "vehicle_id": v }))
+        .await;
+
+    assert_eq!(marks(&listed), [70_000, 60_000, 50_000, 40_000, 30_000]);
+    // The mark at 70,000 mi was done, so nothing is listed and the counts say so.
+    assert_eq!(listed[0]["factory_items"], json!([]));
+    assert_eq!(
+        listed[0]["counts"],
+        json!({ "done": 1, "not_done": 0, "no_record": 0 })
+    );
+    assert_eq!(listed[1]["name"], "60k service");
+    assert_eq!(listed[1]["counts"]["not_done"], 1);
+    assert_eq!(listed[1]["factory_items"][0]["name"], "Oil");
+    assert_eq!(listed[1]["factory_items"][0]["result"], "not_done");
+    assert_eq!(listed[1]["factory_items"][0]["service"], json!(null));
+    assert_eq!(listed[4]["factory_items"][0]["result"], "no_record");
+    assert_eq!(
+        listed[4]["records_start_note"],
+        "The records start at 40,000 mi."
+    );
+}
+
+#[tokio::test]
+async fn list_passed_milestones_with_include_done_lists_the_service_that_counted() {
+    let t = connect().await;
+    let v = car_with_an_oil_gap(&t).await;
+
+    let listed = t
+        .call(
+            "list_passed_milestones",
+            json!({ "vehicle_id": v, "mark": 70_000, "include_done": true }),
+        )
+        .await;
+
+    assert_eq!(marks(&listed), [70_000]);
+    let item = &listed[0]["factory_items"][0];
+    assert_eq!(item["result"], "done");
+    assert_eq!(item["service"]["odometer"], 70_000);
+    assert_eq!(item["service"]["miles_from_mark"], 0);
+    assert_eq!(item["service"]["odometer_is_estimate"], false);
+}
+
+#[tokio::test]
+async fn list_passed_milestones_refuses_a_mark_off_the_grid_or_not_reached() {
+    let t = connect().await;
+    let v = car_with_an_oil_gap(&t).await;
+
+    for mark in [55_000, 80_000] {
+        let err = t
+            .call_err(
+                "list_passed_milestones",
+                json!({ "vehicle_id": v, "mark": mark }),
+            )
+            .await;
+        assert!(err.starts_with("mark:"), "{mark}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn list_passed_milestones_answers_empty_for_a_car_with_no_record() {
+    let t = connect().await;
+    let v = common::add_vehicle(&t, "Bare").await;
+
+    let listed = t
+        .call("list_passed_milestones", json!({ "vehicle_id": v }))
+        .await;
+
+    assert_eq!(listed, json!([]));
+}
+
+#[tokio::test]
+async fn list_passed_milestones_rejects_an_unknown_argument_and_a_missing_car() {
+    let t = connect().await;
+    let v = car_with_an_oil_gap(&t).await;
+
+    common::assert_unknown_field_rejected(
+        &t,
+        "list_passed_milestones",
+        json!({ "vehicle_id": v, "marks": 60_000 }),
+        "marks",
+    )
+    .await;
+    let err = t
+        .call_err("list_passed_milestones", json!({ "vehicle_id": v + 100 }))
+        .await;
+    assert!(err.contains("not found"), "{err}");
+}
+
+#[tokio::test]
+async fn list_passed_milestones_reads_only_the_named_car() {
+    let t = connect().await;
+    let gap = car_with_an_oil_gap(&t).await;
+    let other = common::add_vehicle(&t, "Other").await;
+
+    let listed = t
+        .call("list_passed_milestones", json!({ "vehicle_id": other }))
+        .await;
+    assert_eq!(listed, json!([]));
+    let err = t
+        .call_err(
+            "list_passed_milestones",
+            json!({ "vehicle_id": other, "mark": 60_000 }),
+        )
+        .await;
+    assert!(err.starts_with("mark:"), "{err}");
+    let own = t
+        .call("list_passed_milestones", json!({ "vehicle_id": gap }))
+        .await;
+    assert_eq!(marks(&own).len(), 5);
+}

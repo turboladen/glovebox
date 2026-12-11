@@ -3,11 +3,11 @@
 use rmcp::{ErrorData as McpError, model::CallToolResult, tool, tool_router};
 
 use super::{GloveboxMcp, Parameters, domain_result};
-use glovebox_shared::services::schedule;
+use glovebox_shared::services::{milestone, schedule, today};
 
 use crate::schemas::{
-    AddScheduleItemInput, DismissScheduleItemInput, ListScheduleInput, RestoreScheduleItemInput,
-    UpdateScheduleItemInput,
+    AddScheduleItemInput, DismissScheduleItemInput, ListPassedMilestonesInput, ListScheduleInput,
+    RestoreScheduleItemInput, UpdateScheduleItemInput,
 };
 
 #[tool_router(router = schedule_router, vis = "pub(super)")]
@@ -61,6 +61,53 @@ impl GloveboxMcp {
                 &*self.db,
                 p.vehicle_id,
                 p.include_dismissed.unwrap_or(false),
+            )
+            .await,
+        )
+    }
+
+    #[tool(
+        name = "list_passed_milestones",
+        description = "Read back each 10,000-mile mark the car has passed, newest first, item by \
+                       item: what the records say about every maintenance item whose mileage \
+                       interval divides the mark. `done` means a service that did the item reads \
+                       inside the mark's window. `not_done` means the recorded readings reach \
+                       both edges of the window, no service did the item there and every service \
+                       of the item has an odometer. `no_record` means no service did it and the \
+                       records start after the window's lower edge, end before its upper edge, or \
+                       hold a service of the item no reading can place; it is not evidence the \
+                       work was skipped, only that the records say nothing, so report it as a \
+                       question about missing records, never as late work. By default each mark \
+                       lists only its `not_done` and `no_record` items (`factory_items` and \
+                       `other_items`), with `counts` covering all three results; send \
+                       `include_done: true` to list the `done` items with their services. A mark \
+                       carries `passed_by` (the first reading at or above it), the records' start \
+                       and end (`records_start_miles`, `records_end_miles`), `time_only_items` \
+                       (the names of items counted only by time, which are not judged), \
+                       `unplaced_services` (how many services of the mark's items have no \
+                       odometer and no reading to place them), and notes present only when they \
+                       apply: `records_start_note` and `records_end_note` say where the records \
+                       start or end when that explains a `no_record` item, and `unplaced_note` \
+                       says that services were left out of the reading because no odometer places \
+                       them. The list starts at the first mark at or above the start of the \
+                       records minus 10,000 miles and holds every passed mark from there up, so \
+                       nothing below it was judged. Send `mark` to read one mark; a mark off the \
+                       10,000-mile grid or not reached yet is an error. A car with no passed mark \
+                       answers an empty list. Read it after importing a history, and use \
+                       `whats_coming` instead for what is due next."
+    )]
+    async fn list_passed_milestones(
+        &self,
+        params: Parameters<ListPassedMilestonesInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let p = tool_input!(params, "list_passed_milestones");
+        domain_result(
+            milestone::list_passed(
+                &*self.db,
+                p.vehicle_id,
+                p.mark,
+                p.include_done.unwrap_or(false),
+                today(),
             )
             .await,
         )

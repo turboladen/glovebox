@@ -9,12 +9,16 @@ use crate::services::reminders::{
     self, DueStatus, LastServiceInfo, ReminderStatus, RemindersResponse,
 };
 
+#[cfg(test)]
+mod fixtures;
+mod passed;
 mod retrospect;
 
+pub use passed::{PassedMilestone, list_passed};
 pub(crate) use retrospect::passed_marks_of;
 pub use retrospect::{
-    MilestoneRetrospect, PASSED_MARKS_SHOWN, PassedBy, RetrospectItem, SlotResult, SlotService,
-    passed_marks, retrospect,
+    MilestoneRetrospect, PASSED_MARKS_SHOWN, PassedBy, ResultCounts, RetrospectItem, SlotResult,
+    SlotService, all_passed_marks, passed_marks, passed_milestones, retrospect,
 };
 
 /// The distance between two milestones.

@@ -34,9 +34,16 @@ left out.
    with the negative amount the invoice shows, never a negative `fee`.
 6. After the last document, call `whats_coming` and say which schedule items have no history: an
    item whose `baseline` is `purchase` or `none` has no service on record, so its history is
-   missing and it is not necessarily late. Then point Steve at the passed-milestone pages on the
-   web page, linked from the car's History tab, which show for each 10,000-mile mark which
-   items were done, so he can see gaps between services that the reminders do not show.
+   missing and it is not necessarily late. Then call `list_passed_milestones` and tell Steve the
+   gaps: each `not_done` or `no_record` item at a passed 10,000-mile mark. The list starts at the
+   first mark at or above the start of the records minus 10,000 miles, so say that nothing below
+   it was judged. Put each as a question
+   about a missing record ("no oil change is on file between 40,000 and 70,000 mi; do you have an
+   invoice for one?"), never as late work, because `no_record` says only that the records are
+   silent and `not_done` says only that no service on file did it. Say what `records_start_note`
+   and `records_end_note` give when a mark carries them. Then point Steve at the passed-milestone
+   pages on the web page, linked from the car's History tab, which show the same marks with the
+   services that did each item.
 7. The car's printable service history is on the web page at `/vehicles/{vid}/history/print`,
    linked from the car's History tab. Offer it when Steve wants a copy of what is now on file.
 8. No document is stored, only what you file from it. Do not offer to attach or link a document

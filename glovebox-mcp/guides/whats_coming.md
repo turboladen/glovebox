@@ -38,6 +38,9 @@
    manufacturer's 70k list includes them, but a recent service did them (`last_service`). The
    milestone covers only the items glovebox tracks, not every line of the manufacturer's
    inspection checklist, so say so if Steve asks whether it is the whole package.
+   When Steve asks what was missed at a mark the car has passed, call `list_passed_milestones`
+   and read its `not_done` and `no_record` items as questions about missing records, not as
+   late work.
    Read `wear` too: one entry per brake axle and one for the tires as a set, most urgent first.
    `latest` and `limit` carry a `text` to quote. When `miles_left` is present, say about when the
    limit comes (`due_on`) and fold an `overdue` or `due_soon` entry into the trip; when it is

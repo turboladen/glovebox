@@ -43,6 +43,21 @@ pub struct ListScheduleInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ListPassedMilestonesInput {
+    /// Vehicle id, from `list_vehicles`.
+    pub vehicle_id: i32,
+    /// Read only this mark, in miles, such as 60000. It must be a multiple of
+    /// 10,000 that the car has reached; the call is refused otherwise.
+    /// Omit it to read every passed mark, newest first.
+    pub mark: Option<i32>,
+    /// Also list the items that read `done`, each with the service that
+    /// counted. Default false: only `not_done` and `no_record` items are
+    /// listed, and `counts` covers all three results either way.
+    pub include_done: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AddScheduleItemInput {
     /// Vehicle id, from `list_vehicles`.
     pub vehicle_id: i32,
