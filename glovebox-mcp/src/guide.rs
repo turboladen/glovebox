@@ -20,6 +20,7 @@ pub enum GuideTopic {
     FixingMistakes,
     LookingThingsUp,
     Shops,
+    ImportingAHistory,
 }
 
 impl GuideTopic {
@@ -35,6 +36,7 @@ impl GuideTopic {
             Self::FixingMistakes => include_str!("../guides/fixing_mistakes.md"),
             Self::LookingThingsUp => include_str!("../guides/looking_things_up.md"),
             Self::Shops => include_str!("../guides/shops.md"),
+            Self::ImportingAHistory => include_str!("../guides/importing_a_history.md"),
         }
     }
 }

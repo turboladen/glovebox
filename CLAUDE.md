@@ -313,7 +313,8 @@ role, the opening steps, the topic list and the ground rules, within 8,000 chara
 Desktop caps project instructions at 16,000 (`tests/reads.rs` checks the length and the topics;
 `docs/adr/0035-the-server-serves-its-workflow-guides.md`). A conversation reads only the guide for
 its task, so a rule two kinds of work need is stated in both guides, as the quote rule is in
-`filing_an_invoice` and `fixing_mistakes`.
+`filing_an_invoice` and `fixing_mistakes`. The `importing_a_history` topic covers a stack of old
+documents and sends the client to `filing_an_invoice` for each one.
 
 Inputs are schemars-derived structs in `src/schemas/`, one module per handler file with the same
 name (`schemas/vehicles.rs` holds the inputs `handler/vehicles.rs` uses), and `src/schemas.rs`

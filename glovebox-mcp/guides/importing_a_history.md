@@ -1,0 +1,30 @@
+# Importing a car's back history
+
+Steve may hand you a stack of old documents for one car: invoices, repair orders, receipts and
+claim letters. The records are filed one document at a time, and then you check what the stack
+left out.
+
+1. Filing a document is `filing_an_invoice`, once per document, so read that guide too and follow
+   it for each one. Do not batch several documents into one `record_service`.
+2. An old incident needs the day it happened. Ask Steve, and never let `log_incident` take its
+   default of now for a problem that is not new, because the incident would then read as
+   something that happened today and would sort among the newest records.
+3. To find a part you already recorded, call `search_records` with its order number, part number
+   or seller, scoped to `parts`. Do not list every part of a car to look for one: a car with a
+   long history has more parts than a reply holds.
+4. When one order holds parts for more than one car, ask Steve which car each part is on before
+   you record it. An order number alone does not say, and a part on the wrong car is a record
+   that someone has to find and move.
+5. A service an insurer paid has an accident behind it. Log the accident with `log_incident`
+   (category `accident`), put the claim details Steve gives you on it with `update_incident`, and
+   name it in the service's `resolved_incident_ids`, so the claim and the repair read as one
+   story.
+6. After the last document, call `whats_coming` and say which schedule items have no history: an
+   item whose `baseline` is `purchase` or `none` has no service on record, so its history is
+   missing and it is not necessarily late. Then point Steve at the passed-milestone pages on the
+   web page, linked from the car's History tab, which show for each 10,000-mile mark which
+   items were done, so he can see gaps between services that the reminders do not show.
+7. The car's printable service history is on the web page at `/vehicles/{vid}/history/print`,
+   linked from the car's History tab. Offer it when Steve wants a copy of what is now on file.
+8. No document is stored, only what you file from it. Do not offer to attach or link a document
+   to a record.

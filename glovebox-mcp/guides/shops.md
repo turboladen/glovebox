@@ -9,6 +9,8 @@ this shop cost me" from it.
   shop (a dealer under its other name, the same shop with or without its address), ask Steve
   whether it is the same shop. A second shop of the same name is refused unless both carry
   different addresses, as two locations of one chain do.
+- Before suggesting a merge, read both shops' notes. Two names at one address can be two
+  successive owners, which Steve keeps apart.
 - When two listed shops are one, ask Steve which name to keep and fold them together with
   `merge_shops`. Tell him about every value in its `discarded` list. Every service and appointment
   of the merged shop then reads the kept shop's name, and `search_records` finds the shop and its

@@ -44,7 +44,8 @@ impl GloveboxMcp {
                        invoice; `looking_things_up` before searching, listing records, reading \
                        what a part's warranty covers or reporting what the car has cost; `shops` \
                        before adding, merging, correcting or deleting a shop, and before \
-                       answering from a shop's history."
+                       answering from a shop's history; `importing_a_history` before filing a \
+                       car's back history from a stack of old documents."
     )]
     fn guide(params: Parameters<GuideInput>) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "guide");
@@ -73,28 +74,29 @@ impl GloveboxMcp {
         description = "Full-text search across everything: vehicles, service history, incidents \
                        (and their followups), research findings, maintenance schedule items, \
                        planned work with its needs and researched options, appointments, to-dos, \
-                       parts and shops. A part is found by its own name and numbers or by an item \
-                       inside it when it is a kit, such as a filter's number in an oil change \
-                       kit; the hit is the part. A part number in the query finds the part or kit \
-                       that carries it however the number is spaced or punctuated, and is listed \
-                       first even when the query's other words do not match it; the whole stored \
-                       number must match, and a number written in a note or an invoice line \
-                       matches as typed. The same number also finds the job whose researched \
-                       option carries it, listed after the parts. Returns ranked hits with \
-                       snippets, each with a `kind` and an `id`. A match on a need or an option \
-                       is a `work_item` hit on its job, with the matching text as the snippet. A \
-                       `work_item` hit is read with `get_checklist` and `work_item_id`, and an \
-                       `appointment` hit with `get_checklist` and `appointment_id`; a `todo` hit \
-                       carries `appointment_id` when the to-do is on an appointment and shows in \
-                       that appointment's `get_checklist`, or with neither id when the hit \
-                       carries none. A `shop` hit is read with `get_shop` and has a null \
-                       `vehicle_id`; a shop's name also finds its five newest services as \
-                       `service` hits, listed after the shop. A `research_finding` hit is read \
-                       with `get_research_finding`; a `recall` hit is a recall, whose `id` is the \
-                       `finding_id` that `list_recalls` shows and `set_recall_status` takes, and \
-                       the finding tools do not find it. The `research` scope covers both kinds. \
-                       Narrow with `scope` and/or `vehicle_id`; with `vehicle_id`, a shop is \
-                       found only when a service or an appointment of that vehicle names it."
+                       parts and shops. A part is found by its own name, numbers and order number \
+                       or by an item inside it when it is a kit, such as a filter's number in an \
+                       oil change kit; the hit is the part. A part number in the query finds the \
+                       part or kit that carries it however the number is spaced or punctuated, \
+                       and is listed first even when the query's other words do not match it; the \
+                       whole stored number must match, and a number written in a note or an \
+                       invoice line matches as typed. The same number also finds the job whose \
+                       researched option carries it, listed after the parts. Returns ranked hits \
+                       with snippets, each with a `kind` and an `id`. A match on a need or an \
+                       option is a `work_item` hit on its job, with the matching text as the \
+                       snippet. A `work_item` hit is read with `get_checklist` and \
+                       `work_item_id`, and an `appointment` hit with `get_checklist` and \
+                       `appointment_id`; a `todo` hit carries `appointment_id` when the to-do is \
+                       on an appointment and shows in that appointment's `get_checklist`, or with \
+                       neither id when the hit carries none. A `shop` hit is read with `get_shop` \
+                       and has a null `vehicle_id`; a shop's name also finds its five newest \
+                       services as `service` hits, listed after the shop. A `research_finding` \
+                       hit is read with `get_research_finding`; a `recall` hit is a recall, whose \
+                       `id` is the `finding_id` that `list_recalls` shows and `set_recall_status` \
+                       takes, and the finding tools do not find it. The `research` scope covers \
+                       both kinds. Narrow with `scope` and/or `vehicle_id`; with `vehicle_id`, a \
+                       shop is found only when a service or an appointment of that vehicle names \
+                       it."
     )]
     async fn search_records(
         &self,
