@@ -593,10 +593,7 @@ async fn an_interval_change_and_its_reason_come_back_in_list_schedule() {
     assert_eq!(changes[0]["old_interval_miles"], 10000);
     assert_eq!(changes[0]["new_interval_miles"], 5000);
     assert_eq!(changes[0]["reason"], "Stage 1 tune");
-    assert_eq!(
-        changes[0]["changed_on"],
-        glovebox_shared::services::today().to_string()
-    );
+    assert_eq!(changes[0]["changed_on"], common::today_text());
     assert_eq!(
         listed[0]["effective_item"]["notes"],
         serde_json::Value::Null
@@ -630,7 +627,7 @@ async fn a_stated_due_date_reaches_whats_coming_and_null_clears_it() {
             }),
         )
         .await;
-    let today = glovebox_shared::services::today().to_string();
+    let today = common::today_text();
     assert_eq!(added["next_due_on"], due.to_string());
     assert_eq!(added["next_due_stated_on"], today);
     let listed = t.call("list_schedule", json!({ "vehicle_id": v.id })).await;

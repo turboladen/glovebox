@@ -69,7 +69,7 @@
       <li class="row row--wait">
         <span class="key at-key">{{ i.title }}</span>
         <span class="at-wide" data-l="Kind"><span class="vh">Kind </span>{{ i.category }}</span>
-        <span class="at-date" data-l="Date"><span class="vh">Date </span>{{ i.date }}</span>
+        <span class="at-date" data-l="Date"><span class="vh">Date </span>{% if let Some(d) = i.date %}{{ d }}{% else %}<span class="empty">Date unknown</span>{% endif %}</span>
         <span class="at-job" data-l="Job"><span class="vh">Job </span>{% if let Some(id) = i.job_id %}<a href="/vehicles/{{ vid }}/jobs/{{ id }}">Job planned</a>{% else %}<span class="empty">Not planned</span>{% endif %}</span>
       </li>
       {% endfor %}

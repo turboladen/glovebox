@@ -334,9 +334,11 @@ async fn rows(
         query = query.filter(incident::Column::Category.eq(category));
     }
     let mut incidents = query.all(db).await?;
-    // The stored text of a bare day sorts below every time on that day, so
-    // the rows are ordered and cut in memory.
-    incidents.sort_by_key(|i| std::cmp::Reverse((i.occurred_at.or_end_of_day(), i.id)));
+    // The stored text of a bare day sorts below every time on that day, and
+    // a month's text below that month's days, so the rows are ordered and cut
+    // in memory, the id breaking a tie.
+    incidents
+        .sort_by_key(|i| std::cmp::Reverse((crate::dates::newest_first_key(i.occurred_at), i.id)));
     if let Some(limit) = filter.limit {
         incidents.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     }
@@ -431,7 +433,7 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         insurance_adjuster: Set(input.insurance_adjuster),
         insurance_adjuster_phone: Set(input.insurance_adjuster_phone),
         recurrence_of_id: Set(input.recurrence_of_id),
-        occurred_at: Set(input.occurred_at.unwrap_or_else(crate::dates::local_now)),
+        occurred_at: Set(input.occurred_at.resolve()),
         ..Default::default()
     };
     let inc = model.insert(&txn).await?;
@@ -1001,7 +1003,9 @@ pub(crate) async fn release_resolved(
 mod tests {
     use super::*;
     use crate::{
+        dates::{DayOrTime, EventDate},
         entities::{incident::IncidentCategory, work_item, work_item::JobStatus},
+        inputs::incident::When,
         test_support::{date, test_db},
         vocab::Vocabulary,
     };
@@ -1078,7 +1082,7 @@ mod tests {
                 &db,
                 vid,
                 NewIncident {
-                    occurred_at: Some(date(at)),
+                    occurred_at: When::At(date(at)),
                     ..new_incident(title, IncidentCategory::Note)
                 },
             )
@@ -1091,6 +1095,136 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].incident.title, "newer");
         assert_eq!(listed[1].incident.title, "older");
+    }
+
+    #[tokio::test]
+    async fn an_incident_keeps_a_month_a_year_or_no_date_as_given() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db).await;
+        for (when, stored) in [
+            (When::At(date("2025-10")), Some("2025-10")),
+            (When::At(date("2025")), Some("2025")),
+            (When::Unknown, None),
+        ] {
+            let created = create(
+                &db,
+                vid,
+                NewIncident {
+                    occurred_at: when,
+                    ..new_incident("Rattle", IncidentCategory::Noise)
+                },
+            )
+            .await
+            .unwrap();
+            let fetched = get(&db, vid, created.incident.id).await.unwrap();
+            assert_eq!(
+                fetched
+                    .incident
+                    .occurred_at
+                    .map(|at| at.to_string())
+                    .as_deref(),
+                stored
+            );
+            let json = serde_json::to_value(&fetched).unwrap();
+            assert_eq!(json["occurred_at"], serde_json::json!(stored));
+        }
+    }
+
+    // A date nobody gave is the current time, as `save_note` relies on.
+    #[tokio::test]
+    async fn an_incident_given_no_date_is_dated_now() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db).await;
+        let created = create(&db, vid, new_incident("Note", IncidentCategory::Note))
+            .await
+            .unwrap();
+        let at = created.incident.occurred_at.expect("a date");
+        assert!(matches!(at, EventDate::Exact(DayOrTime::Time(_))), "{at}");
+        assert_eq!(at.first_day(), crate::services::today());
+    }
+
+    // A month or a year counts as the end of its span, an unknown date comes
+    // after every known one, and the limit cuts after that order.
+    #[tokio::test]
+    async fn a_list_orders_a_coarse_date_by_its_end_and_an_unknown_one_last() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db).await;
+        for (title, when) in [
+            ("unknown", When::Unknown),
+            ("day", When::At(date("2025-10-20 08:00:00"))),
+            ("month", When::At(date("2025-10"))),
+            ("year", When::At(date("2025"))),
+            ("later unknown", When::Unknown),
+            ("november", When::At(date("2025-11-01"))),
+        ] {
+            create(
+                &db,
+                vid,
+                NewIncident {
+                    occurred_at: when,
+                    ..new_incident(title, IncidentCategory::Noise)
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let titles = |listed: Vec<IncidentWithDetails>| -> Vec<String> {
+            listed.into_iter().map(|i| i.incident.title).collect()
+        };
+        let all = list_filtered(&db, vid, IncidentFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            titles(all),
+            [
+                "year",
+                "november",
+                "month",
+                "day",
+                "later unknown",
+                "unknown"
+            ]
+        );
+        let first = IncidentFilter {
+            limit: Some(3),
+            ..Default::default()
+        };
+        assert_eq!(
+            titles(list_filtered(&db, vid, first).await.unwrap()),
+            ["year", "november", "month"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_update_sets_a_month_or_marks_the_date_unknown() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db).await;
+        let inc = create(&db, vid, new_incident("Rattle", IncidentCategory::Noise))
+            .await
+            .unwrap()
+            .incident
+            .id;
+        let month = UpdateIncident {
+            occurred_at: Some(Some(date("2025-10"))),
+            ..Default::default()
+        };
+        let updated = update(&db, vid, inc, month).await.unwrap();
+        assert_eq!(updated.incident.occurred_at, Some(date("2025-10")));
+
+        let untouched = UpdateIncident {
+            title: Some("Rattle over bumps".into()),
+            ..Default::default()
+        };
+        let updated = update(&db, vid, inc, untouched).await.unwrap();
+        assert_eq!(updated.incident.occurred_at, Some(date("2025-10")));
+
+        let unknown = UpdateIncident {
+            occurred_at: Some(None),
+            ..Default::default()
+        };
+        let updated = update(&db, vid, inc, unknown).await.unwrap();
+        assert_eq!(updated.incident.occurred_at, None);
+        assert_eq!(get(&db, vid, inc).await.unwrap().incident.occurred_at, None);
     }
 
     #[tokio::test]
@@ -1702,7 +1836,7 @@ mod tests {
             ("Rattle", IncidentCategory::Noise, "2026-04-05"),
         ] {
             let input = NewIncident {
-                occurred_at: Some(date(occurred_at)),
+                occurred_at: When::At(date(occurred_at)),
                 ..new_incident(title, category)
             };
             create(&db, vid, input).await.unwrap();
@@ -1750,7 +1884,7 @@ mod tests {
             ("Same day, no time", "2026-05-05"),
         ] {
             let input = NewIncident {
-                occurred_at: Some(date(occurred_at)),
+                occurred_at: When::At(date(occurred_at)),
                 ..new_incident(title, IncidentCategory::Noise)
             };
             create(&db, vid, input).await.unwrap();

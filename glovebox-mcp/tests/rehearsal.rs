@@ -115,6 +115,7 @@ async fn a_new_owner_can_set_up_file_an_invoice_and_ask_whats_coming() {
             "log_incident",
             json!({
                 "vehicle_id": vehicle_id,
+                "occurred_at": common::today_text(),
                 "title": "Water pump weeping",
                 "category": "shop_observation",
                 "noticed_during_service_id": service_id

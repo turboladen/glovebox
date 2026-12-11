@@ -3,6 +3,10 @@
 - **Status:** Accepted
 - **Date:** 2026-11-14
 
+> **Note (2026-12-10):** `incidents.occurred_at` is a `dates::EventDate`, which also holds a month
+> or a year, and it may be empty when the date is unknown. `DayOrTime` stays as decided here for
+> followups and odometer readings. See ADR-0041.
+
 ## Context
 
 Every date and timestamp in `glovebox-shared` was a `String` over SQLite TEXT. Dates were

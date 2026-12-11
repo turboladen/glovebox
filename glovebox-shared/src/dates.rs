@@ -1,9 +1,9 @@
-//! The date vocabulary of the records: the event-time type and the parsers
+//! The date vocabulary of the records: the event-time types and the parsers
 //! for dates the owner types.
 
 use std::{fmt, str::FromStr};
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use sea_orm::DeriveValueType;
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +12,8 @@ use crate::error::{DomainError, DomainResult};
 const DAY: &str = "%Y-%m-%d";
 const TIME: &str = "%Y-%m-%d %H:%M:%S";
 const TIME_WITH_T: &str = "%Y-%m-%dT%H:%M:%S";
+const MONTH: &str = "%Y-%m";
+const YEAR: &str = "%Y";
 
 /// When something happened, as far as the owner knows it: a calendar day, or
 /// a date and time on the owner's own clock (no zone is recorded).
@@ -128,6 +130,146 @@ impl<'de> Deserialize<'de> for DayOrTime {
     }
 }
 
+/// When an event happened, to the precision the owner knows it: an exact day
+/// or date and time, a month, or a year.
+///
+/// It is stored and serialized as `YYYY-MM-DD HH:MM:SS`, `YYYY-MM-DD`,
+/// `YYYY-MM` or `YYYY`, every part zero-padded. Build a month or a year with
+/// [`EventDate::month_of`] or [`EventDate::year_of`], so one span has one
+/// value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, DeriveValueType)]
+#[sea_orm(value_type = "String")]
+pub enum EventDate {
+    Exact(DayOrTime),
+    /// A month, held as its first day.
+    Month(NaiveDate),
+    /// A year, held as its first day.
+    Year(NaiveDate),
+}
+
+impl EventDate {
+    /// The month that holds `day`.
+    #[must_use]
+    pub fn month_of(day: NaiveDate) -> Self {
+        Self::Month(day - chrono::Days::new(u64::from(day.day0())))
+    }
+
+    /// The year that holds `day`.
+    #[must_use]
+    pub fn year_of(day: NaiveDate) -> Self {
+        Self::Year(day - chrono::Days::new(u64::from(day.ordinal0())))
+    }
+
+    /// The first day of the span the value stands for. A day or a date and
+    /// time gives its own day.
+    #[must_use]
+    pub fn first_day(self) -> NaiveDate {
+        match self {
+            Self::Exact(at) => at.day(),
+            Self::Month(first) | Self::Year(first) => first,
+        }
+    }
+
+    /// The last day of the span the value stands for. A day or a date and
+    /// time gives its own day.
+    #[must_use]
+    pub fn last_day(self) -> NaiveDate {
+        let months = match self {
+            Self::Exact(at) => return at.day(),
+            Self::Month(_) => 1,
+            Self::Year(_) => 12,
+        };
+        // Only a span that ends on the last day chrono can hold has no next day.
+        self.first_day()
+            .checked_add_months(chrono::Months::new(months))
+            .and_then(|next| next.pred_opt())
+            .unwrap_or(NaiveDate::MAX)
+    }
+
+    /// The moment the value stands for when it is ordered among times: an
+    /// exact value as [`DayOrTime::or_end_of_day`] gives it, and a month or a
+    /// year as the last second of its last day, so a coarse date counts as
+    /// the end of its span as a bare day counts as the end of its day.
+    #[must_use]
+    pub fn or_end_of_span(self) -> NaiveDateTime {
+        match self {
+            Self::Exact(at) => at.or_end_of_day(),
+            Self::Month(_) | Self::Year(_) => DayOrTime::Day(self.last_day()).or_end_of_day(),
+        }
+    }
+}
+
+/// The key a newest-first list sorts a record's date by, in reverse: a date
+/// counts as the end of its span ([`EventDate::or_end_of_span`]), and an
+/// unknown date orders below every date, so it comes last.
+#[must_use]
+pub fn newest_first_key(at: Option<EventDate>) -> Option<NaiveDateTime> {
+    at.map(EventDate::or_end_of_span)
+}
+
+impl From<DayOrTime> for EventDate {
+    fn from(at: DayOrTime) -> Self {
+        Self::Exact(at)
+    }
+}
+
+impl From<NaiveDate> for EventDate {
+    fn from(day: NaiveDate) -> Self {
+        Self::Exact(DayOrTime::Day(day))
+    }
+}
+
+impl fmt::Display for EventDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Exact(at) => at.fmt(f),
+            Self::Month(day) => write!(f, "{}", day.format(MONTH)),
+            Self::Year(day) => write!(f, "{}", day.format(YEAR)),
+        }
+    }
+}
+
+/// The text is none of the forms an [`EventDate`] takes.
+#[derive(Debug, thiserror::Error)]
+#[error("not a date, a date and time, a month or a year")]
+pub struct NotAnEventDate;
+
+// A month or a year is read as its first day and counts only when it prints
+// back as the text it came from, as `canonical_day` requires of a day. The
+// calendar has no year zero, so `0000` is refused.
+fn canonical_span(value: &str, format: &str, first_day_suffix: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(&format!("{value}{first_day_suffix}"), DAY)
+        .ok()
+        .filter(|day| day.year() >= 1 && day.format(format).to_string() == value)
+}
+
+impl FromStr for EventDate {
+    type Err = NotAnEventDate;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value
+            .parse::<DayOrTime>()
+            .map(Self::Exact)
+            .ok()
+            .or_else(|| canonical_span(value, MONTH, "-01").map(Self::month_of))
+            .or_else(|| canonical_span(value, YEAR, "-01-01").map(Self::year_of))
+            .ok_or(NotAnEventDate)
+    }
+}
+
+impl Serialize for EventDate {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for EventDate {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
 /// Reads a calendar date the owner typed for `field`.
 ///
 /// # Errors
@@ -152,6 +294,23 @@ pub fn parse_day_or_time(field: &str, value: &str) -> DomainResult<DayOrTime> {
         )
     })
 }
+
+/// Reads when an event happened as the owner typed it for `field`: a date
+/// (`YYYY-MM-DD`), a date and time (`YYYY-MM-DD HH:MM:SS`, or with a `T`
+/// between them), a month (`YYYY-MM`) or a year (`YYYY`).
+///
+/// # Errors
+/// `Invalid` on `field` unless `value` is one of those forms with every part
+/// zero-padded and names a real day, month or year.
+pub fn parse_event_date(field: &str, value: &str) -> DomainResult<EventDate> {
+    value
+        .parse()
+        .map_err(|NotAnEventDate| DomainError::invalid(field, EVENT_DATE_FORMS))
+}
+
+/// The forms [`parse_event_date`] takes, as its error states them.
+pub const EVENT_DATE_FORMS: &str = "must be a date like 2027-05-01, a date and time like \
+                                    2027-05-01 14:30:00, a month like 2027-05 or a year like 2027";
 
 /// [`parse_date`] for a date the owner may leave out.
 ///
@@ -289,6 +448,135 @@ mod tests {
             assert_eq!(
                 err,
                 "at: must be a date like 2027-05-01 or a date and time like 2027-05-01 14:30:00",
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_event_date_prints_as_it_is_stored() {
+        for text in [
+            "2026-01-05 08:03:00",
+            "2026-01-05",
+            "2026-01",
+            "2026",
+            "0001",
+        ] {
+            let parsed: EventDate = text.parse().unwrap();
+            assert_eq!(parsed.to_string(), text);
+            let json = serde_json::to_string(&parsed).unwrap();
+            assert_eq!(json, format!("\"{text}\""));
+            assert_eq!(serde_json::from_str::<EventDate>(&json).unwrap(), parsed);
+        }
+        assert_eq!(
+            "2026-01".parse::<EventDate>().unwrap(),
+            EventDate::month_of(ymd(2026, 1, 1))
+        );
+        assert_eq!(
+            "2026-01-05".parse::<EventDate>().unwrap(),
+            EventDate::from(ymd(2026, 1, 5))
+        );
+    }
+
+    #[test]
+    fn a_month_or_year_holding_any_day_prints_and_spans_the_same() {
+        let month = EventDate::month_of(ymd(2024, 2, 17));
+        assert_eq!(month.to_string(), "2024-02");
+        assert_eq!(month.first_day(), ymd(2024, 2, 1));
+        assert_eq!(month.last_day(), ymd(2024, 2, 29));
+        let year = EventDate::year_of(ymd(2025, 6, 3));
+        assert_eq!(year.to_string(), "2025");
+        assert_eq!(year.first_day(), ymd(2025, 1, 1));
+        assert_eq!(year.last_day(), ymd(2025, 12, 31));
+    }
+
+    #[test]
+    fn two_days_of_one_month_or_year_give_one_value() {
+        assert_eq!(
+            EventDate::month_of(ymd(2024, 2, 17)),
+            EventDate::month_of(ymd(2024, 2, 1))
+        );
+        assert_eq!(
+            EventDate::month_of(ymd(2024, 2, 29)),
+            "2024-02".parse().unwrap()
+        );
+        assert_eq!(
+            EventDate::year_of(ymd(2025, 12, 31)),
+            EventDate::year_of(ymd(2025, 1, 1))
+        );
+        assert_eq!(EventDate::year_of(ymd(2025, 6, 3)), "2025".parse().unwrap());
+        assert_eq!(
+            EventDate::month_of(ymd(2024, 2, 17)),
+            EventDate::Month(ymd(2024, 2, 1))
+        );
+    }
+
+    #[test]
+    fn an_unknown_date_orders_below_every_date() {
+        let key = |text: &str| newest_first_key(Some(text.parse().unwrap()));
+        assert!(newest_first_key(None) < key("0001"));
+        assert_eq!(key("2025-12"), key("2025-12-31"));
+    }
+
+    #[test]
+    fn an_exact_event_date_spans_its_own_day() {
+        let at: EventDate = "2026-01-05 08:03:00".parse().unwrap();
+        assert_eq!(at.first_day(), ymd(2026, 1, 5));
+        assert_eq!(at.last_day(), ymd(2026, 1, 5));
+        assert_eq!(
+            at.or_end_of_span(),
+            ymd(2026, 1, 5).and_hms_opt(8, 3, 0).unwrap()
+        );
+        let day: EventDate = "2026-01-05".parse().unwrap();
+        assert_eq!(
+            day.or_end_of_span(),
+            ymd(2026, 1, 5).and_hms_opt(23, 59, 59).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_coarse_date_orders_as_the_end_of_its_span() {
+        let end = |text: &str| text.parse::<EventDate>().unwrap().or_end_of_span();
+        assert_eq!(
+            end("2025-12"),
+            ymd(2025, 12, 31).and_hms_opt(23, 59, 59).unwrap()
+        );
+        assert_eq!(end("2025"), end("2025-12-31"));
+        assert!(end("2025-11") < end("2025-12-01"));
+        assert!(end("2025-11") > end("2025-11-30 23:00:00"));
+    }
+
+    #[test]
+    fn parse_event_date_refuses_unreal_and_unpadded_forms() {
+        for good in [
+            "2026-01-05",
+            "2026-01-05 08:03:00",
+            "2026-01-05T08:03:00",
+            "2026-12",
+            "2026",
+        ] {
+            parse_event_date("at", good).unwrap();
+        }
+        for bad in [
+            "2026-13",
+            "2026-00",
+            "2026-1",
+            "0000",
+            "0000-01",
+            "26",
+            "+2026",
+            " 2026",
+            "2026 ",
+            "12026",
+            "2026-02-30",
+            "unknown",
+            "",
+        ] {
+            let err = parse_event_date("at", bad).unwrap_err().to_string();
+            assert_eq!(
+                err,
+                "at: must be a date like 2027-05-01, a date and time like 2027-05-01 14:30:00, a \
+                 month like 2027-05 or a year like 2027",
                 "{bad:?}"
             );
         }

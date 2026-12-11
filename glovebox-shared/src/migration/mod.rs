@@ -27,6 +27,7 @@ mod m20261126_000001_wear_readings;
 mod m20261202_000001_schedule_interval_changes;
 mod m20261204_000001_checklist_search;
 mod m20261204_000002_deleted_records;
+mod m20261210_000001_incident_date_unknown;
 mod schema;
 
 pub struct Migrator;
@@ -62,6 +63,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_000001_schedule_interval_changes::Migration),
             Box::new(m20261204_000001_checklist_search::Migration),
             Box::new(m20261204_000002_deleted_records::Migration),
+            Box::new(m20261210_000001_incident_date_unknown::Migration),
         ]
     }
 }

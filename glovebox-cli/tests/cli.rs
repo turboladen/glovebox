@@ -91,7 +91,7 @@ async fn seed_fills_the_named_environment() {
     assert!(text.contains("2 vehicles"), "{text}");
     assert!(text.contains("4 appointments"), "{text}");
     assert!(
-        text.ends_with("3 services, 11 odometer readings, 4 incidents, 1 note and 1 recall."),
+        text.ends_with("3 services, 11 odometer readings, 6 incidents, 1 note and 1 recall."),
         "{text}"
     );
     assert!(!live.exists(), "GLOVEBOX_DB_PATH must be ignored");

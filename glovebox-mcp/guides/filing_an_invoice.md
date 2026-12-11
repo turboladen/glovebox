@@ -109,8 +109,9 @@
    `resolved: true` by its title, whether the invoice named it or a completed job brought it, so
    he hears that it is resolved and can say when it is not (`update_incident` with
    `resolved: false` reopens it). Then read `open_incidents`, the incidents this visit could have
-   fixed and did not: still unresolved, dated no later than the service, and neither noticed
-   during it nor brought by one of its jobs. Ask whether this visit fixed any of them. When it
+   fixed and did not: still unresolved, dated no later than the service (a month or a year that
+   starts by the service's last day counts, and so does an incident with no date), and neither
+   noticed during it nor brought by one of its jobs. Ask whether this visit fixed any of them. When it
    did, call `correct_service` with a `resolved_incident_ids` list holding every incident the
    invoice names plus this one (the list replaces the old one). An entry with
    `planned_work_item_ids` has a job planned for it: ask whether that job was part of this visit,

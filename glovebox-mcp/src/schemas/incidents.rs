@@ -1,15 +1,34 @@
 //! Inputs for the incident and note tools.
 
 use glovebox_shared::{
-    dates,
+    dates::{self, EventDate},
     entities::incident::IncidentCategory,
-    error::DomainResult,
+    error::{DomainError, DomainResult},
     inputs::incident::{NewFollowup, NewIncident, UpdateFollowup, UpdateIncident},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::nullable;
+
+// The word an incident's `occurred_at` takes for a date nobody knows.
+const UNKNOWN: &str = "unknown";
+
+// Reads an incident's `occurred_at`: `None` for `unknown`, else the date.
+fn incident_date(value: &str) -> DomainResult<Option<EventDate>> {
+    if value == UNKNOWN {
+        return Ok(None);
+    }
+    value.parse().map(Some).map_err(|_| {
+        DomainError::invalid(
+            "occurred_at",
+            format!(
+                "{}, or `{UNKNOWN}` when nobody knows",
+                dates::EVENT_DATE_FORMS
+            ),
+        )
+    })
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -26,8 +45,8 @@ pub struct LogIncidentInput {
     pub description: Option<String>,
     /// Odometer reading when it happened.
     pub odometer: Option<i32>,
-    /// When it happened, `YYYY-MM-DD HH:MM:SS` or just `YYYY-MM-DD`. Defaults to the current local date and time.
-    pub occurred_at: Option<String>,
+    /// Required. When it happened: a day (`YYYY-MM-DD`), a date and time (`YYYY-MM-DD HH:MM:SS`), a month (`YYYY-MM`) or a year (`YYYY`) when that is all the owner knows, or `unknown` when nobody knows. A problem noticed in this conversation sends today's date; an old problem never does.
+    pub occurred_at: String,
     /// OBD-II codes if a scanner was involved, e.g. "P0301,P0420".
     pub obd_codes: Option<String>,
     /// Free-form notes.
@@ -49,7 +68,7 @@ impl LogIncidentInput {
                 title: self.title,
                 description: self.description,
                 odometer: self.odometer,
-                occurred_at: dates::parse_optional_day_or_time("occurred_at", self.occurred_at)?,
+                occurred_at: incident_date(&self.occurred_at)?.into(),
                 obd_codes: self.obd_codes,
                 notes: self.notes,
                 recurrence_of_id: self.recurrence_of_id,
@@ -110,8 +129,12 @@ pub struct UpdateIncidentInput {
     pub category: Option<IncidentCategory>,
     /// New title. When a planned job is filed from the incident, this prints on the appointment's work sheet for the shop, so keep it to what the shop may read.
     pub title: Option<String>,
-    /// When it happened, `YYYY-MM-DD HH:MM:SS` or just `YYYY-MM-DD`.
-    pub occurred_at: Option<String>,
+    /// When it happened: a day (`YYYY-MM-DD`), a date and time (`YYYY-MM-DD HH:MM:SS`), a month (`YYYY-MM`) or a year (`YYYY`).
+    ///
+    /// Send `unknown` or `null` when nobody knows the date; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<String>")]
+    pub occurred_at: Option<Option<String>>,
     /// Mark resolved or unresolved by hand, e.g. fixed with no invoice. Resolving by hand is remembered (`resolved_by_hand`), and undoing a service's work later leaves such an incident resolved. Omit to leave the flag to the service links.
     pub resolved: Option<bool>,
     /// REPLACES the services that fixed it with exactly this list. A non-empty list marks the incident resolved; an empty list removes every fixing service and marks it unresolved, unless the owner resolved it by hand. A service that completed a job filed from the incident stays whatever the list says, and naming it here changes nothing, so the list alone neither resolves nor reopens the incident while only such services are on it; send `resolved`, or take the job off with `correct_service`. A `resolved` sent in the same call wins. Omit to leave the links alone.
@@ -234,7 +257,10 @@ impl UpdateIncidentInput {
             UpdateIncident {
                 category: self.category,
                 title: self.title,
-                occurred_at: dates::parse_optional_day_or_time("occurred_at", self.occurred_at)?,
+                occurred_at: self
+                    .occurred_at
+                    .map(|sent| sent.as_deref().map_or(Ok(None), incident_date))
+                    .transpose()?,
                 resolved: self.resolved,
                 resolved_by_service_ids: self.resolved_by_service_ids,
                 description: self.description,

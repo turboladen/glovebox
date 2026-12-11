@@ -8,8 +8,8 @@ use sea_orm::*;
 use serde::Serialize;
 
 use crate::{
-    dates::DayOrTime,
-    entities::{incident, mileage_log, service_record},
+    dates::{self, EventDate},
+    entities::{mileage_log, service_record},
     error::DomainResult,
 };
 
@@ -29,9 +29,9 @@ crate::vocab::vocabulary! {
 }
 
 /// One entry in the merged feed. `date` is the record's own domain date
-/// (`service_date`, `occurred_at`, or `recorded_at`), printed
-/// `YYYY-MM-DD[ HH:MM:SS]`. Granularity is mixed: a service has a day, while
-/// an incident or a reading may carry a time.
+/// (`service_date`, `occurred_at`, or `recorded_at`), printed as stored.
+/// Granularity is mixed: a service has a day, a reading may carry a time, and
+/// an incident may carry a time, a month, a year or no date at all.
 #[derive(Debug, Serialize)]
 pub struct ActivityItem {
     pub kind: ActivityKind,
@@ -39,8 +39,9 @@ pub struct ActivityItem {
     /// Owning vehicle.
     pub vehicle_id: i32,
     pub vehicle_name: String,
-    /// The day of a service, or the day or time of an incident or reading.
-    pub date: DayOrTime,
+    /// The day of a service, the day or time of a reading, or the date of an
+    /// incident as stored. `None` for an incident whose date is unknown.
+    pub date: Option<EventDate>,
     /// When the record was added (its row's `created_at`), in UTC. It is
     /// distinct from the domain `date`.
     pub created_at: chrono::DateTime<chrono::Utc>,
@@ -57,8 +58,9 @@ pub struct ActivityItem {
 }
 
 /// The `limit` most recent services + incidents + mileage logs for a
-/// vehicle, merged and sorted newest-first by their own dates. A `limit`
-/// above [`MAX_LIMIT`] returns that many.
+/// vehicle, merged and sorted newest-first by their own dates. A month or a
+/// year counts as the end of its span, and an incident with no date comes
+/// after every dated item. A `limit` above [`MAX_LIMIT`] returns that many.
 ///
 /// The reading a service logs is left out, because the service's own item
 /// already carries that odometer reading.
@@ -90,13 +92,12 @@ pub(crate) async fn recent_of(
         .all(db)
         .await?;
 
-    let incidents = incident::Entity::find()
-        .filter(incident::Column::VehicleId.eq(vehicle_id))
-        .order_by_desc(incident::Column::OccurredAt)
-        .order_by_desc(incident::Column::Id)
-        .limit(limit_u64)
-        .all(db)
-        .await?;
+    // The stored text of a month sorts below that month's days and an
+    // unknown date below every date, so an SQL cut by the stored text could
+    // drop an incident the feed's own order keeps. A vehicle has tens of
+    // incidents, so they are loaded whole, ordered and cut in memory.
+    let mut incidents = super::incident::list_rows(db, vehicle_id, None).await?;
+    incidents.truncate(limit);
 
     let mileage_logs = mileage_log::Entity::find()
         .filter(mileage_log::Column::VehicleId.eq(vehicle_id))
@@ -121,7 +122,7 @@ pub(crate) async fn recent_of(
                 .as_deref()
                 .and_then(super::trim_to_none)
                 .unwrap_or_else(|| format!("Service on {}", s.service_date)),
-            date: s.service_date.into(),
+            date: Some(s.service_date.into()),
             created_at: s.created_at,
             mileage: s.mileage,
             total_cost_cents: s.total_cost_cents,
@@ -149,7 +150,7 @@ pub(crate) async fn recent_of(
             id: m.id,
             vehicle_id,
             vehicle_name: vehicle_name.clone(),
-            date: m.recorded_at,
+            date: Some(m.recorded_at.into()),
             created_at: m.created_at,
             summary: reading_notes
                 .clone()
@@ -165,16 +166,15 @@ pub(crate) async fn recent_of(
     Ok(items)
 }
 
-/// Sort newest-first by the domain date, a bare day counting as the end of
-/// that day (see [`DayOrTime::or_end_of_day`]). Equal dates break by `kind` first
+/// Sort newest-first by the domain date as [`dates::newest_first_key`] orders
+/// it, so an unknown date comes last. Equal dates break by `kind` first
 /// (ids are per-table sequences, so they aren't comparable across kinds),
 /// then by `id` descending within a kind, where a higher id is a later
 /// insert. This keeps equal-date ordering deterministic.
 fn sort_newest_first(items: &mut [ActivityItem]) {
     items.sort_by(|a, b| {
-        b.date
-            .or_end_of_day()
-            .cmp(&a.date.or_end_of_day())
+        dates::newest_first_key(b.date)
+            .cmp(&dates::newest_first_key(a.date))
             .then_with(|| a.kind.as_str().cmp(b.kind.as_str()))
             .then_with(|| b.id.cmp(&a.id))
     });
@@ -187,7 +187,9 @@ mod tests {
         entities::incident::IncidentCategory,
         error::DomainError,
         inputs::{
-            incident::NewIncident, mileage::NewMileageEntry, service_record::NewServiceRecord,
+            incident::{NewIncident, When},
+            mileage::NewMileageEntry,
+            service_record::NewServiceRecord,
         },
         services::{incident as incident_svc, mileage as mileage_svc, service_record as svc_svc},
         test_support::{date, test_db},
@@ -227,9 +229,55 @@ mod tests {
         NewIncident {
             category: IncidentCategory::Note,
             title: title.into(),
-            occurred_at: Some(date(occurred_at)),
+            occurred_at: When::At(date(occurred_at)),
             ..Default::default()
         }
+    }
+
+    // A month counts as its last day, so it is newer than a day inside it
+    // although its stored text sorts lower, and the cut keeps it. An
+    // incident with no date comes after every dated item.
+    #[tokio::test]
+    async fn a_coarse_date_is_the_end_of_its_span_and_an_unknown_one_comes_last() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db).await;
+        let unknown = NewIncident {
+            occurred_at: When::Unknown,
+            ..incident("Rattle since who knows", "2000-01-01")
+        };
+        incident_svc::create(&db, vid, unknown).await.unwrap();
+        for (title, at) in [
+            ("Day", "2026-03-15"),
+            ("Month", "2026-03"),
+            ("Year", "2025"),
+        ] {
+            incident_svc::create(&db, vid, incident(title, at))
+                .await
+                .unwrap();
+        }
+        svc_svc::create(&db, vid, service("2026-01-10", "Oil change", None))
+            .await
+            .unwrap();
+
+        let items = recent(&db, vid, DEFAULT_LIMIT).await.unwrap();
+        let summaries: Vec<&str> = items.iter().map(|i| i.summary.as_str()).collect();
+        assert_eq!(
+            summaries,
+            [
+                "Month",
+                "Day",
+                "Oil change",
+                "Year",
+                "Rattle since who knows"
+            ]
+        );
+        let json = serde_json::to_value(&items).unwrap();
+        assert_eq!(json[0]["date"], "2026-03");
+        assert_eq!(json[3]["date"], "2025");
+        assert_eq!(json[4]["date"], serde_json::Value::Null);
+
+        let first = recent(&db, vid, 1).await.unwrap();
+        assert_eq!(first[0].summary, "Month");
     }
 
     #[tokio::test]
@@ -391,7 +439,7 @@ mod tests {
         }
         let items = recent(&db, vid, 3).await.unwrap();
         assert_eq!(items.len(), 3);
-        assert_eq!(items[0].date, date("2026-01-05"));
+        assert_eq!(items[0].date, Some(date("2026-01-05")));
     }
 
     #[tokio::test]

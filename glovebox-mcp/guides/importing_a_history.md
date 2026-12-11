@@ -6,9 +6,11 @@ left out.
 
 1. Filing a document is `filing_an_invoice`, once per document, so read that guide too and follow
    it for each one. Do not batch several documents into one `record_service`.
-2. An old incident needs the day it happened. Ask Steve, and never let `log_incident` take its
-   default of now for a problem that is not new, because the incident would then read as
-   something that happened today and would sort among the newest records.
+2. An old incident needs to say when it happened. Ask Steve, and give `log_incident` the day when
+   he knows it, a month such as `2025-10` or a year such as `2025` when that is all he knows, and
+   `unknown` when he does not know. Never send today's date for an old problem, because the
+   incident would then read as something that happened today and would sort among the newest
+   records.
 3. To find a part you already recorded, call `search_records` with its order number, part number
    or seller, scoped to `parts`. Do not list every part of a car to look for one. To list some,
    give `list_parts` a filter such as `order_ref` or `installed_service_id`; its rows are short,

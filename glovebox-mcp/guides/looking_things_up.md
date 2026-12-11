@@ -23,7 +23,7 @@ the notes, links or a kit's `contents`. To find one part, call `search_records` 
 number, seller or order number instead of listing every part of the car.
 Each list is newest first (services by service date, incidents by when they happened, parts by
 when they were recorded) and takes `limit` (at least 1), so ask for what the question needs: "the last three
-services" is `limit: 3`. An incident dated only to the day sorts as the end of that day. `list_services` also narrows by `from` and `to`, by `shop_id` and by
+services" is `limit: 3`. An incident dated only to the day sorts as the end of that day, one dated to a month or a year as the end of that month or year, and one with no date (`occurred_at: null`) after every dated one. `list_services` also narrows by `from` and `to`, by `shop_id` and by
 `work_kind`, which matches a service with any line of that kind, and `list_incidents` by
 `category` and `resolved`.
 When a part fails or Steve asks what a warranty still covers, call `list_parts` with

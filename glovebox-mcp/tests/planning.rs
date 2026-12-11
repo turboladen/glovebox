@@ -534,7 +534,7 @@ async fn completed_job_and_an_incident(
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": vehicle_id, "title": "Leak" }),
+            json!({ "vehicle_id": vehicle_id, "occurred_at": common::today_text(), "title": "Leak" }),
         )
         .await["id"]
         .clone();

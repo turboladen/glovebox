@@ -1658,6 +1658,7 @@ async fn work_sheet_names_the_car_and_the_symptom() {
             "log_incident",
             json!({
                 "vehicle_id": v,
+                "occurred_at": common::today_text(),
                 "title": "Rattle from the front left",
                 "description": "Over bumps below 20 mph."
             }),

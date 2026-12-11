@@ -8,7 +8,7 @@ use sea_orm::*;
 use serde::Serialize;
 
 use crate::{
-    dates::DayOrTime,
+    dates::EventDate,
     entities::{incident::IncidentCategory, work_item},
     error::DomainResult,
     services::{
@@ -130,7 +130,8 @@ pub struct WaitingIncident {
     pub id: i32,
     pub title: String,
     pub category: IncidentCategory,
-    pub occurred_at: DayOrTime,
+    /// The incident's date as stored, or `None` when it is unknown.
+    pub occurred_at: Option<EventDate>,
     /// The planned job that covers this incident.
     pub job_id: Option<i32>,
 }
@@ -294,7 +295,7 @@ mod tests {
         error::DomainError,
         inputs::{
             appointment::NewAppointment,
-            incident::NewIncident,
+            incident::{NewIncident, When},
             mileage::NewMileageEntry,
             need::NewNeed,
             work_item::{NewWorkItem, UpdateWorkItem},
@@ -463,6 +464,41 @@ mod tests {
         .unwrap()
         .incident
         .id
+    }
+
+    // The waiting list keeps an incident's date as stored, newest first with
+    // a month as its end, and puts one with no date last.
+    #[tokio::test]
+    async fn incidents_keep_a_coarse_or_unknown_date_and_list_the_unknown_last() {
+        let db = test_db().await;
+        let v = gti_at_64k(&db).await;
+        for (title, when) in [
+            ("Hum", When::Unknown),
+            ("Rattle", When::At(crate::test_support::date("2025-10"))),
+            ("Drip", When::At(crate::test_support::date("2025-10-31"))),
+        ] {
+            let input = NewIncident {
+                category: IncidentCategory::Noise,
+                title: title.into(),
+                occurred_at: when,
+                ..Default::default()
+            };
+            incident_svc::create(&db, v, input).await.unwrap();
+        }
+        let w = waiting(&db, v, crate::services::today()).await.unwrap();
+        let listed: Vec<(&str, Option<String>)> = w
+            .incidents
+            .iter()
+            .map(|i| (i.title.as_str(), i.occurred_at.map(|at| at.to_string())))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Drip", Some("2025-10-31".into())),
+                ("Rattle", Some("2025-10".into())),
+                ("Hum", None)
+            ]
+        );
     }
 
     fn plugs(w: &Waiting) -> Option<&WaitingMaintenance> {

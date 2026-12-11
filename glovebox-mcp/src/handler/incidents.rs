@@ -17,13 +17,18 @@ impl GloveboxMcp {
         description = "Log something that happened to a vehicle that isn't a completed repair: a \
                        noise, a leak, a warning light, an OBD code, damage, a collision. Before \
                        logging the first incident of a conversation, read `guide` with `topic: \
-                       \"capturing_an_advisory\"`. Collisions/crashes with another party go here \
-                       with category `accident`. If it's the same problem coming back, set \
-                       `recurrence_of_id` to the earlier incident. Use `shop_observation` with \
-                       `noticed_during_service_id` for anything a shop flagged but did not fix, \
-                       then `plan_work` the fix with a revisit-by. Use `record_service` for work \
-                       that was actually done (pass `resolved_incident_ids` to close incidents it \
-                       fixed), and `save_note` for plain facts to remember."
+                       \"capturing_an_advisory\"`. `occurred_at` is required: a day or a date and \
+                       time, a month (`2025-10`) or a year (`2025`) when that is all the owner \
+                       knows, or `unknown` when nobody knows. A problem noticed in this \
+                       conversation sends today's date; an old problem never does, because the \
+                       date orders the incident and decides which services can have fixed it. \
+                       Collisions/crashes with another party go here with category `accident`. If \
+                       it's the same problem coming back, set `recurrence_of_id` to the earlier \
+                       incident. Use `shop_observation` with `noticed_during_service_id` for \
+                       anything a shop flagged but did not fix, then `plan_work` the fix with a \
+                       revisit-by. Use `record_service` for work that was actually done (pass \
+                       `resolved_incident_ids` to close incidents it fixed), and `save_note` for \
+                       plain facts to remember."
     )]
     async fn log_incident(
         &self,
@@ -52,12 +57,14 @@ impl GloveboxMcp {
         name = "list_incidents",
         description = "The vehicle's incidents (noises, leaks, warning lights, damage, accidents, \
                        shop observations, notes), newest first (an incident dated only to the day \
-                       counts as the end of that day, and the later-logged of two at the same \
-                       moment comes first), each with its followups and the services that noticed \
-                       or fixed it. Pass `resolved: false` for what is still open and `category` \
-                       for one kind. `limit` keeps that many from the top of the list, after the \
-                       other filters, and must be at least 1. Use `get_incident` for one in full \
-                       and this tool to find an `incident_id` for `update_incident`."
+                       counts as the end of that day, one dated to a month or a year as the end \
+                       of that month or year, one with no date (`occurred_at: null`) after every \
+                       dated one, and the later-logged of two at the same moment comes first), \
+                       each with its followups and the services that noticed or fixed it. Pass \
+                       `resolved: false` for what is still open and `category` for one kind. \
+                       `limit` keeps that many from the top of the list, after the other filters, \
+                       and must be at least 1. Use `get_incident` for one in full and this tool \
+                       to find an `incident_id` for `update_incident`."
     )]
     async fn list_incidents(
         &self,
@@ -74,21 +81,23 @@ impl GloveboxMcp {
 
     #[tool(
         name = "update_incident",
-        description = "Correct or progress an incident: title, category, description, odometer, \
-                       codes, notes, accident and insurance details, repair cost, deductible, \
-                       payout, recurrence link, and `noticed_during_service_id` (the service \
-                       during which it was noticed). Send only the fields to change; null clears \
-                       a field, and a field left out is untouched. Set `resolved` to close it by \
-                       hand (e.g. fixed without an invoice), which is remembered in \
-                       `resolved_by_hand`, or reopen it. Undoing a service's work later leaves an \
-                       incident resolved by hand resolved. `resolved_by_service_ids` REPLACES the \
-                       services that fixed it: a non-empty list marks it resolved and an empty \
-                       list marks it unresolved (unless `resolved` is sent too or the owner \
-                       resolved it by hand). The list cannot remove a service that completed a \
-                       job filed from the incident, and naming such a service changes nothing: \
-                       send `resolved`, or take the job off with `correct_service`. For a fix \
-                       that has paperwork, prefer `record_service` with `resolved_incident_ids`. \
-                       To note a phone call or email about it, use `add_incident_followup`."
+        description = "Correct or progress an incident: title, category, when it happened \
+                       (`occurred_at` takes a day, a date and time, a month, a year, or \
+                       `unknown`, which records that nobody knows), description, odometer, codes, \
+                       notes, accident and insurance details, repair cost, deductible, payout, \
+                       recurrence link, and `noticed_during_service_id` (the service during which \
+                       it was noticed). Send only the fields to change; null clears a field, and \
+                       a field left out is untouched. Set `resolved` to close it by hand (e.g. \
+                       fixed without an invoice), which is remembered in `resolved_by_hand`, or \
+                       reopen it. Undoing a service's work later leaves an incident resolved by \
+                       hand resolved. `resolved_by_service_ids` REPLACES the services that fixed \
+                       it: a non-empty list marks it resolved and an empty list marks it \
+                       unresolved (unless `resolved` is sent too or the owner resolved it by \
+                       hand). The list cannot remove a service that completed a job filed from \
+                       the incident, and naming such a service changes nothing: send `resolved`, \
+                       or take the job off with `correct_service`. For a fix that has paperwork, \
+                       prefer `record_service` with `resolved_incident_ids`. To note a phone call \
+                       or email about it, use `add_incident_followup`."
     )]
     async fn update_incident(
         &self,

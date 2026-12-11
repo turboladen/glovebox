@@ -894,7 +894,7 @@ mod tests {
         .await;
         entities::incident::ActiveModel {
             vehicle_id: Set(vid),
-            occurred_at: Set(crate::dates::local_now()),
+            occurred_at: Set(Some(crate::dates::local_now().into())),
             category: Set(IncidentCategory::Noise),
             title: Set("Brake squeal".into()),
             ..Default::default()
@@ -934,7 +934,7 @@ mod tests {
         seed_service(&db, vid, "replaced brake pads").await;
         entities::incident::ActiveModel {
             vehicle_id: Set(vid),
-            occurred_at: Set(crate::dates::local_now()),
+            occurred_at: Set(Some(crate::dates::local_now().into())),
             category: Set(IncidentCategory::Noise),
             title: Set("Brake squeal".into()),
             ..Default::default()
@@ -1107,7 +1107,7 @@ mod tests {
         let vid = seed_vehicle(&db, "Golf R with unicorn paint").await;
         entities::incident::ActiveModel {
             vehicle_id: Set(vid),
-            occurred_at: Set(crate::dates::local_now()),
+            occurred_at: Set(Some(crate::dates::local_now().into())),
             category: Set(IncidentCategory::Noise),
             title: Set("Turbo whistle".into()),
             description: Set(Some("whistle under boost".into())),
@@ -1121,7 +1121,7 @@ mod tests {
             category: Set(IncidentCategory::Accident),
             title: Set("rear-ended at a stoplight".into()),
             description: Set(Some("rear-ended at a stoplight".into())),
-            occurred_at: Set(date("2026-02-01")),
+            occurred_at: Set(Some(date("2026-02-01"))),
             ..Default::default()
         }
         .insert(&db)
