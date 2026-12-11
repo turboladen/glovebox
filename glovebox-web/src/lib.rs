@@ -89,6 +89,10 @@ pub fn router(state: AppState) -> Router {
             "/vehicles/{vid}/history/print",
             get(pages::get_history_print),
         )
+        .route(
+            "/vehicles/{vid}/disclosures/print",
+            get(pages::get_disclosures_print),
+        )
         .route("/vehicles/{vid}/parts", get(pages::get_parts))
         .route("/vehicles/{vid}/costs", get(pages::get_costs))
         .route(

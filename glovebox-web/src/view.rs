@@ -28,6 +28,7 @@ use glovebox_shared::{
         checklist::{self, Checklist, HomeAppointment, JobView, NeedView, StepRow, VehicleHome},
         costs::CostSummary,
         date_label,
+        disclosures::{DisclosedIncident, DisclosedRecall, Disclosures, Section},
         history::VehicleHistory,
         incident::ServiceRef,
         milestone::{self, Milestone},
@@ -2150,6 +2151,8 @@ pub struct CarHistoryView {
     pub facts: Vec<(&'static str, String)>,
     /// The path of the vehicle's printable service history.
     pub print_href: String,
+    /// The path of the vehicle's printable disclosures.
+    pub disclosures_href: String,
     pub activity: Vec<ActivityRow>,
     /// Every appointment, whatever its status, in the order the shared
     /// history gives.
@@ -2183,6 +2186,7 @@ impl CarHistoryView {
                 .filter_map(|(label, value)| Some((label, value?)))
                 .collect(),
             print_href: crate::pages::history_print_path(v.id),
+            disclosures_href: crate::pages::disclosures_print_path(v.id),
             activity: r.recent_activity.iter().map(Into::into).collect(),
             appointments: r
                 .appointments
@@ -2335,7 +2339,7 @@ impl HistoryPageView {
         ];
         Self {
             name: v.name.clone(),
-            car: h.description.clone().unwrap_or_else(|| v.name.clone()),
+            car: car_line(h.description.as_deref(), &v.name),
             facts: facts
                 .into_iter()
                 .filter_map(|(label, value)| Some((label, value?)))
@@ -2344,6 +2348,117 @@ impl HistoryPageView {
             parts: h.installed_parts.iter().map(Into::into).collect(),
         }
     }
+}
+
+/// One item of a section of the printable disclosures page.
+pub struct DisclosureItem {
+    /// The day, month or year an incident is dated, or "Date unknown". A
+    /// recall has none.
+    pub when: Option<String>,
+    pub title: String,
+    /// What follows the title, such as a recall's campaign number.
+    pub tag: Option<String>,
+    /// The lines beneath the title: the description, how the incident stands
+    /// and a recall's line note.
+    pub notes: Vec<String>,
+}
+
+impl DisclosureItem {
+    fn incident(i: &DisclosedIncident, with_standing: bool) -> Self {
+        Self {
+            when: Some(
+                event_date_label(i.occurred_at).unwrap_or_else(|| "Date unknown".to_owned()),
+            ),
+            title: i.title.clone(),
+            tag: None,
+            notes: i
+                .description
+                .iter()
+                .cloned()
+                .chain(with_standing.then(|| i.status_line()))
+                .collect(),
+        }
+    }
+
+    fn recall(r: &DisclosedRecall) -> Self {
+        Self {
+            when: None,
+            title: r.title.clone(),
+            tag: r.campaign_number.as_ref().map(|c| format!("Campaign {c}")),
+            notes: r.line_note.iter().cloned().collect(),
+        }
+    }
+}
+
+/// One section of the printable disclosures page.
+pub struct DisclosureSection {
+    /// The id of the section's heading.
+    pub id: &'static str,
+    pub heading: &'static str,
+    /// Says that the section has no item, when it has none.
+    pub empty: Option<&'static str>,
+    pub items: Vec<DisclosureItem>,
+}
+
+/// The head and the three sections of a vehicle's printable disclosures.
+pub struct DisclosuresPageView {
+    /// The vehicle's name, which the browser's title shows.
+    pub name: String,
+    /// The year, make, model and trim, or the vehicle's name when it records
+    /// none of them.
+    pub car: String,
+    pub vin: Option<String>,
+    /// Says what the page lists and on which day.
+    pub statement: String,
+    pub sections: Vec<DisclosureSection>,
+}
+
+impl From<&Disclosures> for DisclosuresPageView {
+    fn from(d: &Disclosures) -> Self {
+        let section = |which, id, heading, items| DisclosureSection {
+            id,
+            heading,
+            empty: d.empty_sentence(which),
+            items,
+        };
+        let incidents = |list: &[DisclosedIncident], with_standing| {
+            list.iter()
+                .map(|i| DisclosureItem::incident(i, with_standing))
+                .collect()
+        };
+        Self {
+            name: d.name.clone(),
+            car: car_line(d.description.as_deref(), &d.name),
+            vin: d.vin.clone(),
+            statement: d.statement(),
+            sections: vec![
+                section(
+                    Section::Accidents,
+                    "disclosures-accidents",
+                    "Accidents",
+                    incidents(&d.accidents, true),
+                ),
+                section(
+                    Section::OpenIncidents,
+                    "disclosures-incidents",
+                    "Open incidents",
+                    incidents(&d.open_incidents, false),
+                ),
+                section(
+                    Section::OpenRecalls,
+                    "disclosures-recalls",
+                    "Open recalls",
+                    d.open_recalls.iter().map(DisclosureItem::recall).collect(),
+                ),
+            ],
+        }
+    }
+}
+
+/// The year, make, model and trim of a car, or its name when it records
+/// none of them.
+fn car_line(description: Option<&str>, name: &str) -> String {
+    description.unwrap_or(name).to_owned()
 }
 
 /// One day a part's record holds, with its label, such as "Installed".

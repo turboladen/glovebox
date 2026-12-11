@@ -4,6 +4,7 @@ pub mod budget;
 pub mod checklist;
 pub mod costs;
 pub mod detail;
+pub mod disclosures;
 pub mod finding;
 pub mod history;
 pub mod incident;

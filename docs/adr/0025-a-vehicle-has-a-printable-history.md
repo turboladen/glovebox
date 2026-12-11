@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Where it shows:** ADR-0039 puts the printable history at `/vehicles/{vid}/history/print`, linked from the car's History tab.
 - **Date:** 2026-11-24
+- **Note (2026-12-11):** This page lists services and installed parts and no incident or recall. A second printable page, `/vehicles/{vid}/disclosures/print`, lists the accidents, open incidents and open recalls (ADR-0051).
 
 ## Context
 

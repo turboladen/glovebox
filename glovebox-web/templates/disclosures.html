@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ v.name }}: Disclosures - Glovebox{% endblock %}
+{% block content %}
+<div class="noprint page">
+  <p>To put these disclosures on paper, use the browser's print command.</p>
+</div>
+<article class="ws page">
+  <header>
+    <h1>Disclosures</h1>
+    <p class="ws-car">{{ v.car }}</p>
+    {% if let Some(vin) = v.vin %}<p class="ws-facts"><span><span class="l">VIN</span> {{ vin }}</span></p>{% endif %}
+    <p>{{ v.statement }}</p>
+  </header>
+  {% for s in v.sections %}
+  <section class="ws-list" aria-labelledby="{{ s.id }}">
+    <h2 id="{{ s.id }}">{{ s.heading }}</h2>
+    {% if let Some(none) = s.empty %}<p>{{ none }}</p>{% endif %}
+    {% for i in s.items %}
+    <div class="ws-job">
+      <p class="ws-title">{% if let Some(w) = i.when %}<span>{{ w }}</span>{% endif %}<span>{{ i.title }}</span>{% if let Some(t) = i.tag %}<span class="l">{{ t }}</span>{% endif %}</p>
+      {% for n in i.notes %}<span class="ws-note">{{ n }}</span>{% endfor %}
+    </div>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</article>
+{% endblock %}

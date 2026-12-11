@@ -2623,6 +2623,7 @@ async fn every_page_of_a_missing_vehicle_is_the_not_found_page() {
         "/vehicles/999/coming-up",
         "/vehicles/999/history",
         "/vehicles/999/history/print",
+        "/vehicles/999/disclosures/print",
         "/vehicles/999/parts",
         "/vehicles/999/costs",
     ] {
@@ -2659,6 +2660,7 @@ async fn a_tabs_page_marks_itself_current_and_no_other_page_marks_a_tab() {
         (format!("/vehicles/{golf}/parts"), Some("Parts")),
         (costs_path(golf), Some("Costs")),
         (history_print_path(golf), None),
+        (disclosures_print_path(golf), None),
         (service_path(golf, service), None),
         (format!("/vehicles/{golf}/jobs/{brakes}"), None),
         (format!("/vehicles/{golf}/appointments/{planned}"), None),
@@ -3204,6 +3206,10 @@ async fn history_fixture(db: &DatabaseConnection) -> (i32, i32, i32, i32) {
 
 fn car_history_path(v: i32) -> String {
     format!("/vehicles/{v}/history")
+}
+
+fn disclosures_print_path(v: i32) -> String {
+    format!("/vehicles/{v}/disclosures/print")
 }
 
 fn history_print_path(v: i32) -> String {
@@ -4569,4 +4575,200 @@ async fn a_part_received_on_an_unknown_day_reads_received_on_every_page_that_sho
     let (_, parts) = page(app(db, "test"), get(&format!("/vehicles/{v}/parts"))).await;
     assert!(parts.contains("Received"), "{parts}");
     assert!(parts.contains("day unknown"), "{parts}");
+}
+
+const PRIVATE_WORDS: [&str; 9] = [
+    "NOTESMARK",
+    "FAULTMARK",
+    "OTHERNAMEMARK",
+    "OTHERPHONEMARK",
+    "OTHERINSMARK",
+    "POLICYMARK",
+    "ADJUSTERMARK",
+    "CLAIM-8675309",
+    "OBDMARK",
+];
+
+#[tokio::test]
+async fn the_disclosures_page_prints_its_three_sections_for_the_demo_car() {
+    let app = demo_app().await;
+    let (status, body) = page(app, get(&disclosures_print_path(1))).await;
+    assert_eq!(status, StatusCode::OK);
+    for detail in [
+        "<title>Demo GTI: Disclosures - Glovebox</title>",
+        "<h1>Disclosures</h1>",
+        "This page lists what the owner&#39;s records hold about this car on 2026-11-13.",
+        r#"<h2 id="disclosures-accidents">Accidents</h2>"#,
+        "<p>No accident is on record.</p>",
+        r#"<h2 id="disclosures-incidents">Open incidents</h2>"#,
+        "Clunk over bumps, front left",
+        "Date unknown",
+        r#"<h2 id="disclosures-recalls">Open recalls</h2>"#,
+    ] {
+        assert!(body.contains(detail), "missing {detail}: {body}");
+    }
+    let at = |text: &str| body.find(text).unwrap_or_else(|| panic!("no {text}"));
+    assert!(at("Accidents</h2>") < at("Open incidents</h2>"));
+    assert!(at("Open incidents</h2>") < at("Open recalls</h2>"));
+    for absent in ["<form", "<script", "Winter wheels are in the garage loft"] {
+        assert!(!body.contains(absent), "{absent} is shown: {body}");
+    }
+}
+
+#[tokio::test]
+async fn the_disclosures_page_never_prints_an_incidents_private_fields() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let marked = |category, title: &str| NewIncident {
+        category,
+        title: title.into(),
+        description: Some(format!("What happened to the {title}")),
+        occurred_at: When::At(date("2026-03-04")),
+        obd_codes: Some("OBDMARK".into()),
+        notes: Some("NOTESMARK".into()),
+        fault: Some("FAULTMARK".into()),
+        other_party_name: Some("OTHERNAMEMARK".into()),
+        other_party_phone: Some("OTHERPHONEMARK".into()),
+        other_party_email: Some("OTHERNAMEMARK@example.com".into()),
+        other_party_insurance: Some("OTHERINSMARK".into()),
+        other_party_policy_number: Some("POLICYMARK".into()),
+        insurance_claim_number: Some("CLAIM-8675309".into()),
+        insurance_adjuster: Some("ADJUSTERMARK".into()),
+        insurance_adjuster_phone: Some("ADJUSTERMARK".into()),
+        ..Default::default()
+    };
+    let mut ids = Vec::new();
+    for (category, title) in [
+        (IncidentCategory::Accident, "Fender bender"),
+        (IncidentCategory::Leak, "Oil seep"),
+    ] {
+        ids.push(
+            incident::create(&db, v, marked(category, title))
+                .await
+                .unwrap()
+                .incident
+                .id,
+        );
+    }
+    incident::update(
+        &db,
+        v,
+        ids[0],
+        glovebox_shared::inputs::incident::UpdateIncident {
+            total_repair_cost_cents: Some(Some(123_457)),
+            deductible_cents: Some(Some(98_765)),
+            insurance_payout_cents: Some(Some(76_543)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (_, body) = page(app(db, "test"), get(&disclosures_print_path(v))).await;
+    for printed in [
+        "Fender bender",
+        "What happened to the Fender bender",
+        "Oil seep",
+        "What happened to the Oil seep",
+        "2026-03-04",
+    ] {
+        assert!(body.contains(printed), "missing {printed}: {body}");
+    }
+    for word in PRIVATE_WORDS {
+        assert!(!body.contains(word), "{word} is shown: {body}");
+    }
+    for amount in [
+        "1234.57", "1,234.57", "987.65", "765.43", "123457", "98765", "76543",
+    ] {
+        assert!(!body.contains(amount), "{amount} is shown: {body}");
+    }
+}
+
+#[tokio::test]
+async fn a_car_with_nothing_to_disclose_prints_the_three_sentences() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let (status, body) = page(app(db, "test"), get(&disclosures_print_path(v))).await;
+    assert_eq!(status, StatusCode::OK);
+    for sentence in [
+        "<p>No accident is on record.</p>",
+        "<p>No open incident is on record.</p>",
+        "<p>No open recall is on record.</p>",
+        r#"<p class="ws-car">Golf</p>"#,
+    ] {
+        assert!(body.contains(sentence), "missing {sentence}: {body}");
+    }
+    assert!(!body.contains(">VIN<"), "{body}");
+}
+
+#[tokio::test]
+async fn a_resolved_accident_names_its_repair_and_a_recall_its_campaign() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let shop = glovebox_shared::test_support::add_shop(&db, "Body Works").await;
+    let service = glovebox_shared::services::service_record::create(
+        &db,
+        v,
+        glovebox_shared::inputs::service_record::NewServiceRecord {
+            service_date: date("2026-04-01"),
+            shop: Some(glovebox_shared::inputs::shop::ShopChoice::Id(shop)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .record
+    .id;
+    incident::create(
+        &db,
+        v,
+        NewIncident {
+            category: IncidentCategory::Accident,
+            title: "Rear-ended".into(),
+            occurred_at: When::At(date("2026-03")),
+            resolved_by_service_ids: Some(vec![service]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    glovebox_shared::test_support::seed_recall_under(&db, v, "24V123", "Fuel pump", Some("Golf"))
+        .await;
+    let (_, body) = page(app(db, "test"), get(&disclosures_print_path(v))).await;
+    for detail in [
+        "<span>2026-03</span><span>Rear-ended</span>",
+        r#"<span class="ws-note">Resolved by a service on 2026-04-01 at Body Works.</span>"#,
+        "<span>Fuel pump</span>",
+        r#"<span class="l">Campaign 24V123</span>"#,
+        "Listed for the Golf line, so it may not apply to this car.",
+    ] {
+        assert!(body.contains(detail), "missing {detail}: {body}");
+    }
+    assert!(!body.contains("href=\"/shops/"), "{body}");
+}
+
+#[tokio::test]
+async fn the_history_tab_links_the_disclosures_and_a_sold_cars_page_answers() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Old Jetta").insert_id(&db).await;
+    glovebox_shared::services::vehicle::archive(
+        &db,
+        v,
+        glovebox_shared::inputs::vehicle::VehicleSale::default(),
+    )
+    .await
+    .unwrap();
+    let app = app(db, "test");
+    let (_, tab) = page(app.clone(), get(&car_history_path(v))).await;
+    assert!(
+        tab.contains(&format!(
+            r#"<p><a href="/vehicles/{v}/disclosures/print">Printable disclosures</a></p>"#
+        )),
+        "{tab}"
+    );
+    let (status, body) = page(app, get(&disclosures_print_path(v))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("<title>Old Jetta: Disclosures - Glovebox</title>"),
+        "{body}"
+    );
 }
