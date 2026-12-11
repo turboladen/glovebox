@@ -7,7 +7,7 @@ use crate::{
     entities::{
         mileage_log,
         part::{self, PartStatus, Supplier},
-        service_record::{self, Payer},
+        service_record::{self, Payer, Performer},
         service_record_line_item::{self, WorkKind},
     },
     error::{DomainError, DomainResult},
@@ -53,8 +53,9 @@ pub struct CostSummary {
     /// What the owner paid: for a self-paid service its total minus its lines
     /// someone else paid (never below zero); for a service someone else paid,
     /// its lines marked `self` (never above its total); plus the parts the
-    /// owner bought. A service with no total counts for nothing. Sums with
-    /// `covered_cents` to `total_cost_cents`.
+    /// owner bought. A service with no total counts for nothing and is listed
+    /// in `services_without_total`. Sums with `covered_cents` to
+    /// `total_cost_cents`.
     pub out_of_pocket_cents: i64,
     /// What was charged but paid by someone else: per service, its total
     /// minus its out-of-pocket share (see `out_of_pocket_cents`).
@@ -76,10 +77,18 @@ pub struct CostSummary {
     /// the lines' own amounts, so they add up to the service totals only when
     /// every invoice's lines do. The split by payer is by line and is not
     /// comparable with the summary's `out_of_pocket_cents` and
-    /// `covered_cents`, which leave out a service with no total and hold each
-    /// service's split inside its total.
+    /// `covered_cents`, which leave out a service with no total (listed in
+    /// `services_without_total`) and hold each service's split inside its
+    /// total.
     pub by_work_kind: Vec<WorkKindCost>,
     pub service_count: usize,
+    /// The counted services someone else performed that have no total,
+    /// oldest first. Each adds nothing to the money figures, which are a
+    /// floor while this list has entries. A service the owner performed is
+    /// never listed, because it has no invoice and its spend is its
+    /// separately recorded parts. The list is empty when every counted
+    /// service someone else performed has a total.
+    pub services_without_total: Vec<ServiceWithoutTotal>,
     pub part_count: usize,
     /// The odometer miles the records cover: the highest odometer reading on
     /// record minus the mileage of the earliest-dated service or reading.
@@ -120,6 +129,40 @@ impl CostSummary {
             super::date_label(since)
         ))
     }
+
+    /// Says how many listed services have no total, such as
+    /// `3 services have no total, so these figures are a floor`, or `None`
+    /// when every one has a total.
+    #[must_use]
+    pub fn without_total_note(&self) -> Option<String> {
+        match self.services_without_total.len() {
+            0 => None,
+            1 => Some("1 service has no total, so these figures are a floor".to_owned()),
+            n => Some(format!(
+                "{n} services have no total, so these figures are a floor"
+            )),
+        }
+    }
+}
+
+/// A counted service someone else performed that records no total.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ServiceWithoutTotal {
+    pub service_id: i32,
+    pub service_date: chrono::NaiveDate,
+    pub description: Option<String>,
+}
+
+fn services_without_total(services: &[service_record::Model]) -> Vec<ServiceWithoutTotal> {
+    services
+        .iter()
+        .filter(|s| s.total_cost_cents.is_none() && s.performed_by != Performer::Owner)
+        .map(|s| ServiceWithoutTotal {
+            service_id: s.id,
+            service_date: s.service_date,
+            description: s.description.clone(),
+        })
+        .collect()
 }
 
 /// The fewest recorded miles over which a cost per 1000 miles is reported.
@@ -557,6 +600,7 @@ pub async fn summary_in(
         parts_subtotals_cents: sum_present(services.iter().map(|s| s.parts_cost_cents)),
         by_work_kind: by_work_kind(&services, &lines_by_service),
         service_count: services.len(),
+        services_without_total: services_without_total(&services),
         part_count: parts.len(),
         miles_covered,
         history_starts_on,
@@ -571,7 +615,7 @@ mod tests {
     use super::*;
     use crate::{
         entities::{mileage_log, service_recall_link, service_record_line_item},
-        test_support::{VehicleFixture, date, test_db},
+        test_support::{VehicleFixture, assert_empty, date, test_db},
     };
 
     async fn seed_vehicle(db: &impl ConnectionTrait, purchase_mileage: Option<i32>) -> i32 {
@@ -1563,6 +1607,119 @@ mod tests {
         assert_eq!(year.miles_covered, Some(10_500));
         assert_eq!(year.history_starts_on, Some(date("2025-12-20")));
         assert_eq!(year.cost_per_1000_miles_cents, Some(6_000));
+    }
+
+    async fn unpriced_service(db: &DatabaseConnection, vid: i32, day: &str, what: &str) -> i32 {
+        service_record::ActiveModel {
+            vehicle_id: Set(vid),
+            service_date: Set(date(day)),
+            description: Set(Some(what.into())),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap()
+        .id
+    }
+
+    #[tokio::test]
+    async fn services_without_a_total_are_listed_with_and_without_a_range() {
+        let db = test_db().await;
+        let vid = seed_three_years(&db).await;
+        assert_empty(&summary(&db, vid).await.unwrap().services_without_total);
+
+        let estimate = unpriced_service(&db, vid, "2025-09-01", "Estimate only").await;
+        let later = unpriced_service(&db, vid, "2026-09-01", "Alignment").await;
+
+        let all = summary(&db, vid).await.unwrap();
+        assert_eq!(
+            all.services_without_total,
+            [
+                ServiceWithoutTotal {
+                    service_id: estimate,
+                    service_date: date("2025-09-01"),
+                    description: Some("Estimate only".into()),
+                },
+                ServiceWithoutTotal {
+                    service_id: later,
+                    service_date: date("2026-09-01"),
+                    description: Some("Alignment".into()),
+                },
+            ]
+        );
+
+        let ranged = summary_in(&db, vid, range(Some("2026-01-01"), Some("2026-12-31")))
+            .await
+            .unwrap();
+        let ids: Vec<i32> = ranged
+            .services_without_total
+            .iter()
+            .map(|s| s.service_id)
+            .collect();
+        assert_eq!(ids, [later]);
+
+        let before = summary_in(&db, vid, range(Some("2024-01-01"), Some("2024-12-31")))
+            .await
+            .unwrap();
+        assert_empty(&before.services_without_total);
+    }
+
+    #[tokio::test]
+    async fn a_service_the_owner_performed_is_not_a_missing_total() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        service_record::ActiveModel {
+            vehicle_id: Set(vid),
+            service_date: Set(date("2026-03-01")),
+            description: Set(Some("Oil change".into())),
+            performed_by: Set(Performer::Owner),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+
+        let owner_only = summary(&db, vid).await.unwrap();
+        assert_eq!(owner_only.service_count, 1);
+        assert_empty(&owner_only.services_without_total);
+        assert_eq!(owner_only.without_total_note(), None);
+
+        let shop = unpriced_service(&db, vid, "2026-04-01", "Estimate only").await;
+        let both = summary(&db, vid).await.unwrap();
+        let ids: Vec<i32> = both
+            .services_without_total
+            .iter()
+            .map(|s| s.service_id)
+            .collect();
+        assert_eq!(ids, [shop]);
+    }
+
+    #[tokio::test]
+    async fn the_without_total_note_counts_the_services() {
+        let db = test_db().await;
+        let vid = seed_three_years(&db).await;
+        assert_eq!(summary(&db, vid).await.unwrap().without_total_note(), None);
+
+        unpriced_service(&db, vid, "2025-09-01", "Estimate only").await;
+        assert_eq!(
+            summary(&db, vid)
+                .await
+                .unwrap()
+                .without_total_note()
+                .as_deref(),
+            Some("1 service has no total, so these figures are a floor")
+        );
+
+        unpriced_service(&db, vid, "2026-09-01", "Alignment").await;
+        unpriced_service(&db, vid, "2026-10-01", "Inspection").await;
+        assert_eq!(
+            summary(&db, vid)
+                .await
+                .unwrap()
+                .without_total_note()
+                .as_deref(),
+            Some("3 services have no total, so these figures are a floor")
+        );
     }
 
     #[tokio::test]

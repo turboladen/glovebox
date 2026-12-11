@@ -119,21 +119,24 @@ impl GloveboxMcp {
                        per line: on a self-paid service, lines paid by someone else are covered; \
                        on a service someone else paid, only lines marked `self` are out of \
                        pocket; a line without its own `paid_by` follows its service. A service \
-                       with no total adds nothing to either figure. `covered_work` is where to \
-                       look for what warranty, a recall or insurance covered: one entry per \
-                       service that someone else paid or that has such a line, newest first, with \
-                       its id, date, description, `paid_by`, `payer_note`, \
-                       `covered_by_others_cents` and `out_of_pocket_cents` for that service (both \
-                       0 when it has no total; across the entries the covered figures add up to \
-                       `covered_cents`), the recalls it performed and its covered `lines` \
-                       (description, `work_kind`, payer and `cost_cents`, null when the line has \
-                       no amount); `covered_work_count` counts the entries. \
-                       `labor_subtotals_cents` and `parts_subtotals_cents` sum the subtotals \
-                       entered on services and are null when none was entered. \
-                       `cost_per_1000_miles_cents` divides the total by `miles_covered`, the \
-                       miles the records cover: the highest odometer reading on record minus the \
-                       mileage of the earliest-dated service or reading, which \
-                       `history_starts_on` dates. The purchase mileage is not used. Costs \
+                       with no total adds nothing to either figure, and one that someone else \
+                       performed is listed in `services_without_total` (id, date, description; a \
+                       service the owner performed is never listed, as it has no invoice), so \
+                       while that list has entries the totals are a floor and the reply says \
+                       which services are missing from them. `covered_work` is where to look for \
+                       what warranty, a recall or insurance covered: one entry per service that \
+                       someone else paid or that has such a line, newest first, with its id, \
+                       date, description, `paid_by`, `payer_note`, `covered_by_others_cents` and \
+                       `out_of_pocket_cents` for that service (both 0 when it has no total; \
+                       across the entries the covered figures add up to `covered_cents`), the \
+                       recalls it performed and its covered `lines` (description, `work_kind`, \
+                       payer and `cost_cents`, null when the line has no amount); \
+                       `covered_work_count` counts the entries. `labor_subtotals_cents` and \
+                       `parts_subtotals_cents` sum the subtotals entered on services and are null \
+                       when none was entered. `cost_per_1000_miles_cents` divides the total by \
+                       `miles_covered`, the miles the records cover: the highest odometer reading \
+                       on record minus the mileage of the earliest-dated service or reading, \
+                       which `history_starts_on` dates. The purchase mileage is not used. Costs \
                        recorded for only part of the car's life are spread over only those miles, \
                        so say when `history_starts_on` is recent. `miles_covered` is null when \
                        the records cover no miles. `cost_per_1000_miles_cents` is withheld (null) \

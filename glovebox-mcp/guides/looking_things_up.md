@@ -31,7 +31,10 @@ never the more generous bound.
 "what did I spend this year", pass `from` and `to` (inclusive dates); the reply then counts only
 the services and parts dated inside the range. Its cost per 1,000 miles is the range's cost over
 the miles from the latest odometer reading on or before `from` to the highest reading on or before
-`to`. `history_starts_on` dates the starting reading: when it is after `from`, no reading was that
+`to`. A service with no total adds nothing to the money figures: when `services_without_total` has
+entries, call the total a floor and name those services (date and description). It lists only
+services a shop or someone else performed; a service Steve did himself has no invoice, so it is
+never listed. `history_starts_on` dates the starting reading: when it is after `from`, no reading was that
 early, the miles before it are missing and the rate reads high, so say so. `by_work_kind` splits the lines into maintenance, repairs, mods
 and the rest, each with what Steve paid and what someone else covered. That split is by line, so do not compare
 it with the summary's own `out_of_pocket_cents` and `covered_cents` or present it as a share of
