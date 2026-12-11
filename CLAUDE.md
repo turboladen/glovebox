@@ -159,7 +159,7 @@ functions.
 `work_item`, `appointment`, `need`, `todo`, `undo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
 ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcoming` (the
 `whats_coming` answer: reminders, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
-`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (`head`: one vehicle with its last odometer reading and the estimate for today, for the strip every page of a car shows; `history`: its recent activity, its wear readings, its schedule's interval changes, its passed milestones and every appointment in `appointment::history` order, for its History tab), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
+`budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page and, through `milestone::passed_milestones` and `milestone::list_passed`, for the `list_passed_milestones` tool, which loads the car's records once and judges each mark from them, over every mark `all_passed_marks` lists and not the newest `PASSED_MARKS_SHOWN` the History tab links), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (`head`: one vehicle with its last odometer reading and the estimate for today, for the strip every page of a car shows; `history`: its recent activity, its wear readings, its schedule's interval changes, its passed milestones and every appointment in `appointment::history` order, for its History tab), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
 unscheduled job or one job, the past decisions across vehicles, and a car's Open work and Coming
 up tabs, `open_work` and `coming_up`, which `home` returns together for every car that is not
 archived; the MCP tools and the web page both render it), and `waiting` (what is not yet on an
@@ -298,8 +298,8 @@ named as things a person would say:
   `add_need_option`, `update_need_option`, `delete_need_option`, `mark_need_ordered`,
   `link_part_to_need`, `mark_need_received`, `return_part`, `add_todo`, `update_todo`,
   `delete_todo`
-- `schedule.rs`: `list_schedule`, `add_schedule_item`, `update_schedule_item`,
-  `dismiss_schedule_item`, `restore_schedule_item`
+- `schedule.rs`: `list_schedule`, `list_passed_milestones`, `add_schedule_item`,
+  `update_schedule_item`, `dismiss_schedule_item`, `restore_schedule_item`
 - `recalls.rs`: `check_recalls`, `list_recalls`, `set_recall_status`, `file_research_finding`,
   `list_research_findings`, `get_research_finding`, `update_research_finding`,
   `delete_research_finding`
@@ -817,7 +817,8 @@ A page is a view of the shared library, and a future page follows the same rules
   mileage interval divides the mark, each `done` (linking to the service nearest the mark in the
   item's window), `not_done` (the recorded readings reach both edges of the window) or
   `no_record`, and the head says where the records start or end when that explains a
-  `no_record` row. A mark off the 10,000-mile grid or not reached yet is the not-found page. The
+  `no_record` row. A mark off the 10,000-mile grid or not reached yet is the not-found page, and
+  `list_passed_milestones` refuses it as `Invalid`. The
   History tab links the passed marks newest first (`milestone::passed_marks`), from the
   first multiple of 10,000 at or above the start of the records minus 10,000 up to the first
   multiple at or above the highest recorded reading when the car has reached it, else the last

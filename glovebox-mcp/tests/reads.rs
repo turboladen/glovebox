@@ -645,6 +645,7 @@ async fn the_server_offers_exactly_the_expected_tools() {
             "list_mileage",
             "list_model_templates",
             "list_parts",
+            "list_passed_milestones",
             "list_planned_work",
             "list_recalls",
             "list_research_findings",

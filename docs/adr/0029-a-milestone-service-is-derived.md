@@ -147,3 +147,16 @@ read when a conversation needs it.
 - A car whose records start late reads its early marks as `no_record` throughout, and a mark
   with a 60,000-mile item reads that item `no_record` unless the records reach back 30,000
   miles before it.
+
+## Addendum 2026-12-11: the read is available over MCP
+
+`list_passed_milestones` returns the passed marks `milestone::passed_marks` lists, newest first,
+each as `milestone::retrospect` reads it, so the tool and the page never disagree about an item.
+The car's records are loaded once and each mark is judged from them. By default a mark lists only
+its `not_done` and `no_record` items, because the gaps are what a client reports, and its `counts`
+cover all three results; `include_done: true` adds the `done` items with the services that
+counted. The list holds every mark from the first multiple at or above the start of the records
+minus one step up to the newest, without the History tab's cut to the newest ten, so a gap low
+in a long history is reported. `no_record` is not evidence the work was skipped, so a client asks about a missing record
+and does not report late work. A `mark` argument reads one mark, and `retrospect`'s refusal of a
+mark off the grid or not reached reaches the client as an `Invalid` error.

@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::{MILESTONE_STEP_MILES, label, last_mark};
 use crate::{
-    entities::{service_record, vehicle},
+    entities::{maintenance_schedule_item, service_record, vehicle},
     error::{DomainError, DomainResult},
     services::{costs, reminders, schedule, vehicle as vehicle_svc},
 };
@@ -137,20 +137,41 @@ impl SlotService {
     }
 }
 
+/// How many items of a passed mark read each result.
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+pub struct ResultCounts {
+    pub done: usize,
+    pub not_done: usize,
+    pub no_record: usize,
+}
+
 impl MilestoneRetrospect {
+    fn all_items(&self) -> impl Iterator<Item = &RetrospectItem> {
+        self.factory_items.iter().chain(&self.other_items)
+    }
+
+    /// Counts the factory and other items by result, whether or not a reply
+    /// lists them.
+    #[must_use]
+    pub fn counts(&self) -> ResultCounts {
+        let count = |result| self.all_items().filter(|i| i.result == result).count();
+        ResultCounts {
+            done: count(SlotResult::Done),
+            not_done: count(SlotResult::NotDone),
+            no_record: count(SlotResult::NoRecord),
+        }
+    }
+
     /// One line counting the results, such as `7 done, 1 not done, 2 with no
     /// record`, leaving out a result no item has. With no item listed it
     /// says no item's interval divides the mark.
     #[must_use]
     pub fn summary(&self) -> String {
-        let count = |result| {
-            let all = self.factory_items.iter().chain(&self.other_items);
-            all.filter(|i| i.result == result).count()
-        };
+        let counts = self.counts();
         let parts: Vec<String> = [
-            (count(SlotResult::Done), "done"),
-            (count(SlotResult::NotDone), "not done"),
-            (count(SlotResult::NoRecord), "with no record"),
+            (counts.done, "done"),
+            (counts.not_done, "not done"),
+            (counts.no_record, "with no record"),
         ]
         .into_iter()
         .filter(|(n, _)| *n > 0)
@@ -179,8 +200,8 @@ impl MilestoneRetrospect {
     }
 
     fn no_record_items(&self) -> impl Iterator<Item = &RetrospectItem> {
-        let all = self.factory_items.iter().chain(&self.other_items);
-        all.filter(|i| i.result == SlotResult::NoRecord)
+        self.all_items()
+            .filter(|i| i.result == SlotResult::NoRecord)
     }
 
     /// Says where the records start, such as `The records start at 55,600
@@ -261,13 +282,27 @@ impl MilestoneRetrospect {
 /// The passed marks worth listing for a car that has reached
 /// `reached_miles` and whose recorded readings run from `records_start_miles`
 /// to `records_end_miles`, newest first and at most [`PASSED_MARKS_SHOWN`] of
-/// them. The oldest listed mark is the first multiple of
+/// them, for a page that links them. [`all_passed_marks`] has the whole list.
+#[must_use]
+pub fn passed_marks(
+    reached_miles: i32,
+    records_start_miles: Option<i32>,
+    records_end_miles: Option<i32>,
+) -> Vec<i32> {
+    let mut marks = all_passed_marks(reached_miles, records_start_miles, records_end_miles);
+    marks.truncate(PASSED_MARKS_SHOWN);
+    marks
+}
+
+/// Every passed mark worth reading for a car that has reached
+/// `reached_miles` and whose recorded readings run from `records_start_miles`
+/// to `records_end_miles`, newest first. The oldest is the first multiple of
 /// [`MILESTONE_STEP_MILES`] at or above the start minus one step. The newest
 /// is the first multiple at or above the end, listed only when
 /// `reached_miles` has passed it, else the last multiple `reached_miles` has
 /// passed. A car with no recorded reading lists none.
 #[must_use]
-pub fn passed_marks(
+pub fn all_passed_marks(
     reached_miles: i32,
     records_start_miles: Option<i32>,
     records_end_miles: Option<i32>,
@@ -284,11 +319,7 @@ pub fn passed_marks(
     // first multiple at or above `start`.
     let first = Ord::max((start + step - 1).div_euclid(step) - 1, 1);
     let last = Ord::min(reached / step, (end + step - 1).div_euclid(step));
-    (first..=last)
-        .rev()
-        .map(|n| n * step)
-        .take(PASSED_MARKS_SHOWN)
-        .collect()
+    (first..=last).rev().map(|n| n * step).collect()
 }
 
 /// The passed marks of vehicle `v` as of `today`, as [`passed_marks`] lists
@@ -307,7 +338,7 @@ pub(crate) async fn passed_marks_of(
     Ok(passed_marks(
         reached_from(v, estimate, &points),
         records_start(&points),
-        points.iter().map(|(_, m)| *m).max(),
+        records_end(&points),
     ))
 }
 
@@ -335,6 +366,11 @@ async fn record_points(
 // it would call a mark before the records `not_done`.
 fn records_start(points: &[(NaiveDate, i32)]) -> Option<i32> {
     points.iter().min().map(|(_, miles)| *miles)
+}
+
+// The records end at the highest reading.
+fn records_end(points: &[(NaiveDate, i32)]) -> Option<i32> {
+    points.iter().map(|(_, m)| *m).max()
 }
 
 // A sold car is driven by someone else, so its projection says nothing about
@@ -398,33 +434,54 @@ pub async fn retrospect(
     mark_miles: i32,
     today: NaiveDate,
 ) -> DomainResult<MilestoneRetrospect> {
-    let v = vehicle_svc::require(db, vehicle_id).await?;
-    if mark_miles <= 0 || mark_miles % MILESTONE_STEP_MILES != 0 {
-        return Err(DomainError::invalid(
-            "mark",
-            format!(
-                "{} mi is not a milestone; a milestone is a multiple of {} mi",
-                reminders::miles_label(mark_miles),
-                reminders::miles_label(MILESTONE_STEP_MILES)
-            ),
-        ));
-    }
-    let points = record_points(db, &v, today).await?;
-    let (estimate, _, avg_daily, _) =
-        reminders::estimate_mileage(db, vehicle_id, &v, today).await?;
-    let reached = reached_from(&v, estimate, &points);
-    if mark_miles > reached {
-        return Err(DomainError::invalid(
-            "mark",
-            format!(
-                "the car has not reached {} mi; it is at about {} mi",
-                reminders::miles_label(mark_miles),
-                reminders::miles_label(reached)
-            ),
-        ));
-    }
+    load(db, vehicle_id, today).await?.judge(mark_miles)
+}
 
-    let mut package = Vec::new();
+/// Reads every mark of vehicle `vehicle_id` that [`all_passed_marks`] lists,
+/// as [`retrospect`] reads each one, newest mark first. The list is not cut
+/// to [`PASSED_MARKS_SHOWN`]. A car with no passed mark gives an empty list.
+///
+/// # Errors
+/// `NotFound` for a vehicle that does not exist.
+pub async fn passed_milestones(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    today: NaiveDate,
+) -> DomainResult<Vec<MilestoneRetrospect>> {
+    let data = load(db, vehicle_id, today).await?;
+    let marks = all_passed_marks(data.reached, data.records_start, data.records_end);
+    marks.into_iter().map(|mark| data.judge(mark)).collect()
+}
+
+// Everything a passed mark is judged from that does not depend on the mark,
+// so a list of marks loads it once.
+struct Loaded {
+    vehicle: vehicle::Model,
+    points: Vec<(NaiveDate, i32)>,
+    records_start: Option<i32>,
+    records_end: Option<i32>,
+    reached: i32,
+    // The tracked items with a mileage interval, by name.
+    mileage_items: Vec<(maintenance_schedule_item::Model, i32)>,
+    time_only_items: Vec<String>,
+    // The (service, item) pairs of every item in `mileage_items`.
+    links: Vec<(i32, i32)>,
+    placed: Vec<Placed>,
+}
+
+async fn load(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    today: NaiveDate,
+) -> DomainResult<Loaded> {
+    let vehicle = vehicle_svc::require(db, vehicle_id).await?;
+    let points = record_points(db, &vehicle, today).await?;
+    let (estimate, _, avg_daily, _) =
+        reminders::estimate_mileage(db, vehicle_id, &vehicle, today).await?;
+    let reached = reached_from(&vehicle, estimate, &points);
+    let (records_start, records_end) = (records_start(&points), records_end(&points));
+
+    let mut mileage_items = Vec::new();
     let mut time_only_items = Vec::new();
     for item in schedule::resolve(db, vehicle_id)
         .await?
@@ -434,57 +491,112 @@ pub async fn retrospect(
         .filter(|item| !item.is_renewal)
     {
         match item.interval_miles.filter(|i| *i > 0) {
-            Some(i) if mark_miles % i == 0 => package.push((item, i)),
+            Some(i) => mileage_items.push((item, i)),
             None if item.interval_months.is_some_and(|m| m > 0) => {
                 time_only_items.push(item.name.clone());
             }
-            _ => {}
+            None => {}
         }
     }
-    package.sort_by_key(|(i, _)| schedule::name_key(&i.name));
+    mileage_items.sort_by_key(|(i, _)| schedule::name_key(&i.name));
     time_only_items.sort_by_key(|n| schedule::name_key(n));
 
-    let item_ids: Vec<i32> = package.iter().map(|(i, _)| i.id).collect();
+    let item_ids: Vec<i32> = mileage_items.iter().map(|(i, _)| i.id).collect();
     let links = schedule::links_to_items(db, vehicle_id, &item_ids).await?;
-    let placed = place_services(db, &v, today, avg_daily, &links).await?;
-
-    let records_start_miles = records_start(&points);
-    let records_end_miles = points.iter().map(|(_, m)| *m).max();
-    let mut factory_items = Vec::new();
-    let mut other_items = Vec::new();
-    for (item, interval) in package {
-        let row = judge(
-            &item,
-            interval,
-            mark_miles,
-            (records_start_miles, records_end_miles),
-            &links,
-            &placed,
-        );
-        if item.is_factory_recommended == Some(true) {
-            factory_items.push(row);
-        } else {
-            other_items.push(row);
-        }
-    }
-    let passed_by = points
-        .iter()
-        .filter(|(_, m)| *m >= mark_miles)
-        .min()
-        .map(|&(day, miles)| PassedBy { day, miles });
-    Ok(MilestoneRetrospect {
-        vehicle_id,
-        vehicle_name: v.name,
-        mark_miles,
-        name: label(mark_miles),
-        passed_by,
-        records_start_miles,
-        records_end_miles,
-        factory_items,
-        other_items,
+    let placed = place_services(db, &vehicle, today, avg_daily, &links).await?;
+    Ok(Loaded {
+        vehicle,
+        points,
+        records_start,
+        records_end,
+        reached,
+        mileage_items,
         time_only_items,
-        unplaced_services: placed.iter().filter(|p| p.odometer.is_none()).count(),
+        links,
+        placed,
     })
+}
+
+impl Loaded {
+    // Judges the milestone at `mark_miles` from what was loaded.
+    fn judge(&self, mark_miles: i32) -> DomainResult<MilestoneRetrospect> {
+        if mark_miles <= 0 || mark_miles % MILESTONE_STEP_MILES != 0 {
+            return Err(DomainError::invalid(
+                "mark",
+                format!(
+                    "{} mi is not a milestone; a milestone is a multiple of {} mi",
+                    reminders::miles_label(mark_miles),
+                    reminders::miles_label(MILESTONE_STEP_MILES)
+                ),
+            ));
+        }
+        if mark_miles > self.reached {
+            return Err(DomainError::invalid(
+                "mark",
+                format!(
+                    "the car has not reached {} mi; it is at about {} mi",
+                    reminders::miles_label(mark_miles),
+                    reminders::miles_label(self.reached)
+                ),
+            ));
+        }
+        let package: Vec<&(maintenance_schedule_item::Model, i32)> = self
+            .mileage_items
+            .iter()
+            .filter(|(_, i)| mark_miles % i == 0)
+            .collect();
+        let (records_start_miles, records_end_miles) = (self.records_start, self.records_end);
+        let mut factory_items = Vec::new();
+        let mut other_items = Vec::new();
+        for (item, interval) in &package {
+            let row = judge(
+                item,
+                *interval,
+                mark_miles,
+                (records_start_miles, records_end_miles),
+                &self.links,
+                &self.placed,
+            );
+            if item.is_factory_recommended == Some(true) {
+                factory_items.push(row);
+            } else {
+                other_items.push(row);
+            }
+        }
+        let passed_by = self
+            .points
+            .iter()
+            .filter(|(_, m)| *m >= mark_miles)
+            .min()
+            .map(|&(day, miles)| PassedBy { day, miles });
+        Ok(MilestoneRetrospect {
+            vehicle_id: self.vehicle.id,
+            vehicle_name: self.vehicle.name.clone(),
+            mark_miles,
+            name: label(mark_miles),
+            passed_by,
+            records_start_miles,
+            records_end_miles,
+            factory_items,
+            other_items,
+            time_only_items: self.time_only_items.clone(),
+            unplaced_services: self.unplaced_count(&package),
+        })
+    }
+
+    // How many services of the package's items no reading can place.
+    fn unplaced_count(&self, package: &[&(maintenance_schedule_item::Model, i32)]) -> usize {
+        let ids: Vec<i32> = package.iter().map(|(i, _)| i.id).collect();
+        self.placed
+            .iter()
+            .filter(|p| p.odometer.is_none())
+            .filter(|p| {
+                self.links
+                    .iter()
+                    .any(|(service, item)| *service == p.id && ids.contains(item))
+            })
+            .count()
+    }
 }
 
 /// A linked service with the odometer it is judged at.
@@ -540,7 +652,7 @@ async fn place_services(
 }
 
 fn judge(
-    item: &crate::entities::maintenance_schedule_item::Model,
+    item: &maintenance_schedule_item::Model,
     interval: i32,
     mark: i32,
     (records_start, records_end): (Option<i32>, Option<i32>),
@@ -594,72 +706,13 @@ fn judge(
 mod tests {
     use super::*;
     use crate::{
-        entities::service_record::Performer,
-        inputs::{
-            mileage::NewMileageEntry, schedule::NewScheduleItem, service_record::NewServiceRecord,
-            vehicle::VehicleSale,
+        inputs::{schedule::NewScheduleItem, vehicle::VehicleSale},
+        services::{
+            milestone::fixtures::{car, item, log, service, today},
+            model_template,
         },
-        services::{mileage, model_template, service_record},
         test_support::{VehicleFixture, assert_empty, date, test_db},
     };
-
-    fn today() -> NaiveDate {
-        date("2026-11-13")
-    }
-
-    async fn log(db: &DatabaseConnection, v: i32, miles: i32, on: &str) {
-        let entry = NewMileageEntry {
-            mileage: miles,
-            recorded_at: Some(date(on)),
-            source: None,
-            notes: None,
-        };
-        mileage::create(db, v, entry).await.unwrap();
-    }
-
-    // The car's records start at 40,000 mi, and it reads 72,000 mi now. It
-    // has no purchase mileage, so the purchase is no record point.
-    async fn car(db: &DatabaseConnection) -> i32 {
-        let v = VehicleFixture::new()
-            .purchase_date("2023-01-01")
-            .insert_id(db)
-            .await;
-        log(db, v, 40_000, "2024-01-01").await;
-        log(db, v, 72_000, "2026-11-01").await;
-        v
-    }
-
-    async fn item(db: &DatabaseConnection, v: i32, name: &str, miles: Option<i32>) -> i32 {
-        let input = NewScheduleItem {
-            name: name.into(),
-            interval_miles: miles,
-            interval_months: Some(12),
-            is_factory_recommended: Some(true),
-            ..Default::default()
-        };
-        schedule::create_for_vehicle(db, v, input).await.unwrap().id
-    }
-
-    async fn service(
-        db: &DatabaseConnection,
-        v: i32,
-        on: &str,
-        mileage: Option<i32>,
-        items: &[i32],
-    ) -> i32 {
-        let input = NewServiceRecord {
-            service_date: date(on),
-            performed_by: Some(Performer::Owner),
-            mileage,
-            schedule_item_ids: Some(items.to_vec()),
-            ..Default::default()
-        };
-        service_record::create(db, v, input)
-            .await
-            .unwrap()
-            .record
-            .id
-    }
 
     async fn read(db: &DatabaseConnection, v: i32, mark: i32) -> MilestoneRetrospect {
         retrospect(db, v, mark, today()).await.unwrap()
@@ -862,6 +915,25 @@ mod tests {
             "about 60,000 mi on 2025-06-01 (estimated)"
         );
         assert_eq!(r.unplaced_note(), None);
+    }
+
+    // Only the services of the mark's own items count as unplaced: a service
+    // of an item whose interval does not divide the mark is none of its
+    // package.
+    #[tokio::test]
+    async fn an_unplaced_service_of_an_item_outside_the_package_is_not_counted() {
+        let db = test_db().await;
+        let v = VehicleFixture::new()
+            .purchase_mileage(75_000)
+            .insert_id(&db)
+            .await;
+        let oil = item(&db, v, "Oil", Some(10_000)).await;
+        let filter = item(&db, v, "Filter", Some(7_000)).await;
+        service(&db, v, "2025-05-01", None, &[oil]).await;
+        service(&db, v, "2025-06-01", None, &[filter]).await;
+
+        assert_eq!(read(&db, v, 60_000).await.unplaced_services, 1);
+        assert_eq!(read(&db, v, 70_000).await.unplaced_services, 2);
     }
 
     #[tokio::test]
