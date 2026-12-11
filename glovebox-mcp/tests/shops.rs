@@ -118,3 +118,188 @@ async fn the_shop_tools_refuse_an_argument_they_do_not_define() {
         assert_unknown_field_rejected(&t, tool, args, "bogus").await;
     }
 }
+
+#[tokio::test]
+async fn a_shop_names_the_shop_before_it_and_the_reads_show_both_ways() {
+    let t = connect().await;
+    let old = id(&t
+        .call("add_shop", json!({ "name": "Clovis Volkswagen" }))
+        .await);
+    let new = id(&t
+        .call(
+            "add_shop",
+            json!({ "name": "Volkswagen of Clovis", "predecessor_shop_id": old }),
+        )
+        .await);
+    let newer = t.call("get_shop", json!({ "shop_id": new })).await;
+    assert_eq!(newer["predecessor_shop_id"], old);
+    assert_eq!(newer["predecessor_shop_name"], "Clovis Volkswagen");
+    let older = t.call("get_shop", json!({ "shop_id": old })).await;
+    assert_eq!(older["predecessor_shop_id"], serde_json::Value::Null);
+    assert_eq!(older["predecessor_shop_name"], serde_json::Value::Null);
+    assert_eq!(
+        older["successors"],
+        json!([{ "shop_id": new, "shop_name": "Volkswagen of Clovis" }])
+    );
+    let listed = t.call("list_shops", json!({})).await;
+    let row = |shop: i64| {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == shop)
+            .unwrap()
+    };
+    assert_eq!(row(new)["predecessor_shop_name"], "Clovis Volkswagen");
+    assert_eq!(row(old)["successors"][0]["shop_id"], new);
+    assert!(row(new).get("successors").is_none());
+
+    // Clearing the link, setting it again, and an update that leaves it.
+    let cleared = t
+        .call(
+            "update_shop",
+            json!({ "shop_id": new, "predecessor_shop_id": null }),
+        )
+        .await;
+    assert_eq!(cleared["predecessor_shop_id"], serde_json::Value::Null);
+    let set = t
+        .call(
+            "update_shop",
+            json!({ "shop_id": new, "predecessor_shop_id": old }),
+        )
+        .await;
+    assert_eq!(set["predecessor_shop_id"], old);
+    let kept = t
+        .call(
+            "update_shop",
+            json!({ "shop_id": new, "phone": "555-0100" }),
+        )
+        .await;
+    assert_eq!(kept["predecessor_shop_id"], old);
+}
+
+#[tokio::test]
+async fn a_predecessor_that_is_missing_or_makes_a_loop_is_refused() {
+    let t = connect().await;
+    let old = id(&t.call("add_shop", json!({ "name": "Old" })).await);
+    let new = id(&t
+        .call(
+            "add_shop",
+            json!({ "name": "New", "predecessor_shop_id": old }),
+        )
+        .await);
+    let err = t
+        .call_err(
+            "add_shop",
+            json!({ "name": "Odd", "predecessor_shop_id": 999 }),
+        )
+        .await;
+    assert_eq!(err, "Shop 999 not found");
+    let err = t
+        .call_err(
+            "update_shop",
+            json!({ "shop_id": new, "predecessor_shop_id": 999 }),
+        )
+        .await;
+    assert_eq!(err, "Shop 999 not found");
+    for (shop, predecessor) in [(old, new), (old, old)] {
+        let err = t
+            .call_err(
+                "update_shop",
+                json!({ "shop_id": shop, "predecessor_shop_id": predecessor }),
+            )
+            .await;
+        assert!(
+            err.contains("predecessor_shop_id") && err.contains("come before itself"),
+            "{err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn shops_recorded_as_successive_owners_merge_only_when_insisted_on() {
+    let t = connect().await;
+    let old = id(&t.call("add_shop", json!({ "name": "Old" })).await);
+    let new = id(&t
+        .call(
+            "add_shop",
+            json!({ "name": "New", "predecessor_shop_id": old }),
+        )
+        .await);
+    let err = t
+        .call_err(
+            "merge_shops",
+            json!({ "keep_shop_id": new, "merge_shop_ids": [old] }),
+        )
+        .await;
+    assert!(err.contains("successive owners"), "{err}");
+    assert_eq!(
+        t.call("list_shops", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let merged = t
+        .call(
+            "merge_shops",
+            json!({
+                "keep_shop_id": new,
+                "merge_shop_ids": [old],
+                "merge_successive_owners": true
+            }),
+        )
+        .await;
+    assert_eq!(
+        merged["shop"]["predecessor_shop_id"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        t.call("list_shops", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_insisted_merge_of_shops_a_chain_joins_names_the_predecessor_it_dropped() {
+    let t = connect().await;
+    let a = id(&t.call("add_shop", json!({ "name": "A" })).await);
+    let b = id(&t
+        .call("add_shop", json!({ "name": "B", "predecessor_shop_id": a }))
+        .await);
+    let c = id(&t
+        .call("add_shop", json!({ "name": "C", "predecessor_shop_id": b }))
+        .await);
+    // A and C are joined through B, so the merge needs the owner's word.
+    let err = t
+        .call_err(
+            "merge_shops",
+            json!({ "keep_shop_id": a, "merge_shop_ids": [c] }),
+        )
+        .await;
+    assert!(err.contains("successive owners"), "{err}");
+    let merged = t
+        .call(
+            "merge_shops",
+            json!({
+                "keep_shop_id": c,
+                "merge_shop_ids": [a],
+                "merge_successive_owners": true
+            }),
+        )
+        .await;
+    assert_eq!(
+        merged["shop"]["predecessor_shop_id"],
+        serde_json::Value::Null
+    );
+    assert_eq!(merged["discarded"][0]["field"], "predecessor");
+    assert_eq!(merged["discarded"][0]["value"], "B");
+    let between = t.call("get_shop", json!({ "shop_id": b })).await;
+    assert_eq!(between["predecessor_shop_id"], c);
+}

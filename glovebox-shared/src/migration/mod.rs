@@ -32,6 +32,7 @@ mod m20261210_000002_service_owner_share;
 mod m20261211_000001_part_received_flag;
 mod m20261211_000002_job_incidents;
 mod m20261211_000003_vehicle_warranties;
+mod m20261211_000004_shop_predecessor;
 mod schema;
 
 pub struct Migrator;
@@ -72,6 +73,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261211_000001_part_received_flag::Migration),
             Box::new(m20261211_000002_job_incidents::Migration),
             Box::new(m20261211_000003_vehicle_warranties::Migration),
+            Box::new(m20261211_000004_shop_predecessor::Migration),
         ]
     }
 }

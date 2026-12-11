@@ -10,6 +10,8 @@
     {% if let Some(p) = d.phone %}<div><span class="l">Phone</span>{{ p }}</div>{% endif %}
     {% if let Some(w) = d.website %}<div><span class="l">Website</span>{% if d.website_is_link %}<a href="{{ w }}" target="_blank" rel="noopener noreferrer">{{ w }}</a>{% else %}{{ w }}{% endif %}</div>{% endif %}
     {% if let Some(s) = d.specialty %}<div><span class="l">Specialty</span>{{ s }}</div>{% endif %}
+    {% if let Some(b) = d.before %}<div><span class="l">Before it</span><a href="{{ b.href }}">{{ b.name }}</a></div>{% endif %}
+    {% if !d.after.is_empty() %}<div><span class="l">After it</span>{% for a in d.after %}{% if !loop.first %}, {% endif %}<a href="{{ a.href }}">{{ a.name }}</a>{% endfor %}</div>{% endif %}
     <div><span class="l">Invoiced</span><span class="price">{{ v.total }}</span></div>
     <div><span class="l">You paid</span><span class="price">{{ v.paid }}</span></div>
   </div>

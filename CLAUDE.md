@@ -269,7 +269,9 @@ that column, and `m20261211_000003_vehicle_warranties`, which adds `vehicle_warr
 per warranty, cascading with the vehicle, with CHECK constraints that a row has a bound, a mileage above zero
 and a start not after its end), copies each vehicle's stored warranty into a row covering
 `Vehicle`, a stored mileage of zero or less copied as no bound, and drops `vehicles.warranty_expires_on`
-and `warranty_expires_miles`. They run on startup.
+and `warranty_expires_miles`, and `m20261211_000004_shop_predecessor`, which adds `shops.predecessor_shop_id`
+(`ON DELETE SET NULL`, with an index and a CHECK that a shop is not its own predecessor). They run
+on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -671,7 +673,20 @@ Platforms and model templates are written only by migrations; `model_template::l
 `update`, `merge`, `delete`, `history`) holds one record per shop: a second shop of the same
 name (ASCII case and surrounding spaces aside) is refused unless both carry different
 addresses, `merge` moves every service and appointment to the kept shop and reports in
-`discarded` each detail it did not take, and `delete` refuses a shop any record names. A
+`discarded` each detail it did not take, and `delete` refuses a shop any record names. A shop
+may name the shop that ran the same premises before it (`predecessor_shop_id`; `shop::create` and
+`update` refuse a missing shop and a link that would make a shop come before itself through any
+chain, and two shops may share a predecessor). `merge` refuses a merge when any two of its
+shops (the kept one included) are joined through the predecessor chain at any distance, unless it
+is given `SuccessiveOwners::Merge`; a merge then runs one sequence: shops outside it that named a
+merged shop name the kept one, and the kept shop takes the first of its own and each merged
+shop's predecessors, in order, that lies outside the merge and makes no loop, with every other
+one in `discarded`, so no insisted merge is refused and none holds a loop or a self-link.
+`delete` leaves a shop that is only a predecessor deletable, and the key clears the link.
+`list_shops`, `get_shop` and `shop::history` carry `predecessor_shop_id` with
+`predecessor_shop_name` and `successors` (`{shop_id, shop_name}` objects, left out when empty), as
+`shop::ShopLinks`
+(`docs/adr/0049-a-shop-names-the-shop-before-it.md`). A
 service or appointment names its shop only by `shop_id`: neither table stores a name, and every
 read prints the shop's name from the directory under `shop_name`
 (`shop::refs`). A read struct holds its shop as one `Option<shop::ShopRef>` (the id with the
@@ -810,7 +825,8 @@ A page is a view of the shared library, and a future page follows the same rules
   `docs/adr/0009-the-work-sheet-prints-plain.md` records why.
 - **The shop pages are read-only** (`/shops` from `shop::list`, `/shops/{id}` from
   `shop::history`). The directory changes only through Claude Desktop, and every shop name a page
-  prints links to the shop's page.
+  prints links to the shop's page. A shop's head prints "Before it" with its predecessor and
+  "After it" with its successors, each linked, and prints neither for a shop with no link.
 - **A service's page is read-only** (`/vehicles/{vid}/services/{id}` from `service_detail::get`,
   which wraps the read `get_service` returns). It heads with the date, shop, odometer, invoice
   reference and totals, then lists the lines, the jobs completed, the quotes, the parts installed
@@ -1042,7 +1058,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261211_000003_vehicle_warranties`; the
+- **Migrations**: new migrations go after `m20261211_000004_shop_predecessor`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

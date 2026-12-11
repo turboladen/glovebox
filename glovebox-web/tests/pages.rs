@@ -1370,6 +1370,7 @@ async fn shop_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
             website: Some("https://smith.example".into()),
             specialty: Some("VW".into()),
             notes: Some("Ask for Pat".into()),
+            ..Default::default()
         },
     )
     .await
@@ -4800,5 +4801,48 @@ async fn the_history_tab_links_the_disclosures_and_a_sold_cars_page_answers() {
     assert!(
         body.contains("<title>Old Jetta: Disclosures - Glovebox</title>"),
         "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_shop_page_links_the_shop_before_it_and_the_shops_after_it() {
+    use glovebox_shared::{inputs::shop::UpdateShop, services::shop, test_support::add_shop};
+    let db = db().await;
+    let old = add_shop(&db, "Clovis Volkswagen").await;
+    let new = add_shop(&db, "Volkswagen of Clovis").await;
+    let alone = add_shop(&db, "Corner Garage").await;
+    shop::update(
+        &db,
+        new,
+        UpdateShop {
+            predecessor_shop_id: Some(Some(old)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let (_, newer) = page(app(db.clone(), "test"), get(&format!("/shops/{new}"))).await;
+    assert!(
+        newer.contains(&format!(
+            r#"<span class="l">Before it</span><a href="/shops/{old}">Clovis Volkswagen</a>"#
+        )),
+        "{newer}"
+    );
+    assert!(!newer.contains("After it"), "{newer}");
+
+    let (_, older) = page(app(db.clone(), "test"), get(&format!("/shops/{old}"))).await;
+    assert!(
+        older.contains(&format!(
+            r#"<span class="l">After it</span><a href="/shops/{new}">Volkswagen of Clovis</a>"#
+        )),
+        "{older}"
+    );
+    assert!(!older.contains("Before it"), "{older}");
+
+    let (_, bare) = page(app(db, "test"), get(&format!("/shops/{alone}"))).await;
+    assert!(
+        !bare.contains("Before it") && !bare.contains("After it"),
+        "{bare}"
     );
 }

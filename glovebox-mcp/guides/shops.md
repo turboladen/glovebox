@@ -10,7 +10,13 @@ this shop cost me" from it.
   whether it is the same shop. A second shop of the same name is refused unless both carry
   different addresses, as two locations of one chain do.
 - Before suggesting a merge, read both shops' notes. Two names at one address can be two
-  successive owners, which Steve keeps apart.
+  successive owners, which Steve keeps apart. When two names share an address, ask whether one
+  came before the other, and record the answer with `update_shop`: set the newer shop's
+  `predecessor_shop_id` to the older one (`add_shop` takes it too). Both shops' reads then show
+  `predecessor_shop_id`, `predecessor_shop_name` and `successors`. Never merge shops the links
+  join, directly or through other shops, without Steve's word: `merge_shops` refuses them, and
+  `merge_successive_owners` is sent as `true` only after he says the shops are one business. Tell
+  him about each predecessor in the `discarded` list of that merge.
 - When two listed shops are one, ask Steve which name to keep and fold them together with
   `merge_shops`. Tell him about every value in its `discarded` list. Every service and appointment
   of the merged shop then reads the kept shop's name, and `search_records` finds the shop and its
