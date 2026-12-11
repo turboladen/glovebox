@@ -13,6 +13,7 @@ pub mod milestone;
 pub mod model_template;
 pub mod need;
 pub mod nhtsa;
+pub mod order;
 pub mod part;
 pub mod parts_history;
 pub mod recall;

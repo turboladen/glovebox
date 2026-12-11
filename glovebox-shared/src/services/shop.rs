@@ -7,7 +7,7 @@ use sea_orm::{sea_query::Expr, *};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use crate::{
-    entities::{appointment, service_record, shop, vehicle},
+    entities::{appointment, service_record, shop},
     error::{DomainError, DomainResult},
     inputs::shop::{NewShop, ShopChoice, UpdateShop},
 };
@@ -608,23 +608,6 @@ pub async fn list(db: &impl ConnectionTrait) -> DomainResult<Vec<ShopListing>> {
         .collect())
 }
 
-async fn vehicle_names(
-    db: &impl ConnectionTrait,
-    ids: impl IntoIterator<Item = i32>,
-) -> DomainResult<HashMap<i32, String>> {
-    let ids: std::collections::BTreeSet<i32> = ids.into_iter().collect();
-    Ok(vehicle::Entity::find()
-        .select_only()
-        .column(vehicle::Column::Id)
-        .column(vehicle::Column::Name)
-        .filter(vehicle::Column::Id.is_in(ids))
-        .into_tuple::<(i32, String)>()
-        .all(db)
-        .await?
-        .into_iter()
-        .collect())
-}
-
 /// A shop with every service and appointment that names it, across all
 /// vehicles, and what those services cost. `today` sets each appointment's
 /// phase.
@@ -645,7 +628,7 @@ pub async fn history(
         .all(db)
         .await?;
     let appointments = super::appointment::at_shop(db, id, today).await?;
-    let names = vehicle_names(
+    let names = super::vehicle::vehicle_names(
         db,
         services
             .iter()

@@ -12,6 +12,7 @@ pub mod finding;
 pub mod incident;
 pub mod mileage;
 pub mod need;
+pub mod order;
 pub mod part;
 pub mod schedule;
 pub mod service_record;

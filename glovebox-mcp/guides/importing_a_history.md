@@ -30,6 +30,15 @@ left out.
    you record it. An order number alone does not say, and a part on the wrong car is a record
    that someone has to find and move. When a reply carries `same_order_parts`, the order number is
    already on other parts, possibly on another car: ask Steve whether the new part is one of them.
+   Record a purchase as an order with `record_order` when it held parts for more than one car,
+   when a part was bought before its car was chosen, or when its totals are worth keeping;
+   otherwise `record_part` alone is enough. Give each line the `part_id` of its recorded part, or
+   its `vehicle_id` when Steve names the car but no part is recorded, and neither while he has
+   not chosen a car: that line waits, and `list_orders` with `waiting: true` finds it later. A
+   linked part with no `order_ref` takes the order's number. Check `list_orders` before you
+   record one, because the same seller and number return the stored order and write nothing.
+   No cost summary counts an order, its tax or its shipping; each part's own `cost_cents` is
+   what counts.
 5. A service an insurer paid has an accident behind it. Log the accident with `log_incident`
    (category `accident`), put the claim details Steve gives you on it with `update_incident`, and
    name it in the service's `resolved_incident_ids`, so the claim and the repair read as one

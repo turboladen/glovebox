@@ -36,6 +36,8 @@ pub mod maintenance_schedule_item;
 pub mod mileage_log;
 pub mod model_template;
 pub mod need_option;
+pub mod order;
+pub mod order_line;
 pub mod part;
 pub mod part_content;
 pub mod platform;

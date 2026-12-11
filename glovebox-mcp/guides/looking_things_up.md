@@ -21,6 +21,12 @@ and `decode_vin` fetches one. `list_services`, `list_parts` and
 `status`, `order_ref` and `installed_service_id` filters. Pass `detail: "full"` only when you need
 the notes, links or a kit's `contents`. To find one part, call `search_records` with its name,
 number, seller or order number instead of listing every part of the car.
+An order (a purchase recorded with `record_order`) is not a search hit. `list_orders` answers
+one short row per order, newest first, and takes `vehicle_id` (orders with a line on that car),
+`waiting: true` (orders with a line on no car yet) and `limit`; `get_order` reads one with its
+lines, each with its car and its linked part. To find an order's parts, search for its number,
+since a linked part carries it as its `order_ref`. An order's tax and shipping are on the order
+only, and `cost_summary` counts no order: a part's own `cost_cents` is the spend.
 Each list is newest first (services by service date, incidents by when they happened, parts by
 when they were recorded) and takes `limit` (at least 1), so ask for what the question needs: "the last three
 services" is `limit: 3`. An incident dated only to the day sorts as the end of that day, one dated to a month or a year as the end of that month or year, and one with no date (`occurred_at: null`) after every dated one. `list_services` also narrows by `from` and `to`, by `shop_id` and by

@@ -42,7 +42,9 @@ need has a decision, every decision has a reason, and every part ordered has arr
    know the day, never today's date for a part that came earlier. A part that is already installed
    or replaced takes no `received_on` there; correct a stored receipt with `correct_part`. When the reply has `same_order_parts`, other parts
    are already recorded under that order number: it is not an error, so ask Steve whether the
-   part he just ordered is one of them.
+   part he just ordered is one of them. When the same purchase held parts for another car, or
+   Steve wants its tax and shipping kept, also record the purchase with `record_order` and give
+   the line for this part its `part_id`. Otherwise the part record alone is enough.
 9. When a part arrives, call `mark_need_received`; skip it for a part you linked with `received_on`
    in step 8, which is already received. A part Steve already holds, with no known arrival day, is
    marked with `received_on: "unknown"`, never with today's date. This is the moment a wrong part is caught, so ask
