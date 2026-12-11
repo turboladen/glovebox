@@ -51,6 +51,17 @@ struct Chrome {
 impl Chrome {
     // The chrome of a page that belongs to no car.
     async fn of(state: &AppState) -> DomainResult<Self> {
+        let cars = vehicle::list(&state.db, false).await?;
+        let cars = cars
+            .iter()
+            .map(|car| VehicleLink::new(car.id, &car.name))
+            .collect();
+        Ok(Self::with_cars(state, cars))
+    }
+
+    // The chrome of a page that belongs to no car and has already read the
+    // cars that are not archived, in the order `vehicle::list` gives them.
+    fn with_cars(state: &AppState, cars: Vec<VehicleLink>) -> Self {
         let name = &state.env_name;
         let (environment, environment_title) = match &state.db_file {
             Some(file) => (
@@ -59,17 +70,13 @@ impl Chrome {
             ),
             None => (name.clone(), format!("This is the {name} database")),
         };
-        let cars = vehicle::list(&state.db, false).await?;
-        Ok(Self {
+        Self {
             environment,
             environment_title,
             today: today_label(state),
-            cars: cars
-                .iter()
-                .map(|car| VehicleLink::new(car.id, &car.name))
-                .collect(),
+            cars,
             car: None,
-        })
+        }
     }
 
     // The heading and browser title of a tab's page, such as
@@ -247,8 +254,13 @@ async fn not_found_page(state: &AppState) -> Response {
 async fn home_page(state: &AppState) -> DomainResult<HomePage> {
     let homes = checklist::home(&state.db, (state.today)()).await?;
     let archived = vehicle::list_archived(&state.db).await?;
+    // The header links the cars the cards were read for, so the two agree.
+    let cars = homes
+        .iter()
+        .map(|home| VehicleLink::new(home.vehicle.id, &home.vehicle.name))
+        .collect();
     Ok(HomePage {
-        chrome: Chrome::of(state).await?,
+        chrome: Chrome::with_cars(state, cars),
         cards: homes.iter().map(CarCard::of).collect(),
         archived: archived
             .iter()
