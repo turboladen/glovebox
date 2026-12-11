@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     entities::part::PartStatus,
-    test_support::{VehicleFixture, add_job, date, race_pools, row_count, test_db},
+    test_support::{VehicleFixture, add_job, arrived, date, race_pools, row_count, test_db},
 };
 
 async fn seed_job(db: &DatabaseConnection) -> (i32, i32) {
@@ -115,6 +115,7 @@ fn part_model(status: PartStatus, received_on: Option<&str>) -> part::Model {
         warranty_expires_on: None,
         warranty_expires_miles: None,
         supplied_by: Supplier::Owner,
+        received: received_on.is_some(),
         received_on: received_on.map(date),
         returned_on: None,
         return_reason: None,
@@ -1491,7 +1492,7 @@ async fn concurrent_arrival_writes_on_one_need_all_succeed() {
 
     let results = crate::test_support::race(&pools, |i, db| async move {
         if i % 2 == 0 {
-            mark_received(&db, vehicle_id, n.id, Some(date("2026-11-01"))).await
+            mark_received(&db, vehicle_id, n.id, Some(arrived("2026-11-01"))).await
         } else {
             clear_received(&db, vehicle_id, n.id).await
         }
@@ -1518,7 +1519,7 @@ async fn concurrent_links_and_unlinks_on_one_need_never_fail_on_the_database() {
             for round in 0..30 {
                 let is_link = (i + round) % 2 == 0;
                 let result = if is_link {
-                    link_part(&db, vehicle_id, n.id, p.id, Some(date("2026-11-01")))
+                    link_part(&db, vehicle_id, n.id, p.id, Some(arrived("2026-11-01")))
                         .await
                         .map(|_| ())
                 } else {
@@ -1702,7 +1703,7 @@ async fn link_part_sets_received_when_a_date_is_given() {
     let (vehicle_id, job_id) = seed_job(&db).await;
     let n = add(&db, vehicle_id, job_id, need("Pads")).await.unwrap();
     let p = new_part(&db, vehicle_id, "Pads").await;
-    let linked = link_part(&db, vehicle_id, n.id, p.id, Some(date("2026-11-05")))
+    let linked = link_part(&db, vehicle_id, n.id, p.id, Some(arrived("2026-11-05")))
         .await
         .unwrap();
     assert_eq!(linked.part.part.received_on, Some(date("2026-11-05")));
@@ -1721,7 +1722,7 @@ async fn a_need_part_is_never_received_before_it_was_bought() {
     let db = test_db().await;
     let (vehicle_id, job_id) = seed_job(&db).await;
     let (n, _) = ordered_need(&db, vehicle_id, job_id).await;
-    let err = mark_received(&db, vehicle_id, n.id, Some(date("2026-10-31")))
+    let err = mark_received(&db, vehicle_id, n.id, Some(arrived("2026-10-31")))
         .await
         .unwrap_err();
     assert_eq!(
@@ -1734,9 +1735,15 @@ async fn a_need_part_is_never_received_before_it_was_bought() {
     dated.purchase_date = Set(Some(date("2026-11-01")));
     let part = dated.update(&db).await.unwrap();
     let other = add(&db, vehicle_id, job_id, need("Pads")).await.unwrap();
-    let err = link_part(&db, vehicle_id, other.id, part.id, Some(date("2026-10-31")))
-        .await
-        .unwrap_err();
+    let err = link_part(
+        &db,
+        vehicle_id,
+        other.id,
+        part.id,
+        Some(arrived("2026-10-31")),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         err.to_string(),
         "received_on: is before the purchase date 2026-11-01; correct the purchase date first if \
@@ -1752,11 +1759,11 @@ async fn received_then_cleared_round_trips() {
     // Clearing a date the part does not have is allowed.
     let cleared = clear_received(&db, vehicle_id, n.id).await.unwrap();
     assert_eq!(cleared.stage, Stage::Ordered);
-    mark_received(&db, vehicle_id, n.id, Some(date("2026-11-06")))
+    mark_received(&db, vehicle_id, n.id, Some(arrived("2026-11-06")))
         .await
         .unwrap();
     // A received part takes a new date.
-    let got = mark_received(&db, vehicle_id, n.id, Some(date("2026-11-07")))
+    let got = mark_received(&db, vehicle_id, n.id, Some(arrived("2026-11-07")))
         .await
         .unwrap();
     assert_eq!(got.part.part.received_on, Some(date("2026-11-07")));
@@ -2199,12 +2206,12 @@ async fn the_arrival_date_of_a_fitted_part_cannot_change() {
         let (vehicle_id, job_id) = seed_job(&db).await;
         let (n, _) = ordered_need(&db, vehicle_id, job_id).await;
         let part_id = n.part_id.unwrap();
-        mark_received(&db, vehicle_id, n.id, Some(date("2026-11-01")))
+        mark_received(&db, vehicle_id, n.id, Some(arrived("2026-11-01")))
             .await
             .unwrap();
         fit(&db, vehicle_id, part_id, status).await;
 
-        let err = mark_received(&db, vehicle_id, n.id, Some(date("2026-11-03")))
+        let err = mark_received(&db, vehicle_id, n.id, Some(arrived("2026-11-03")))
             .await
             .unwrap_err();
         assert_eq!(
@@ -2250,19 +2257,19 @@ fn has_unfitted_part_holds_for_ordered_and_received_only() {
 
 #[test]
 fn part_link_reads_the_part_and_the_date() {
-    let on = Some(date("2026-11-01"));
+    let on = Some(arrived("2026-11-01"));
     assert_eq!(
         part_link(Some(Some(7)), on).unwrap(),
         PartLink::Link {
             part_id: 7,
-            received_on: on
+            received: on
         }
     );
     assert_eq!(
         part_link(Some(Some(7)), None).unwrap(),
         PartLink::Link {
             part_id: 7,
-            received_on: None
+            received: None
         }
     );
     assert_eq!(part_link(Some(None), None).unwrap(), PartLink::Unlink);
@@ -2282,7 +2289,7 @@ fn part_link_reads_the_part_and_the_date() {
 
 #[test]
 fn arrival_reads_the_flag_and_the_date() {
-    let on = Some(date("2026-11-01"));
+    let on = Some(arrived("2026-11-01"));
     assert_eq!(arrival(true, on).unwrap(), ArrivalChange::Received(on));
     assert_eq!(arrival(true, None).unwrap(), ArrivalChange::Received(None));
     assert_eq!(arrival(false, None).unwrap(), ArrivalChange::NotReceived);
@@ -2307,7 +2314,7 @@ async fn set_part_links_and_unlinks() {
         n.id,
         PartLink::Link {
             part_id: p.id,
-            received_on: Some(date("2026-11-01")),
+            received: Some(arrived("2026-11-01")),
         },
     )
     .await
@@ -2344,7 +2351,7 @@ async fn set_arrival_stamps_and_clears() {
         &db,
         vehicle_id,
         n.id,
-        ArrivalChange::Received(Some(date("2026-11-01"))),
+        ArrivalChange::Received(Some(arrived("2026-11-01"))),
     )
     .await
     .unwrap();
@@ -2365,11 +2372,11 @@ async fn linking_with_a_date_refuses_a_fitted_part() {
     // date.
     let (n, _) = ordered_need(&db, vehicle_id, job_id).await;
     let own = n.part_id.unwrap();
-    mark_received(&db, vehicle_id, n.id, Some(date("2026-11-01")))
+    mark_received(&db, vehicle_id, n.id, Some(arrived("2026-11-01")))
         .await
         .unwrap();
     fit(&db, vehicle_id, own, PartStatus::Installed).await;
-    let err = link_part(&db, vehicle_id, n.id, own, Some(date("2026-11-03")))
+    let err = link_part(&db, vehicle_id, n.id, own, Some(arrived("2026-11-03")))
         .await
         .unwrap_err();
     assert_eq!(
@@ -2386,9 +2393,15 @@ async fn linking_with_a_date_refuses_a_fitted_part() {
     let bare = add(&db, vehicle_id, job_id, need("Fluid")).await.unwrap();
     let loose = new_part(&db, vehicle_id, "Fluid").await;
     fit(&db, vehicle_id, loose.id, PartStatus::Replaced).await;
-    let err = link_part(&db, vehicle_id, bare.id, loose.id, Some(date("2026-11-03")))
-        .await
-        .unwrap_err();
+    let err = link_part(
+        &db,
+        vehicle_id,
+        bare.id,
+        loose.id,
+        Some(arrived("2026-11-03")),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         err.to_string(),
         format!(
@@ -2484,4 +2497,123 @@ async fn mark_ordered_lists_the_parts_already_on_its_order() {
     .unwrap();
     let ids: Vec<i32> = bought.same_order_parts.iter().map(|p| p.part_id).collect();
     assert_eq!(ids, [earlier.view.part.id]);
+}
+
+#[tokio::test]
+async fn a_part_received_on_an_unknown_day_reads_received_with_no_day() {
+    let db = test_db().await;
+    let (vehicle_id, job_id) = seed_job(&db).await;
+    let (n, _) = ordered_need(&db, vehicle_id, job_id).await;
+    assert!(counts_as_open(JobStatus::Planned, Stage::Ordered));
+
+    let got = mark_received(&db, vehicle_id, n.id, Some(Arrival::UnknownDay))
+        .await
+        .unwrap();
+    assert_eq!(got.stage, Stage::Received);
+    assert!(got.part.part.received);
+    assert_eq!(got.part.part.received_on, None);
+    assert!(!counts_as_open(JobStatus::Planned, got.stage));
+    // The need reads received from the stored part, not from the reply.
+    let read = require(&db, vehicle_id, n.id).await.unwrap();
+    let part = crate::services::part::get(&db, vehicle_id, got.part.part.id)
+        .await
+        .unwrap();
+    assert_eq!(stage(&read, Some(&part)), Stage::Received);
+
+    // With no day given, a part that has arrived keeps its receipt.
+    let err = mark_received(&db, vehicle_id, n.id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "Need {}'s part was already received, on a day nobody knows",
+            n.id
+        )
+    );
+    assert!(matches!(err, DomainError::BadRequest(_)), "{err:?}");
+
+    // A day can be told later, and the receipt can be cleared.
+    let dated = mark_received(&db, vehicle_id, n.id, Some(arrived("2026-11-07")))
+        .await
+        .unwrap();
+    assert_eq!(dated.part.part.received_on, Some(date("2026-11-07")));
+    let cleared = clear_received(&db, vehicle_id, n.id).await.unwrap();
+    assert!(!cleared.part.part.received);
+    assert_eq!(cleared.stage, Stage::Ordered);
+    mark_received(&db, vehicle_id, n.id, Some(Arrival::UnknownDay))
+        .await
+        .unwrap();
+    let cleared = clear_received(&db, vehicle_id, n.id).await.unwrap();
+    assert!(!cleared.part.part.received);
+    assert_eq!(cleared.stage, Stage::Ordered);
+}
+
+#[tokio::test]
+async fn a_part_linked_as_received_on_an_unknown_day_reads_received() {
+    let db = test_db().await;
+    let (vehicle_id, job_id) = seed_job(&db).await;
+    let n = add(&db, vehicle_id, job_id, need("Fluid")).await.unwrap();
+    let p = new_part(&db, vehicle_id, "Fluid").await;
+
+    let linked = link_part(&db, vehicle_id, n.id, p.id, Some(Arrival::UnknownDay))
+        .await
+        .unwrap();
+    assert_eq!(linked.stage, Stage::Received);
+    assert_eq!(linked.part.part.received_on, None);
+    assert!(linked.part.part.received);
+
+    let sentence = crate::services::part::Receipt::of(&linked.part.part).sentence();
+    assert_eq!(sentence.as_deref(), Some("received, on a day nobody knows"));
+}
+
+#[test]
+fn a_part_with_a_receipt_and_no_day_is_received() {
+    let mut p = part_model(PartStatus::Purchased, None);
+    let need = need_model(Some(Supplier::Owner), None);
+    assert_eq!(stage(&need, Some(&p)), Stage::Ordered);
+    p.received = true;
+    assert_eq!(stage(&need, Some(&p)), Stage::Received);
+    p.received_on = Some(date("2026-11-01"));
+    assert_eq!(stage(&need, Some(&p)), Stage::Received);
+}
+
+#[tokio::test]
+async fn an_unknown_day_never_replaces_a_known_day_when_marking_received() {
+    let db = test_db().await;
+    let (vehicle_id, job_id) = seed_job(&db).await;
+    let (n, _) = ordered_need(&db, vehicle_id, job_id).await;
+    mark_received(&db, vehicle_id, n.id, Some(arrived("2026-11-07")))
+        .await
+        .unwrap();
+
+    let again = mark_received(&db, vehicle_id, n.id, Some(Arrival::UnknownDay))
+        .await
+        .unwrap();
+    assert!(again.part.part.received);
+    assert_eq!(again.part.part.received_on, Some(date("2026-11-07")));
+
+    // A known day does replace a known day.
+    let moved = mark_received(&db, vehicle_id, n.id, Some(arrived("2026-11-08")))
+        .await
+        .unwrap();
+    assert_eq!(moved.part.part.received_on, Some(date("2026-11-08")));
+}
+
+#[tokio::test]
+async fn an_unknown_day_never_replaces_a_known_day_when_linking() {
+    let db = test_db().await;
+    let (vehicle_id, job_id) = seed_job(&db).await;
+    let n = add(&db, vehicle_id, job_id, need("Fluid")).await.unwrap();
+    let p = new_part(&db, vehicle_id, "Fluid").await;
+    link_part(&db, vehicle_id, n.id, p.id, Some(arrived("2026-11-07")))
+        .await
+        .unwrap();
+    unlink_part(&db, vehicle_id, n.id).await.unwrap();
+
+    let relinked = link_part(&db, vehicle_id, n.id, p.id, Some(Arrival::UnknownDay))
+        .await
+        .unwrap();
+    assert!(relinked.part.part.received);
+    assert_eq!(relinked.part.part.received_on, Some(date("2026-11-07")));
 }

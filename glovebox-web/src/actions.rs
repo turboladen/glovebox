@@ -19,7 +19,7 @@ use glovebox_shared::{
         todo::NewTodo,
     },
     money,
-    services::{need, todo, trim_to_none},
+    services::{need, part as part_svc, todo, trim_to_none},
     vocab,
 };
 use serde::Deserialize;
@@ -399,10 +399,17 @@ pub struct BackOnly {
     back: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct ReceivedForm {
+    back: Option<String>,
+    // `unknown` from the second button of the form; the first sends none.
+    arrival: Option<String>,
+}
+
 pub async fn post_received(
     State(state): State<AppState>,
     Path((vid, id)): Path<(i32, i32)>,
-    Form(form): Form<BackOnly>,
+    Form(form): Form<ReceivedForm>,
 ) -> Response {
     let post = Post::new(
         &state,
@@ -412,7 +419,16 @@ pub async fn post_received(
         "received",
     )
     .undo(format!("need-{id}"));
-    let result = need::mark_received(&state.db, vid, id, None).await;
+    let result = match form
+        .arrival
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .map(|text| part_svc::Arrival::parse("arrival", text))
+        .transpose()
+    {
+        Ok(arrival) => need::mark_received(&state.db, vid, id, arrival).await,
+        Err(e) => Err(e),
+    };
     post.answer(result).await
 }
 

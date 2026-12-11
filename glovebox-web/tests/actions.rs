@@ -15,7 +15,7 @@ use glovebox_shared::{
         work_item::NewWorkItem,
     },
     services::{appointment, need, part, todo, vehicle, work_item},
-    test_support::{self, VehicleFixture, date},
+    test_support::{self, VehicleFixture, arrived, date},
 };
 
 // Everything the tests share: one vehicle with a booked appointment, one job
@@ -740,7 +740,7 @@ async fn a_stale_received_post_keeps_the_date_already_stored() {
     w.order_it().await;
     let back = w.page_path();
     // The page was loaded before the part was marked received elsewhere.
-    need::mark_received(&w.db, w.vehicle, w.need, Some(date("2026-11-13")))
+    need::mark_received(&w.db, w.vehicle, w.need, Some(arrived("2026-11-13")))
         .await
         .unwrap();
 
@@ -768,7 +768,7 @@ async fn a_stale_arrival_post_for_an_installed_part_is_refused() {
     let w = World::new().await;
     w.choose_good().await;
     w.order_it().await;
-    need::mark_received(&w.db, w.vehicle, w.need, Some(date("2026-11-14")))
+    need::mark_received(&w.db, w.vehicle, w.need, Some(arrived("2026-11-14")))
         .await
         .unwrap();
     let part_id = need::require(&w.db, w.vehicle, w.need)
@@ -2755,7 +2755,7 @@ async fn a_done_step_row_keeps_its_stage_pill() {
     let w = World::new().await;
     w.choose_good().await;
     w.order_it().await;
-    need::mark_received(&w.db, w.vehicle, w.need, Some(date("2026-11-14")))
+    need::mark_received(&w.db, w.vehicle, w.need, Some(arrived("2026-11-14")))
         .await
         .unwrap();
 
@@ -2992,4 +2992,79 @@ async fn un_ticking_a_todo_on_a_closed_appointment_reopens_it() {
         .await
         .unwrap();
     assert!(s.accepts_work(), "the appointment stayed closed");
+}
+
+#[tokio::test]
+async fn a_part_in_hand_with_no_known_day_is_marked_received_by_the_second_button() {
+    let w = World::new().await;
+    w.choose_good().await;
+    w.order_it().await;
+    let back = w.page_path();
+    let (_, before) = w.get(&back).await;
+    // Both buttons sit in the one form: the solid one commits the usual
+    // answer, and the rarer one is underlined text beside it.
+    assert!(
+        before.contains(
+            r#"<button class="btn btn--quiet" type="submit" name="arrival" value="unknown""#
+        ),
+        "{before}"
+    );
+    assert!(before.contains("In hand, day unknown"), "{before}");
+
+    let (status, location, _) = w
+        .post(
+            &w.need_path("received"),
+            &[("back", &back), ("arrival", "unknown")],
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let expected = format!("{back}?done=need-{}", w.need);
+    assert_eq!(location.as_deref(), Some(expected.as_str()));
+    let parts = part::list(&w.db, w.vehicle, PartFilter::default())
+        .await
+        .unwrap();
+    assert!(parts[0].part.received, "{parts:?}");
+    assert_eq!(parts[0].part.received_on, None);
+    let (_, after) = w.get(&expected).await;
+    assert!(after.contains(r#"role="status""#), "{after}");
+    assert!(group(&after, "done").contains("Front pads"), "{after}");
+    assert!(!group(&after, "arriving").contains("Front pads"), "{after}");
+    assert!(after.contains("received, on a day nobody knows"), "{after}");
+
+    // The undo of the mark clears the receipt.
+    let (status, _, _) = w
+        .post(&w.need_path("received/undo"), &[("back", &back)])
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let parts = part::list(&w.db, w.vehicle, PartFilter::default())
+        .await
+        .unwrap();
+    assert!(!parts[0].part.received, "{parts:?}");
+    let (_, restored) = w.get(&back).await;
+    assert!(
+        group(&restored, "arriving").contains("Front pads"),
+        "{restored}"
+    );
+}
+
+#[tokio::test]
+async fn an_arrival_the_form_does_not_know_marks_nothing() {
+    let w = World::new().await;
+    w.choose_good().await;
+    w.order_it().await;
+    let back = w.page_path();
+
+    let (status, _, _) = w
+        .post(
+            &w.need_path("received"),
+            &[("back", &back), ("arrival", "yesterday")],
+        )
+        .await;
+
+    assert_ne!(status, StatusCode::SEE_OTHER);
+    let parts = part::list(&w.db, w.vehicle, PartFilter::default())
+        .await
+        .unwrap();
+    assert!(!parts[0].part.received, "{parts:?}");
 }

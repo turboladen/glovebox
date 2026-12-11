@@ -13,7 +13,7 @@ fn label_joins_manufacturer_and_number() {
 use super::*;
 use crate::{
     inputs::part::ReplacePatch,
-    test_support::{assert_empty, date, row_count, test_db},
+    test_support::{arrived, assert_empty, date, row_count, test_db},
 };
 
 use crate::test_support::seed_vehicle;
@@ -615,7 +615,7 @@ async fn order_ref_and_received_on_round_trip() {
         vid,
         p.id,
         UpdatePart {
-            received_on: Some(Some(date("2026-11-05"))),
+            received: Some(arrived("2026-11-05").into()),
             order_ref: Some(None),
             ..Default::default()
         },
@@ -945,7 +945,7 @@ async fn going_back_to_purchased_refuses_contradicting_details() {
         vid,
         p.id,
         UpdatePart {
-            received_on: Some(None),
+            received: Some(None),
             ..to_purchased()
         },
     )
@@ -985,7 +985,7 @@ async fn a_part_off_the_car_reads_received() {
         vid,
         held.id,
         UpdatePart {
-            received_on: Some(Some(date("2023-12-20"))),
+            received: Some(arrived("2023-12-20").into()),
             ..to_purchased()
         },
     )
@@ -1411,7 +1411,7 @@ async fn a_part_is_never_received_before_it_was_bought() {
     .await
     .unwrap();
     let early = UpdatePart {
-        received_on: Some(Some(date("2026-11-04"))),
+        received: Some(arrived("2026-11-04").into()),
         ..Default::default()
     };
     let err = update(&db, vid, p.id, early).await.unwrap_err();
@@ -1425,7 +1425,7 @@ async fn a_part_is_never_received_before_it_was_bought() {
         vid,
         p.id,
         UpdatePart {
-            received_on: Some(Some(date("2026-11-05"))),
+            received: Some(arrived("2026-11-05").into()),
             ..Default::default()
         },
     )
@@ -2039,4 +2039,122 @@ async fn a_returned_parts_short_row_is_dated_by_its_return() {
     };
     assert_eq!(rows[0].status, PartStatus::Returned);
     assert_eq!(rows[0].status_on, Some(date("2024-05-05")));
+}
+
+#[tokio::test]
+async fn a_correction_can_receive_a_part_on_an_unknown_day_and_clear_it() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let part = create(&db, vid, minimal_part("Wiper", None)).await.unwrap();
+    assert!(!part.received);
+
+    let held = update(
+        &db,
+        vid,
+        part.id,
+        UpdatePart {
+            received: Some(Some(Arrival::UnknownDay)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(held.received);
+    assert_eq!(held.received_on, None);
+    assert_eq!(Receipt::of(&held), Receipt::Received(Arrival::UnknownDay));
+
+    // A correction that leaves the receipt out keeps it.
+    let renamed = update(
+        &db,
+        vid,
+        part.id,
+        UpdatePart {
+            name: Some("Wiper blade".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(renamed.received);
+
+    let cleared = update(
+        &db,
+        vid,
+        part.id,
+        UpdatePart {
+            received: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!cleared.received);
+    assert_eq!(cleared.received_on, None);
+}
+
+#[tokio::test]
+async fn an_unknown_day_keeps_its_place_when_a_part_goes_back_to_purchased() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let p = seed_installed(&db, vid, sid).await;
+    update(
+        &db,
+        vid,
+        p.id,
+        UpdatePart {
+            received: Some(Some(Arrival::UnknownDay)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let back = update(&db, vid, p.id, to_purchased()).await.unwrap();
+    assert_eq!(back.status, PartStatus::Purchased);
+    assert!(back.received);
+    assert_eq!(
+        back.received_on, None,
+        "a part that has arrived on no known day does not take the install date"
+    );
+}
+
+#[tokio::test]
+async fn a_day_on_a_part_that_has_not_arrived_is_refused_by_the_table() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let part = create(&db, vid, minimal_part("Wiper", None)).await.unwrap();
+    // No service writes this state, so the check is tried with raw SQL.
+    let err = db
+        .execute_unprepared(&format!(
+            "UPDATE parts SET received_on = '2026-11-05' WHERE id = {}",
+            part.id
+        ))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("parts_day_while_received"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn a_receipt_reads_from_its_columns_and_prints_its_day() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let mut p = create(&db, vid, minimal_part("Wiper", None)).await.unwrap();
+    assert_eq!(Receipt::of(&p), Receipt::NotReceived);
+    assert_eq!(Receipt::NotReceived.day_text(), None);
+    p.received = true;
+    assert_eq!(Receipt::of(&p), Receipt::Received(Arrival::UnknownDay));
+    assert_eq!(Receipt::of(&p).day_text().as_deref(), Some("day unknown"));
+    p.received_on = Some(date("2026-11-05"));
+    let on = Receipt::of(&p);
+    assert_eq!(on, Receipt::Received(arrived("2026-11-05")));
+    assert_eq!(on.day_text().as_deref(), Some("2026-11-05"));
+    assert_eq!(on.sentence().as_deref(), Some("received on 2026-11-05"));
+    assert_eq!(Receipt::NotReceived.sentence(), None);
+    p.received = false;
+    // A day with no arrival cannot be stored; it reads as received on the day.
+    assert_eq!(Receipt::of(&p), on);
 }

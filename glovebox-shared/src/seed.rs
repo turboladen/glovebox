@@ -219,7 +219,13 @@ async fn order_and_receive(
     )
     .await?;
     order(db, vehicle_id, need_id, order_ref, contents, days.ordered).await?;
-    let received = need::mark_received(db, vehicle_id, need_id, Some(days.received)).await?;
+    let received = need::mark_received(
+        db,
+        vehicle_id,
+        need_id,
+        Some(part::Arrival::On(days.received)),
+    )
+    .await?;
     Ok(received.part.part.id)
 }
 
@@ -1150,7 +1156,7 @@ async fn original_battery(
         v,
         original.id,
         UpdatePart {
-            received_on: Some(Some(bought)),
+            received: Some(Some(part::Arrival::On(bought))),
             fitting: Fitting::Keep(
                 InstallPatch::default(),
                 ReplacePatch {

@@ -72,6 +72,11 @@ where
     literal.parse().unwrap()
 }
 
+/// A part's arrival on the day a date literal names.
+pub fn arrived(literal: &str) -> crate::services::part::Arrival {
+    crate::services::part::Arrival::On(date(literal))
+}
+
 /// Creates a planned job titled `title` for `vehicle_id`, on
 /// `appointment_id` when one is given, and returns its id. Panics if the
 /// write fails.

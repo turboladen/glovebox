@@ -260,7 +260,9 @@ record id and rows as JSON, cascading with the vehicle), and
 `m20261210_000001_incident_date_unknown`, which drops NOT NULL from `incidents.occurred_at` by
 editing the stored table definition, and `m20261210_000002_service_owner_share`, which adds
 `service_records.owner_paid_cents` with a CHECK that it is at least zero, needs a total and stays
-at or below it. They run on startup.
+at or below it, and `m20261211_000001_part_received_flag`, which adds `parts.received` (NOT NULL,
+false), sets it where `received_on` is stored and adds a CHECK that a day sits only on a received
+part. They run on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -459,12 +461,21 @@ need every shop-supplied part the service stops installing that goes back to pur
 keeps its status and its need. `correct_part` setting an installed or replaced part to
 `purchased` clears its install and replace details and fills an empty `received_on` from the
 install date, so its need reads received; it refuses a shop-supplied part, install or
-replacement details sent in the same call, and a cleared `received_on`. A part's status and its
+replacement details sent in the same call, and a cleared receipt. A part's status and its
 install, replacement and return columns are written only through `part::PartState`, which
 `part::Fitting` (a correction) and `part::NewFitting` (a new part) move: install details need
 `installed` or `replaced`, replacement details need `replaced`, a replaced part goes back to
 `installed` only when the same call clears its replacement date and odometer, and a service that
-installs a replaced part clears them. No write sets `received_on` before `purchase_date`. `delete_service` refuses a service that recorded work as done
+installs a replaced part clears them. Whether a part has arrived is one fact, `part::Receipt`
+(`NotReceived`, or `Received` on a day or on `Arrival::UnknownDay`), which only `Receipt::write`
+stores, as `parts.received` beside `received_on`: a part the owner holds with no known arrival day is
+received with no day, and `need::stage` and every other reader of the fact go through
+`Receipt::of`. An unknown day never replaces a known one in `mark_need_received` or
+`link_part_to_need`; only `correct_part` does. `mark_need_received` and `link_part_to_need` take `received_on` as a day or
+`unknown`, left out it is today, and `correct_part` takes a day, `unknown` or null (not
+received); every part read carries `received` beside `received_on`
+(`docs/adr/0045-a-part-can-be-received-on-an-unknown-day.md`). No write sets `received_on` before
+`purchase_date`. `delete_service` refuses a service that recorded work as done
 (jobs, installed parts, resolved incidents, recalls) until `completed_work` says whether that
 work did not happen, which undoes it, or was done another way, which keeps it and drops only the
 invoice. `correct_service` asks the same when its `work_item_ids`, `part_ids` or
@@ -824,7 +835,8 @@ A page is a view of the shared library, and a future page follows the same rules
   appointment, so every need form a stage shows posts and leaves it put away, and un-ticking a
   to-do reopens a hand-closed one by design (`tests/actions.rs` pins both).
 - **Marking a need ordered has no undo**, because it creates a purchase record. A to-do tick, a
-  received date and a deleted to-do show a banner with an undo form. The undo of a delete puts
+  received mark (a day, or "In hand, day unknown" from the second button of the same form) and a
+  deleted to-do show a banner with an undo form. The undo of a delete puts
   the row back through `todo::restore` and lasts until the next delete or a restart of the server.
   It is one of the two posts that do not return to their page: a to-do whose appointment has
   closed comes back on no appointment, so its undo redirects to the car's Open work tab, which
@@ -983,7 +995,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261210_000002_service_owner_share`; the
+- **Migrations**: new migrations go after `m20261211_000001_part_received_flag`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

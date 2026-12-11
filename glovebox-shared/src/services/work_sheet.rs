@@ -306,7 +306,9 @@ mod tests {
             work_item::{NewWorkItem, UpdateWorkItem},
         },
         services::{appointment, checklist, need, need::Stage, part as part_svc, work_item},
-        test_support::{VehicleFixture, add_job, assert_empty, date, set_job_status, test_db},
+        test_support::{
+            VehicleFixture, add_job, arrived, assert_empty, date, set_job_status, test_db,
+        },
     };
 
     fn today() -> NaiveDate {
@@ -396,7 +398,7 @@ mod tests {
         received: Option<&str>,
     ) {
         let part = part_svc::create(db, v, part).await.unwrap();
-        need::link_part(db, v, need_id, part.id, received.map(date))
+        need::link_part(db, v, need_id, part.id, received.map(arrived))
             .await
             .unwrap();
     }
@@ -434,6 +436,36 @@ mod tests {
         assert_eq!(job.owner_supplies.len(), 1);
         assert_eq!(job.owner_supplies[0].label.as_deref(), Some("ATE 13.0460"));
         assert_empty(&job.shop_supplies);
+    }
+
+    #[tokio::test]
+    async fn an_owner_part_received_on_an_unknown_day_prints_with_the_owners_parts() {
+        let db = test_db().await;
+        let v = VehicleFixture::new().insert_id(&db).await;
+        let a = appointment_on(&db, v).await;
+        let job = add_job(&db, v, "Front brakes", Some(a)).await;
+        let n = chosen_need(&db, v, job, "Brake pads", Some("Brembo"), Some("1")).await;
+        let part = part_svc::create(
+            &db,
+            v,
+            NewPart {
+                name: "Brake pads".into(),
+                part_number: Some("13.0460".into()),
+                supplied_by: Some(Supplier::Owner),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        need::link_part(&db, v, n, part.id, Some(part_svc::Arrival::UnknownDay))
+            .await
+            .unwrap();
+
+        let sheet = for_appointment(&db, v, a, today()).await.unwrap();
+
+        let job = only_job(&sheet);
+        assert_eq!(job.owner_supplies.len(), 1);
+        assert_eq!(job.owner_supplies[0].label.as_deref(), Some("13.0460"));
     }
 
     fn kit_item(name: &str, number: Option<&str>, quantity: Option<i32>) -> NewPartContent {

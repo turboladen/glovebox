@@ -4,7 +4,9 @@ use glovebox_shared::{
     dates,
     entities::part::{PartStatus, Supplier},
     error::DomainResult,
-    inputs::part::{Fitting, Install, InstallPatch, NewFitting, NewPart, ReplacePatch, UpdatePart},
+    inputs::part::{
+        Arrival, Fitting, Install, InstallPatch, NewFitting, NewPart, ReplacePatch, UpdatePart,
+    },
     services::detail::Detail,
 };
 use schemars::JsonSchema;
@@ -103,6 +105,17 @@ impl RecordPartInput {
     }
 }
 
+// Reads an edit to a part's `received_on`: an absent key changes nothing, a
+// `null` clears the receipt, and a value is the arrival.
+fn receipt_change(
+    field: &str,
+    value: Option<Option<String>>,
+) -> DomainResult<Option<Option<Arrival>>> {
+    value
+        .map(|v| v.map(|text| Arrival::parse(field, &text)).transpose())
+        .transpose()
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListPartsInput {
@@ -148,8 +161,8 @@ pub struct CorrectPartInput {
     /// it holds.
     /// Setting an installed or replaced part to `purchased` clears its
     /// install and replacement details. A part with no received date gets its
-    /// install date, or today when it has none; a `received_on` date sent in
-    /// the same call is used instead. It is refused for a part the shop
+    /// install date, or today when it has none; a `received_on` sent in the
+    /// same call is used instead. It is refused for a part the shop
     /// supplied (correct the service's `part_ids` or delete the part
     /// instead), when the same call sends install or replacement details, and
     /// when it sends `received_on: null`.
@@ -252,11 +265,13 @@ pub struct CorrectPartInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<String>")]
     pub order_ref: Option<Option<String>>,
-    /// The date the part arrived, `YYYY-MM-DD`. For a part linked to a need,
-    /// prefer `mark_need_received`. This corrects the stored date whatever
+    /// The day the part arrived, `YYYY-MM-DD`, or `unknown` for a part the
+    /// owner holds when nobody knows the day. For a part linked to a need,
+    /// prefer `mark_need_received`. This corrects the stored receipt whatever
     /// the part's status, installed and replaced included.
     ///
-    /// Send `null` to clear it; omit the key to leave it unchanged.
+    /// Send `null` to clear it (the part has not arrived); omit the key to
+    /// leave it unchanged.
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<String>")]
     pub received_on: Option<Option<String>>,
@@ -309,7 +324,7 @@ impl CorrectPartInput {
                 )?,
                 warranty_expires_miles: self.warranty_expires_miles,
                 order_ref: self.order_ref,
-                received_on: dates::parse_date_change("received_on", self.received_on)?,
+                received: receipt_change("received_on", self.received_on)?,
                 add_contents: super::kit_contents(self.add_contents),
                 remove_contents: self.remove_contents.unwrap_or_default(),
                 wears_as: self

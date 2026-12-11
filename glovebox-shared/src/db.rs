@@ -598,6 +598,7 @@ mod tests {
             ("work_items", "appointment_id"),
             ("service_records", "appointment_id"),
             ("parts", "received_on"),
+            ("parts", "received"),
             ("parts", "returned_on"),
             ("parts", "return_reason"),
             ("parts", "order_ref"),

@@ -2396,7 +2396,13 @@ impl PartRow {
         });
         let dates = [
             day("Bought", p.purchase_date),
-            day("Received", p.received_on),
+            Some(part_svc::Receipt::of(p))
+                .and_then(part_svc::Receipt::day_text)
+                .map(|text| PartDate {
+                    label: "Received",
+                    text,
+                    href: None,
+                }),
             installed,
             replaced,
             day("Returned", p.returned_on),
