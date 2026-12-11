@@ -258,7 +258,9 @@ item, and `m20261204_000001_checklist_search`, which adds the FTS5 indexes `fts_
 `m20261204_000002_deleted_records`, which adds `deleted_records` (a kept delete's vehicle, kind,
 record id and rows as JSON, cascading with the vehicle), and
 `m20261210_000001_incident_date_unknown`, which drops NOT NULL from `incidents.occurred_at` by
-editing the stored table definition. They run on startup.
+editing the stored table definition, and `m20261210_000002_service_owner_share`, which adds
+`service_records.owner_paid_cents` with a CHECK that it is at least zero, needs a total and stays
+at or below it. They run on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -379,7 +381,12 @@ carries `effective_paid_by` (its own `paid_by`, else the service's; the stored `
 null when inherited). `total_cost_cents` is the invoice's grand total across all lines, including
 lines someone else paid for, and a covered line's `cost_cents` is the value the invoice shows for
 that work (zero or omitted when it shows none); the owner's share is the total minus the covered
-lines. `cost_summary`'s `covered_work` lists the services with covered work, each with
+lines. A service may instead state the owner's share (`owner_paid_cents`, for an insurer or a
+service contract that paid less a flat deductible): `costs::out_of_pocket_per_service` returns
+that figure whatever the lines say, `covered_work` lists a service whose share is below its
+total, and `by_work_kind` leaves the lines of such a service in `unsplit_cents`, naming the
+service in `services_with_owner_share`
+(`docs/adr/0042-a-service-states-the-owners-share.md`). `cost_summary`'s `covered_work` lists the services with covered work, each with
 `covered_by_others_cents` and `out_of_pocket_cents` (the covered figures sum to the summary's
 `covered_cents`). A service with no total adds nothing to those figures and, when someone else performed it, is listed in
 `services_without_total` (a service the owner performed has no invoice and is never listed;
@@ -968,7 +975,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261210_000001_incident_date_unknown`; the
+- **Migrations**: new migrations go after `m20261210_000002_service_owner_share`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

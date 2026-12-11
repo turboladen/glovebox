@@ -43,6 +43,15 @@ pub struct RecordServiceInput {
     /// excludes the cost of any part with `supplied_by: "self"`, which was
     /// paid for elsewhere.
     pub total_cost_cents: Option<i32>,
+    /// What the owner paid of `total_cost_cents`, integer cents, when the
+    /// invoice states a flat amount that fits no line: an insurer or a
+    /// service contract paid the bill less a deductible. Set it with the
+    /// service's `paid_by` and the invoice's real lines, and never invent a
+    /// line for the deductible or the payer's portion. The owner's share is
+    /// then exactly this figure and the rest is covered. It needs a total,
+    /// and it is never negative or above the total. Leave it out when the
+    /// lines and the payer say who paid what.
+    pub owner_paid_cents: Option<i32>,
     /// Parts subtotal, integer cents. Fill it only when the invoice prints one.
     pub parts_cost_cents: Option<i32>,
     /// Labor subtotal, integer cents. Fill it only when the invoice prints one.
@@ -174,6 +183,7 @@ impl RecordServiceInput {
                 parts_cost_cents: self.parts_cost_cents,
                 labor_cost_cents: self.labor_cost_cents,
                 total_cost_cents: self.total_cost_cents,
+                owner_paid_cents: self.owner_paid_cents,
                 shop: shop_choice(self.shop_id, self.shop_name)?,
                 notes: self.notes,
                 paid_by: self.paid_by,
@@ -375,6 +385,18 @@ pub struct CorrectServiceInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<i32>")]
     pub total_cost_cents: Option<Option<i32>>,
+    /// What the owner paid of the total, integer cents, when the invoice
+    /// states a flat amount that fits no line, such as a deductible. Set it
+    /// to state the share on a service already filed, and never add a line
+    /// for the deductible or the payer's portion. It needs a total and is
+    /// never negative or above it, so a total that drops below a stored share
+    /// is refused until the share changes in the same call.
+    ///
+    /// Send `null` to clear it, which returns the service to the line-by-line
+    /// reading; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<i32>")]
+    pub owner_paid_cents: Option<Option<i32>>,
     /// The shop that did the work, by its id from `list_shops`.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
@@ -442,6 +464,7 @@ impl CorrectServiceInput {
                 parts_cost_cents: self.parts_cost_cents,
                 labor_cost_cents: self.labor_cost_cents,
                 total_cost_cents: self.total_cost_cents,
+                owner_paid_cents: self.owner_paid_cents,
                 shop: super::shop_change(self.shop_id, self.shop_name)?,
                 notes: self.notes,
                 payer_note: self.payer_note,

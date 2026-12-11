@@ -180,6 +180,7 @@ pub fn minimal_service(date: &(impl ToString + ?Sized), description: &str) -> Ne
         parts_cost_cents: None,
         labor_cost_cents: None,
         total_cost_cents: Some(15_000),
+        owner_paid_cents: None,
         shop: None,
         notes: None,
         paid_by: None,

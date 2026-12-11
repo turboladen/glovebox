@@ -205,6 +205,7 @@ mod tests {
             parts_cost_cents: None,
             labor_cost_cents: None,
             total_cost_cents: Some(12_345),
+            owner_paid_cents: None,
             shop: None,
             notes: None,
             paid_by: None,

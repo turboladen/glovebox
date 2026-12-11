@@ -50,10 +50,11 @@ pub struct CostSummary {
     pub self_supplied_parts_cents: i64,
     /// `service_totals_cents + self_supplied_parts_cents`.
     pub total_cost_cents: i64,
-    /// What the owner paid: for a self-paid service its total minus its lines
-    /// someone else paid (never below zero); for a service someone else paid,
-    /// its lines marked `self` (never above its total); plus the parts the
-    /// owner bought. A service with no total counts for nothing and is listed
+    /// What the owner paid: for a service that states the owner's share, that
+    /// share; for a self-paid service its total minus its lines someone else
+    /// paid (never below zero); for a service someone else paid, its lines
+    /// marked `self` (never above its total); plus the parts the owner
+    /// bought. A service with no total counts for nothing and is listed
     /// in `services_without_total`. Sums with `covered_cents` to
     /// `total_cost_cents`.
     pub out_of_pocket_cents: i64,
@@ -79,7 +80,8 @@ pub struct CostSummary {
     /// comparable with the summary's `out_of_pocket_cents` and
     /// `covered_cents`, which leave out a service with no total (listed in
     /// `services_without_total`) and hold each service's split inside its
-    /// total.
+    /// total. The lines of a service that states the owner's share are in
+    /// no payer split (see `unsplit_cents`).
     pub by_work_kind: Vec<WorkKindCost>,
     pub service_count: usize,
     /// The counted services someone else performed that have no total,
@@ -89,6 +91,9 @@ pub struct CostSummary {
     /// separately recorded parts. The list is empty when every counted
     /// service someone else performed has a total.
     pub services_without_total: Vec<ServiceWithoutTotal>,
+    /// The counted services that state the owner's share, oldest first. Their
+    /// lines are counted in `by_work_kind` but in none of its payer splits.
+    pub services_with_owner_share: Vec<ServiceWithOwnerShare>,
     pub part_count: usize,
     /// The odometer miles the records cover: the highest odometer reading on
     /// record minus the mileage of the earliest-dated service or reading.
@@ -165,6 +170,29 @@ fn services_without_total(services: &[service_record::Model]) -> Vec<ServiceWith
         .collect()
 }
 
+/// A counted service whose invoice states what the owner paid.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ServiceWithOwnerShare {
+    pub service_id: i32,
+    pub service_date: chrono::NaiveDate,
+    pub description: Option<String>,
+    pub owner_paid_cents: i32,
+}
+
+fn services_with_owner_share(services: &[service_record::Model]) -> Vec<ServiceWithOwnerShare> {
+    services
+        .iter()
+        .filter_map(|s| {
+            Some(ServiceWithOwnerShare {
+                service_id: s.id,
+                service_date: s.service_date,
+                description: s.description.clone(),
+                owner_paid_cents: s.owner_paid_cents?,
+            })
+        })
+        .collect()
+}
+
 /// The fewest recorded miles over which a cost per 1000 miles is reported.
 pub const MIN_MILES_FOR_COST_PER_1000: i64 = 1_000;
 
@@ -177,6 +205,9 @@ pub struct CoveredWork {
     /// Who paid the invoice overall.
     pub paid_by: Payer,
     pub payer_note: Option<String>,
+    /// What the owner paid, when the service states it. Left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_paid_cents: Option<i32>,
     /// What others paid for this service: its total minus
     /// `out_of_pocket_cents`. Zero when the service has no total. Summed
     /// over `covered_work`, these add up to the summary's `covered_cents`.
@@ -186,7 +217,9 @@ pub struct CoveredWork {
     pub out_of_pocket_cents: i64,
     /// The recalls this service performed.
     pub recalls: Vec<RecallRef>,
-    /// The lines whose effective payer is not `self`.
+    /// The lines whose effective payer is not `self`. A service that states
+    /// the owner's share has none listed, because a flat share fits no line
+    /// and the lines are unsplit (see `WorkKindCost::unsplit_cents`).
     pub lines: Vec<CoveredLine>,
 }
 
@@ -207,12 +240,17 @@ pub struct WorkKindCost {
     /// The sum of the lines' amounts. A line with no amount adds nothing.
     pub cost_cents: i64,
     /// The part of `cost_cents` on lines the owner paid, where a line with no
-    /// payer of its own follows its service. It counts every line, so it is
-    /// not a share of the summary's `out_of_pocket_cents`.
+    /// payer of its own follows its service. It counts every line of a
+    /// service that states no owner's share, so it is not a share of the
+    /// summary's `out_of_pocket_cents`.
     pub out_of_pocket_cents: i64,
-    /// The part of `cost_cents` on lines someone else paid. It counts every
-    /// line, so it is not a share of the summary's `covered_cents`.
+    /// The part of `cost_cents` on lines someone else paid, counted the same
+    /// way, so it is not a share of the summary's `covered_cents`.
     pub covered_cents: i64,
+    /// The part of `cost_cents` on lines of services that state the owner's
+    /// share. A flat share fits no line, so these amounts have no payer.
+    /// `cost_cents` is the sum of this and the two figures above.
+    pub unsplit_cents: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -260,10 +298,12 @@ async fn load_lines(
     Ok(by_service)
 }
 
-/// Per service, the owner's share of its total. A self-paid service is the
-/// owner's except for the lines someone else paid; a service someone else paid
-/// is the owner's only for the lines marked `self`. A service with no total has
-/// nothing to split and is left out. What others paid is the total minus this.
+/// Per service, the owner's share of its total. A service that states the
+/// share is the owner's by exactly that figure, whatever its lines and payer
+/// say. Otherwise a self-paid service is the owner's except for the lines
+/// someone else paid, and a service someone else paid is the owner's only for
+/// the lines marked `self`. A service with no total has nothing to split and
+/// is left out. What others paid is the total minus this.
 fn out_of_pocket_per_service(
     services: &[service_record::Model],
     lines_by_service: &LinesByService,
@@ -273,6 +313,10 @@ fn out_of_pocket_per_service(
         let Some(total) = svc.total_cost_cents.map(i64::from) else {
             continue;
         };
+        if let Some(share) = svc.owner_paid_cents {
+            out_of_pocket_by_service.insert(svc.id, i64::from(share));
+            continue;
+        }
         let lines = lines_by_service.get(&svc.id).map_or(&[][..], Vec::as_slice);
         let line_cents = |covered: bool| -> i64 {
             lines
@@ -312,6 +356,10 @@ async fn covered_work(
     let mut covered: Vec<&service_record::Model> = services
         .iter()
         .filter(|s| {
+            if s.states_share() {
+                let own = out_of_pocket_by_service.get(&s.id).copied().unwrap_or(0);
+                return i64::from(s.total_cost_cents.unwrap_or(0)) - own > 0;
+            }
             s.paid_by.is_covered()
                 || lines_by_service.get(&s.id).is_some_and(|lines| {
                     lines
@@ -333,11 +381,13 @@ async fn covered_work(
                 description: s.description.clone(),
                 paid_by: s.paid_by,
                 payer_note: s.payer_note.clone(),
+                owner_paid_cents: s.owner_paid_cents,
                 covered_by_others_cents: i64::from(s.total_cost_cents.unwrap_or(0)) - out_of_pocket,
                 out_of_pocket_cents: out_of_pocket,
                 recalls: recalls_by_service.remove(&s.id).unwrap_or_default(),
                 lines: lines_by_service
                     .get(&s.id)
+                    .filter(|_| !s.states_share())
                     .into_iter()
                     .flatten()
                     .filter_map(|l| {
@@ -418,7 +468,8 @@ async fn recorded_miles(
 }
 
 /// The lines of the given services by kind of work. Each line is judged by
-/// its own payer, or its service's when it has none.
+/// its own payer, or its service's when it has none; the lines of a service
+/// that states the owner's share are judged by neither.
 fn by_work_kind(
     services: &[service_record::Model],
     lines_by_service: &LinesByService,
@@ -432,9 +483,11 @@ fn by_work_kind(
             cost_cents: 0,
             out_of_pocket_cents: 0,
             covered_cents: 0,
+            unsplit_cents: 0,
         })
         .collect();
     for svc in services {
+        let states_share = svc.states_share();
         for line in lines_by_service.get(&svc.id).into_iter().flatten() {
             let Some(kind) = kinds.iter_mut().find(|k| k.work_kind == line.work_kind) else {
                 continue;
@@ -442,7 +495,9 @@ fn by_work_kind(
             let cents = i64::from(line.cost_cents.unwrap_or(0));
             kind.line_count += 1;
             kind.cost_cents += cents;
-            if effective_payer(line.paid_by, svc.paid_by).is_covered() {
+            if states_share {
+                kind.unsplit_cents += cents;
+            } else if effective_payer(line.paid_by, svc.paid_by).is_covered() {
                 kind.covered_cents += cents;
             } else {
                 kind.out_of_pocket_cents += cents;
@@ -601,6 +656,7 @@ pub async fn summary_in(
         by_work_kind: by_work_kind(&services, &lines_by_service),
         service_count: services.len(),
         services_without_total: services_without_total(&services),
+        services_with_owner_share: services_with_owner_share(&services),
         part_count: parts.len(),
         miles_covered,
         history_starts_on,
@@ -615,6 +671,8 @@ mod tests {
     use super::*;
     use crate::{
         entities::{mileage_log, service_recall_link, service_record_line_item},
+        inputs::service_record::{NewLineItem, NewServiceRecord, UpdateServiceRecord},
+        services::service_record as service_svc,
         test_support::{VehicleFixture, assert_empty, date, test_db},
     };
 
@@ -1783,6 +1841,7 @@ mod tests {
                 cost_cents,
                 out_of_pocket_cents,
                 covered_cents,
+                unsplit_cents: 0,
             };
         let all = summary(&db, vid).await.unwrap();
         assert_eq!(
@@ -1809,5 +1868,178 @@ mod tests {
                 WorkKind::Fee
             ]
         );
+    }
+
+    fn line_of(description: &str, work_kind: WorkKind, cost: i32) -> NewLineItem {
+        NewLineItem {
+            description: description.into(),
+            work_kind,
+            paid_by: None,
+            quantity: None,
+            unit_cost_cents: None,
+            cost_cents: Some(cost),
+        }
+    }
+
+    // Files a service through the service layer with its lines and, when
+    // given, the owner's stated share.
+    async fn file_service(
+        db: &DatabaseConnection,
+        vid: i32,
+        paid_by: Payer,
+        total: i32,
+        share: Option<i32>,
+        lines: Vec<NewLineItem>,
+    ) -> i32 {
+        service_svc::create(
+            db,
+            vid,
+            NewServiceRecord {
+                service_date: date("2026-11-03"),
+                total_cost_cents: Some(total),
+                owner_paid_cents: share,
+                paid_by: Some(paid_by),
+                line_items: Some(lines),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .record
+        .id
+    }
+
+    async fn restate_share(db: &DatabaseConnection, vid: i32, id: i32, share: Option<i32>) {
+        service_svc::update(
+            db,
+            vid,
+            id,
+            UpdateServiceRecord {
+                owner_paid_cents: Some(share),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    // An insurer paid a $1,000 invoice less a $250 deductible: the invoice's
+    // real lines sit on it and the owner's share is stated.
+    async fn insurer_paid_with_deductible(db: &DatabaseConnection, vid: i32) -> i32 {
+        file_service(
+            db,
+            vid,
+            Payer::Insurance,
+            100_000,
+            Some(25_000),
+            vec![
+                line_of("Door skin", WorkKind::Repair, 70_000),
+                line_of("Paint", WorkKind::Repair, 20_000),
+                line_of("Shop fees", WorkKind::Fee, 10_000),
+            ],
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_stated_share_is_what_the_owner_paid_and_the_rest_is_covered() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        let id = insurer_paid_with_deductible(&db, vid).await;
+
+        let s = summary(&db, vid).await.unwrap();
+        assert_eq!(s.out_of_pocket_cents, 25_000);
+        assert_eq!(s.covered_cents, 75_000);
+        assert_eq!(s.covered_work_count, 1);
+        assert_eq!(s.covered_work[0].service_id, id);
+        assert_eq!(s.covered_work[0].owner_paid_cents, Some(25_000));
+        assert_eq!(s.covered_work[0].out_of_pocket_cents, 25_000);
+        assert_eq!(s.covered_work[0].covered_by_others_cents, 75_000);
+        // The lines are unsplit, so none is listed as covered.
+        assert_empty(&s.covered_work[0].lines);
+        assert_eq!(s.services_with_owner_share.len(), 1);
+        assert_eq!(s.services_with_owner_share[0].service_id, id);
+        assert_eq!(s.services_with_owner_share[0].owner_paid_cents, 25_000);
+        // The lines are counted and none is split by payer, so the three
+        // figures of a kind add up to its cost.
+        for kind in &s.by_work_kind {
+            assert_eq!(
+                kind.cost_cents,
+                kind.out_of_pocket_cents + kind.covered_cents + kind.unsplit_cents
+            );
+            assert_eq!((kind.out_of_pocket_cents, kind.covered_cents), (0, 0));
+        }
+        let repair = &s.by_work_kind[0];
+        assert_eq!(repair.work_kind, WorkKind::Repair);
+        assert_eq!((repair.line_count, repair.unsplit_cents), (2, 90_000));
+        let monthly = &s.monthly_costs[0];
+        assert_eq!(
+            (monthly.out_of_pocket_cents, monthly.covered_cents),
+            (25_000, 75_000)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stated_share_reads_the_same_inside_a_date_range() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        insurer_paid_with_deductible(&db, vid).await;
+        insert_service(&db, vid, "2026-01-05", Some(8_000), Payer::Owner).await;
+
+        let in_range = summary_in(&db, vid, range(Some("2026-11-01"), Some("2026-11-30")))
+            .await
+            .unwrap();
+        assert_eq!(in_range.out_of_pocket_cents, 25_000);
+        assert_eq!(in_range.services_with_owner_share.len(), 1);
+        let outside = summary_in(&db, vid, range(Some("2026-01-01"), Some("2026-01-31")))
+            .await
+            .unwrap();
+        assert_eq!(outside.out_of_pocket_cents, 8_000);
+        assert_empty(&outside.services_with_owner_share);
+    }
+
+    #[tokio::test]
+    async fn a_self_paid_service_with_a_share_below_its_total_lists_covered_work() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        // A service contract that paid part of a bill the owner is billed
+        // for: no line is marked, only the share is stated.
+        let id = file_service(
+            &db,
+            vid,
+            Payer::Owner,
+            40_000,
+            Some(10_000),
+            vec![line_of("Pump", WorkKind::Repair, 40_000)],
+        )
+        .await;
+
+        let s = summary(&db, vid).await.unwrap();
+        assert_eq!((s.out_of_pocket_cents, s.covered_cents), (10_000, 30_000));
+        assert_eq!(s.covered_work_count, 1);
+        assert_empty(&s.covered_work[0].lines);
+        assert_eq!(s.covered_work[0].covered_by_others_cents, 30_000);
+
+        // A share equal to the total leaves nothing covered and nothing listed.
+        restate_share(&db, vid, id, Some(40_000)).await;
+        let s = summary(&db, vid).await.unwrap();
+        assert_eq!((s.out_of_pocket_cents, s.covered_cents), (40_000, 0));
+        assert_eq!(s.covered_work_count, 0);
+        assert_eq!(s.services_with_owner_share.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn clearing_the_share_returns_the_line_by_line_reading() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        let id = insurer_paid_with_deductible(&db, vid).await;
+        restate_share(&db, vid, id, None).await;
+
+        let s = summary(&db, vid).await.unwrap();
+        // The service's payer is the insurer and no line is the owner's.
+        assert_eq!((s.out_of_pocket_cents, s.covered_cents), (0, 100_000));
+        assert_empty(&s.services_with_owner_share);
+        assert_eq!(s.covered_work[0].owner_paid_cents, None);
+        assert!(s.by_work_kind.iter().all(|k| k.unsplit_cents == 0));
     }
 }

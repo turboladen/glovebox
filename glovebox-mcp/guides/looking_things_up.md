@@ -44,5 +44,12 @@ never listed. `history_starts_on` dates the starting reading: when it is after `
 early, the miles before it are missing and the rate reads high, so say so. `by_work_kind` splits the lines into maintenance, repairs, mods
 and the rest, each with what Steve paid and what someone else covered. That split is by line, so do not compare
 it with the summary's own `out_of_pocket_cents` and `covered_cents` or present it as a share of
-them. `save_note`
+them. A service that states `owner_paid_cents` is out of pocket by exactly that figure, so
+its lines are in no payer split: their amounts are in `unsplit_cents`, which makes a kind's
+`cost_cents` the sum of `out_of_pocket_cents`, `covered_cents` and `unsplit_cents`.
+`services_with_owner_share` names those services (date, description and the stated share, oldest
+first); mention them whenever you give a per-kind payer split, and never divide their lines by
+payer yourself. `covered_work` also lists a service whose stated share is below its total, and its `lines` are
+empty because those lines are unsplit. On such a service a line's `effective_paid_by` does not
+split the total either: the split is the share and the rest. `save_note`
 keeps a plain fact worth remembering.

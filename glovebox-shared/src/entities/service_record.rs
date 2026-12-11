@@ -58,6 +58,19 @@ pub struct Model {
     /// Last day of a multi-day job; `service_date` is the first day.
     pub end_date: Option<chrono::NaiveDate>,
     pub appointment_id: Option<i32>,
+    /// What the owner paid of `total_cost_cents` when the invoice states a flat
+    /// amount, such as a deductible, that fits no line. `None` leaves the share
+    /// to the lines and the payer.
+    pub owner_paid_cents: Option<i32>,
+}
+
+impl Model {
+    /// Whether the invoice states what the owner paid (`owner_paid_cents` is
+    /// set), so the share is that figure and no line's payer splits the total.
+    #[must_use]
+    pub fn states_share(&self) -> bool {
+        self.owner_paid_cents.is_some()
+    }
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

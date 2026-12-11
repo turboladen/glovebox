@@ -119,24 +119,29 @@ impl GloveboxMcp {
                        per line: on a self-paid service, lines paid by someone else are covered; \
                        on a service someone else paid, only lines marked `self` are out of \
                        pocket; a line without its own `paid_by` follows its service. A service \
-                       with no total adds nothing to either figure, and one that someone else \
-                       performed is listed in `services_without_total` (id, date, description; a \
-                       service the owner performed is never listed, as it has no invoice), so \
-                       while that list has entries the totals are a floor and the reply says \
-                       which services are missing from them. `covered_work` is where to look for \
-                       what warranty, a recall or insurance covered: one entry per service that \
-                       someone else paid or that has such a line, newest first, with its id, \
-                       date, description, `paid_by`, `payer_note`, `covered_by_others_cents` and \
-                       `out_of_pocket_cents` for that service (both 0 when it has no total; \
-                       across the entries the covered figures add up to `covered_cents`), the \
-                       recalls it performed and its covered `lines` (description, `work_kind`, \
-                       payer and `cost_cents`, null when the line has no amount); \
-                       `covered_work_count` counts the entries. `labor_subtotals_cents` and \
-                       `parts_subtotals_cents` sum the subtotals entered on services and are null \
-                       when none was entered. `cost_per_1000_miles_cents` divides the total by \
-                       `miles_covered`, the miles the records cover: the highest odometer reading \
-                       on record minus the mileage of the earliest-dated service or reading, \
-                       which `history_starts_on` dates. The purchase mileage is not used. Costs \
+                       that states `owner_paid_cents` is out of pocket by exactly that figure, \
+                       whatever its lines and payer say, and the rest of its total is covered. A \
+                       service with no total adds nothing to either figure, and one that someone \
+                       else performed is listed in `services_without_total` (id, date, \
+                       description; a service the owner performed is never listed, as it has no \
+                       invoice), so while that list has entries the totals are a floor and the \
+                       reply says which services are missing from them. `covered_work` is where \
+                       to look for what warranty, a recall or insurance covered: one entry per \
+                       service that someone else paid, that has such a line or that states an \
+                       owner's share below its total, newest first, with its id, date, \
+                       description, `paid_by`, `payer_note`, `covered_by_others_cents` and \
+                       `out_of_pocket_cents` for that service (and `owner_paid_cents` when it \
+                       states one; both 0 when it has no total; across the entries the covered \
+                       figures add up to `covered_cents`), the recalls it performed and its \
+                       covered `lines` (description, `work_kind`, payer and `cost_cents`, null \
+                       when the line has no amount; empty for a service that states \
+                       `owner_paid_cents`, whose lines are unsplit); `covered_work_count` counts \
+                       the entries. `labor_subtotals_cents` and `parts_subtotals_cents` sum the \
+                       subtotals entered on services and are null when none was entered. \
+                       `cost_per_1000_miles_cents` divides the total by `miles_covered`, the \
+                       miles the records cover: the highest odometer reading on record minus the \
+                       mileage of the earliest-dated service or reading, which \
+                       `history_starts_on` dates. The purchase mileage is not used. Costs \
                        recorded for only part of the car's life are spread over only those miles, \
                        so say when `history_starts_on` is recent. `miles_covered` is null when \
                        the records cover no miles. `cost_per_1000_miles_cents` is withheld (null) \
@@ -146,27 +151,33 @@ impl GloveboxMcp {
                        an install date) add up to the total. `by_work_kind` splits the counted \
                        services' lines by kind (`maintenance`, `mod`, `repair`, `inspection`, \
                        `recall`, `fee`): `line_count`, `cost_cents`, and that amount split into \
-                       `out_of_pocket_cents` and `covered_cents` by each line's payer. A kind \
-                       with no line is left out, and the figures are the lines' own amounts, so \
-                       they add up to the service totals only when every invoice's lines do. The \
-                       per-kind split is by line and is not comparable with the top-level \
-                       `out_of_pocket_cents` and `covered_cents`, which leave out a service with \
-                       no total and hold each service's split inside its total, so never present \
-                       the per-kind figures as shares of those. `from` and `to` (`YYYY-MM-DD`, \
-                       inclusive; `from` after `to` is an error) restrict every figure to one \
-                       span, such as a calendar year: the services dated inside it, and the parts \
-                       bought inside it (by install date when a part has no purchase date; a part \
-                       with neither is left out of a ranged summary). With a range, \
-                       `miles_covered` ends at the highest odometer reading dated on or before \
-                       `to`. With a `from`, it starts at the latest reading (a service's mileage \
-                       or a logged one) dated on or before `from`, so the miles driven before the \
-                       first reading inside the range count; when no reading is that early it \
-                       starts at the earliest reading inside the range. `history_starts_on` is \
-                       the date of the starting reading, so it can be before `from`, and a date \
-                       after `from` means the miles from `from` up to it are missing and the rate \
-                       reads high: say so. `cost_per_1000_miles_cents` is the range's cost over \
-                       those miles and is null when they are under 1,000. The reply repeats \
-                       `from` and `to`, null for an open end."
+                       `out_of_pocket_cents` and `covered_cents` by each line's payer, except \
+                       that a line of a service that states `owner_paid_cents` is in \
+                       `unsplit_cents` instead, because a flat share fits no line, so \
+                       `cost_cents` is the sum of the three. `services_with_owner_share` lists \
+                       those services (id, date, description, `owner_paid_cents`), oldest first; \
+                       say that their lines are in no payer split and never split them yourself. \
+                       A kind with no line is left out, and the figures are the lines' own \
+                       amounts, so they add up to the service totals only when every invoice's \
+                       lines do. The per-kind split is by line and is not comparable with the \
+                       top-level `out_of_pocket_cents` and `covered_cents`, which leave out a \
+                       service with no total and hold each service's split inside its total, so \
+                       never present the per-kind figures as shares of those. `from` and `to` \
+                       (`YYYY-MM-DD`, inclusive; `from` after `to` is an error) restrict every \
+                       figure to one span, such as a calendar year: the services dated inside it, \
+                       and the parts bought inside it (by install date when a part has no \
+                       purchase date; a part with neither is left out of a ranged summary). With \
+                       a range, `miles_covered` ends at the highest odometer reading dated on or \
+                       before `to`. With a `from`, it starts at the latest reading (a service's \
+                       mileage or a logged one) dated on or before `from`, so the miles driven \
+                       before the first reading inside the range count; when no reading is that \
+                       early it starts at the earliest reading inside the range. \
+                       `history_starts_on` is the date of the starting reading, so it can be \
+                       before `from`, and a date after `from` means the miles from `from` up to \
+                       it are missing and the rate reads high: say so. \
+                       `cost_per_1000_miles_cents` is the range's cost over those miles and is \
+                       null when they are under 1,000. The reply repeats `from` and `to`, null \
+                       for an open end."
     )]
     async fn cost_summary(
         &self,
@@ -184,7 +195,9 @@ impl GloveboxMcp {
                        the planned jobs whose quote came with it (`quoted_work_items`, work not \
                        done on this visit), and the incidents it noticed or fixed. Each noticed \
                        incident names the service that later fixed it (if any), and each fixed \
-                       incident names the service where it was first noticed."
+                       incident names the service where it was first noticed. On a service that \
+                       states `owner_paid_cents` a line's payer does not split the total: the \
+                       split is the share and the rest."
     )]
     async fn get_service(
         &self,

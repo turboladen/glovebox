@@ -193,6 +193,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stated_share_is_the_owners_part_whatever_the_lines_say() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db).await;
+        let id = service_record::create(
+            &db,
+            v,
+            NewServiceRecord {
+                service_date: date("2026-10-01"),
+                total_cost_cents: Some(100_000),
+                owner_paid_cents: Some(25_000),
+                paid_by: Some(Payer::Insurance),
+                line_items: Some(vec![line("Door skin", None, 100_000)]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .record
+        .id;
+
+        let got = get(&db, v, id).await.unwrap();
+        assert_eq!(got.service.record.owner_paid_cents, Some(25_000));
+        assert_eq!(got.out_of_pocket_cents, Some(25_000));
+        assert_eq!(got.covered_cents, Some(75_000));
+    }
+
+    #[tokio::test]
     async fn a_service_with_no_total_has_no_split_and_no_note() {
         let db = test_db().await;
         let v = seed_vehicle(&db).await;

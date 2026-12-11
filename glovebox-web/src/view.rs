@@ -1621,8 +1621,9 @@ impl From<&ServiceDetail> for ServicePageView {
                 .map(|l| ServiceLineRow {
                     description: l.description.clone(),
                     kind: vocab_label(l.work_kind),
-                    paid_by: (covered_service || l.effective_paid_by.is_covered())
-                        .then(|| payer_label(l.effective_paid_by)),
+                    paid_by: (!r.states_share()
+                        && (covered_service || l.effective_paid_by.is_covered()))
+                    .then(|| payer_label(l.effective_paid_by)),
                     quantity: line_quantity(l.quantity, l.unit_cost_cents),
                     cost: l.cost_cents.map(format_cents),
                 })

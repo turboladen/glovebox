@@ -769,11 +769,11 @@ async fn cost_summary_takes_a_date_range_and_splits_lines_by_work_kind() {
         year["by_work_kind"],
         json!([
             { "work_kind": "maintenance", "line_count": 2, "cost_cents": 20_900,
-              "out_of_pocket_cents": 20_900, "covered_cents": 0 },
+              "out_of_pocket_cents": 20_900, "covered_cents": 0, "unsplit_cents": 0 },
             { "work_kind": "repair", "line_count": 1, "cost_cents": 45_000,
-              "out_of_pocket_cents": 0, "covered_cents": 45_000 },
+              "out_of_pocket_cents": 0, "covered_cents": 45_000, "unsplit_cents": 0 },
             { "work_kind": "fee", "line_count": 1, "cost_cents": 1_100,
-              "out_of_pocket_cents": 1_100, "covered_cents": 0 }
+              "out_of_pocket_cents": 1_100, "covered_cents": 0, "unsplit_cents": 0 }
         ])
     );
 

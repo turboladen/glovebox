@@ -4,18 +4,32 @@ use axum::{body::Body, http::StatusCode};
 use common::{app, app_with_file, db, demo_app, get, page, request, send, send_bytes, site_nav};
 use glovebox_shared::{
     db::DatabaseConnection,
-    entities::incident::IncidentCategory,
+    entities::{incident::IncidentCategory, service_record_line_item::WorkKind},
     inputs::{
         appointment::NewAppointment,
         incident::{NewIncident, When},
         mileage::NewMileageEntry,
         need::NewNeed,
+        service_record::NewLineItem,
         todo::NewTodo,
         work_item::NewWorkItem,
     },
     services::{appointment, incident, mileage, model_template, need, todo, waiting, work_item},
     test_support::{VehicleFixture, date},
 };
+
+// A line of a service with the amount the invoice shows and no payer of its
+// own.
+fn priced_line(description: &str, work_kind: WorkKind, cost: i32) -> NewLineItem {
+    NewLineItem {
+        description: description.into(),
+        work_kind,
+        paid_by: None,
+        quantity: None,
+        unit_cost_cents: None,
+        cost_cents: Some(cost),
+    }
+}
 
 const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action \
                    'self'; base-uri 'none'; frame-ancestors 'none'";
@@ -4354,4 +4368,41 @@ async fn a_cars_history_with_no_schedule_changes_leaves_the_section_out() {
     log_reading(&db, v, 60_000, 10).await;
     let (_, body) = page(app(db, "test"), get(&car_history_path(v))).await;
     assert!(!body.contains("Schedule changes"), "{body}");
+}
+
+// An insurer paid a $1,000 invoice less a $250 deductible. The service's page
+// and the Costs tab read the stated share as what the owner paid, and the
+// page prints no payer on a line, because a line's payer does not split the
+// total.
+#[tokio::test]
+async fn a_stated_owner_share_is_what_the_service_page_and_costs_tab_say_was_paid() {
+    use glovebox_shared::{
+        entities::service_record::Payer, inputs::service_record::NewServiceRecord,
+    };
+    let db = db().await;
+    let (v, _, body) = service_page_of(
+        db.clone(),
+        NewServiceRecord {
+            service_date: date("2026-11-03"),
+            total_cost_cents: Some(100_000),
+            owner_paid_cents: Some(25_000),
+            paid_by: Some(Payer::Insurance),
+            line_items: Some(vec![priced_line("Door skin", WorkKind::Repair, 100_000)]),
+            ..Default::default()
+        },
+    )
+    .await;
+    for cell in [
+        r#"<span class="l">You paid</span><span class="price">$250.00</span>"#,
+        r#"<span class="l">Paid by others</span><span class="price">$750.00</span>"#,
+    ] {
+        assert!(body.contains(cell), "missing {cell}: {body}");
+    }
+    assert_eq!(section_rows(&body, "Lines"), ["Door skin Repair $1,000.00"]);
+    let (status, costs) = page(app(db, "test"), get(&format!("/vehicles/{v}/costs"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = section_rows(&costs, "Cost summary");
+    for row in ["You paid $250.00", "Paid by others $750.00"] {
+        assert!(rows.contains(&row.to_owned()), "missing {row}: {rows:?}");
+    }
 }

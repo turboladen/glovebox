@@ -22,7 +22,9 @@ left out.
 5. A service an insurer paid has an accident behind it. Log the accident with `log_incident`
    (category `accident`), put the claim details Steve gives you on it with `update_incident`, and
    name it in the service's `resolved_incident_ids`, so the claim and the repair read as one
-   story.
+   story. When the insurer or a service contract paid the bill less a deductible, file the
+   invoice's real lines with the service's `paid_by` and state what Steve paid in
+   `owner_paid_cents`. Never invent a line for the deductible or for the payer's portion.
 6. After the last document, call `whats_coming` and say which schedule items have no history: an
    item whose `baseline` is `purchase` or `none` has no service on record, so its history is
    missing and it is not necessarily late. Then point Steve at the passed-milestone pages on the

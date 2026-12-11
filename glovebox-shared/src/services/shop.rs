@@ -863,6 +863,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn history_reports_a_stated_share_as_the_owners_part() {
+        let db = test_db().await;
+        let golf = VehicleFixture::new().name("Golf").insert_id(&db).await;
+        let shop = create(&db, named("Clovis VW", None)).await.unwrap();
+        let claim = service_at(&db, golf, shop.id, "2025-01-02", Some(50_000)).await;
+        crate::services::service_record::update(
+            &db,
+            golf,
+            claim.id,
+            crate::inputs::service_record::UpdateServiceRecord {
+                owner_paid_cents: Some(Some(12_500)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let got = history(&db, shop.id, date("2026-11-13")).await.unwrap();
+        assert_eq!(got.services[0].out_of_pocket_cents, Some(12_500));
+        assert_eq!(got.out_of_pocket_cents, 12_500);
+    }
+
+    #[tokio::test]
     async fn history_lists_the_shops_work_and_the_owners_share() {
         let db = test_db().await;
         let golf = VehicleFixture::new().name("Golf").insert_id(&db).await;
