@@ -1642,7 +1642,8 @@ async fn a_total_that_differs_from_its_lines_carries_a_note_and_a_fee_line_close
         note.contains("57500")
             && note.contains("56900")
             && note.contains("600")
-            && note.contains("fee"),
+            && note.contains("fee")
+            && !note.contains("discount"),
         "got: {note}"
     );
     assert!(out.get("message").is_none());
@@ -2651,4 +2652,108 @@ async fn a_self_paid_service_with_a_share_below_its_total_is_covered_work() {
     assert_eq!(summary["covered_cents"], 30_000);
     assert_eq!(summary["covered_work_count"], 1);
     assert_eq!(summary["covered_work"][0]["lines"], json!([]));
+}
+
+#[tokio::test]
+async fn a_discount_line_is_filed_filtered_summed_on_its_own_and_never_above_zero() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let recorded = t
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": v.id,
+                "service_date": "2026-11-03",
+                "total_cost_cents": 47_500,
+                "line_items": [
+                    {"description": "Brake job", "work_kind": "repair", "cost_cents": 50_000},
+                    {"description": "Coupon", "work_kind": "discount", "cost_cents": -2_500}
+                ]
+            }),
+        )
+        .await;
+    assert!(recorded.get("note").is_none(), "got: {recorded}");
+    assert_eq!(recorded["lines_total_cents"], 47_500);
+    assert_eq!(recorded["line_items"][1]["work_kind"], "discount");
+
+    let summary = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    let kinds: Vec<(&str, i64)> = summary["by_work_kind"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| {
+            (
+                k["work_kind"].as_str().unwrap(),
+                k["cost_cents"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(kinds, [("repair", 50_000), ("discount", -2_500)]);
+
+    let found = t
+        .call(
+            "list_services",
+            json!({ "vehicle_id": v.id, "work_kind": "discount" }),
+        )
+        .await;
+    assert_eq!(found.as_array().unwrap().len(), 1);
+
+    let err = t
+        .call_err(
+            "record_service",
+            json!({
+                "vehicle_id": v.id,
+                "service_date": "2026-11-04",
+                "line_items": [{"description": "Coupon", "work_kind": "discount", "cost_cents": 100}]
+            }),
+        )
+        .await;
+    assert!(
+        err.contains("Coupon") && err.contains("discount"),
+        "got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn correct_service_moves_a_negative_fee_line_to_the_discount_kind() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let recorded = t
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": v.id,
+                "service_date": "2026-11-03",
+                "line_items": [
+                    {"description": "Brake job", "work_kind": "repair", "cost_cents": 50_000},
+                    {"description": "Coupon", "work_kind": "fee", "cost_cents": -2_500}
+                ]
+            }),
+        )
+        .await;
+    let corrected = t
+        .call(
+            "correct_service",
+            json!({
+                "vehicle_id": v.id,
+                "service_id": recorded["id"],
+                "line_items": [
+                    {"description": "Brake job", "work_kind": "repair", "cost_cents": 50_000},
+                    {"description": "Coupon", "work_kind": "discount", "cost_cents": -2_500}
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(corrected["line_items"][1]["work_kind"], "discount");
+    let err = t
+        .call_err(
+            "correct_service",
+            json!({
+                "vehicle_id": v.id,
+                "service_id": recorded["id"],
+                "line_items": [{"description": "Coupon", "work_kind": "discount", "cost_cents": 2_500}]
+            }),
+        )
+        .await;
+    assert!(err.contains("Coupon"), "got: {err}");
 }

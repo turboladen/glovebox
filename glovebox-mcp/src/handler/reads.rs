@@ -150,7 +150,8 @@ impl GloveboxMcp {
                        `unbucketed_parts_cents` (self-supplied parts with neither a purchase nor \
                        an install date) add up to the total. `by_work_kind` splits the counted \
                        services' lines by kind (`maintenance`, `mod`, `repair`, `inspection`, \
-                       `recall`, `fee`): `line_count`, `cost_cents`, and that amount split into \
+                       `recall`, `fee`, `discount`, the last holding coupons and credits as \
+                       negative amounts): `line_count`, `cost_cents`, and that amount split into \
                        `out_of_pocket_cents` and `covered_cents` by each line's payer, except \
                        that a line of a service that states `owner_paid_cents` is in \
                        `unsplit_cents` instead, because a flat share fits no line, so \

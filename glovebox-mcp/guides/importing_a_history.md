@@ -25,6 +25,8 @@ left out.
    story. When the insurer or a service contract paid the bill less a deductible, file the
    invoice's real lines with the service's `paid_by` and state what Steve paid in
    `owner_paid_cents`. Never invent a line for the deductible or for the payer's portion.
+   A coupon, a dealer discount or a labor credit on an old invoice is a line of kind `discount`
+   with the negative amount the invoice shows, never a negative `fee`.
 6. After the last document, call `whats_coming` and say which schedule items have no history: an
    item whose `baseline` is `purchase` or `none` has no service on record, so its history is
    missing and it is not necessarily late. Then point Steve at the passed-milestone pages on the

@@ -5914,3 +5914,174 @@ async fn a_correction_refuses_a_share_the_final_state_cannot_hold() {
     .await
     .unwrap();
 }
+
+// ─── discount lines ───
+
+fn priced_line(description: &str, work_kind: WorkKind, cost: i32) -> NewLineItem {
+    NewLineItem {
+        cost_cents: Some(cost),
+        ..line(description, work_kind)
+    }
+}
+
+fn discount_is_refused(err: &DomainError) -> bool {
+    matches!(err, DomainError::Invalid { field, message }
+        if field == "line_items" && message.contains("Coupon"))
+}
+
+#[tokio::test]
+async fn a_new_service_refuses_a_discount_line_above_zero_and_writes_nothing() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let positive_amount = priced_line("Coupon", WorkKind::Discount, 500);
+    let positive_unit = NewLineItem {
+        unit_cost_cents: Some(1),
+        ..line("Coupon", WorkKind::Discount)
+    };
+    for bad in [positive_amount, positive_unit] {
+        let err = create(
+            &db,
+            vid,
+            NewServiceRecord {
+                service_date: date("2026-11-03"),
+                line_items: Some(vec![
+                    priced_line("Oil change", WorkKind::Maintenance, 5_000),
+                    bad,
+                ]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(discount_is_refused(&err), "{err}");
+    }
+    assert_eq!(row_count::<service_record::Entity>(&db).await, 0);
+}
+
+#[tokio::test]
+async fn a_discount_line_may_be_zero_or_negative_and_other_kinds_stay_free() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let made = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            service_date: date("2026-11-03"),
+            total_cost_cents: Some(4_500),
+            line_items: Some(vec![
+                priced_line("Oil change", WorkKind::Maintenance, 5_000),
+                priced_line("Coupon", WorkKind::Discount, -500),
+                priced_line("Courtesy", WorkKind::Discount, 0),
+                // A negative fee keeps reading, and a positive one is still a fee.
+                priced_line("Old coupon", WorkKind::Fee, -100),
+                priced_line("Shop supplies", WorkKind::Fee, 100),
+            ]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        kinds(&made),
+        [
+            WorkKind::Maintenance,
+            WorkKind::Discount,
+            WorkKind::Discount,
+            WorkKind::Fee,
+            WorkKind::Fee
+        ]
+    );
+    assert_eq!(made.lines_total_cents, Some(4_500));
+}
+
+#[tokio::test]
+async fn a_correction_refuses_a_discount_line_above_zero_and_keeps_the_stored_lines() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let made = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            service_date: date("2026-11-03"),
+            line_items: Some(vec![priced_line("Coupon", WorkKind::Fee, -500)]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let err = update(
+        &db,
+        vid,
+        made.record.id,
+        UpdateServiceRecord {
+            line_items: Some(vec![priced_line("Coupon", WorkKind::Discount, 500)]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(discount_is_refused(&err), "{err}");
+    let kept = get(&db, vid, made.record.id).await.unwrap();
+    assert_eq!(kinds(&kept), [WorkKind::Fee]);
+
+    // The stored negative fee moves to the new kind by sending the lines again.
+    let moved = update(
+        &db,
+        vid,
+        made.record.id,
+        UpdateServiceRecord {
+            line_items: Some(vec![priced_line("Coupon", WorkKind::Discount, -500)]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(kinds(&moved), [WorkKind::Discount]);
+}
+
+#[tokio::test]
+async fn the_work_kind_filter_finds_a_service_with_a_discount_line() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    for (description, kind, cost) in [
+        ("Coupon visit", WorkKind::Discount, -500),
+        ("Plain visit", WorkKind::Maintenance, 5_000),
+    ] {
+        create(
+            &db,
+            vid,
+            NewServiceRecord {
+                service_date: date("2026-11-03"),
+                description: Some(description.into()),
+                line_items: Some(vec![priced_line("Line", kind, cost)]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let filter = ServiceFilter {
+        work_kind: Some(WorkKind::Discount),
+        ..Default::default()
+    };
+    assert_eq!(
+        listed_descriptions(&db, vid, filter).await,
+        ["Coupon visit"]
+    );
+}
+
+#[test]
+fn the_lines_note_names_the_kind_that_closes_the_gap() {
+    assert_eq!(lines_note(5_000, 5_000), None);
+    let short = lines_note(5_000, 4_000).unwrap();
+    assert!(
+        short.contains("1000 cents") && short.contains("\"fee\""),
+        "{short}"
+    );
+    let over = lines_note(4_000, 5_000).unwrap();
+    assert!(
+        over.contains("1000 cents") && over.contains("\"discount\""),
+        "{over}"
+    );
+    assert!(!over.contains("\"fee\""), "{over}");
+}

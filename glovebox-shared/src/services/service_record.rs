@@ -88,6 +88,25 @@ fn validate_owner_share(total: Option<i32>, share: Option<i32>) -> DomainResult<
     }
 }
 
+/// Checks that no `discount` line asks for a positive amount.
+fn validate_line_items(items: &[NewLineItem]) -> DomainResult<()> {
+    for item in items {
+        let above_zero =
+            item.cost_cents.is_some_and(|c| c > 0) || item.unit_cost_cents.is_some_and(|c| c > 0);
+        if item.work_kind == service_record_line_item::WorkKind::Discount && above_zero {
+            return Err(DomainError::invalid(
+                "line_items",
+                format!(
+                    "the discount line \"{}\" must not have an amount above zero, because a \
+                     discount takes money off the invoice",
+                    item.description
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Who paid for a line: its own `paid_by` when it has one, otherwise the
 /// service's.
 pub(crate) fn effective_payer(line_paid_by: Option<Payer>, service_paid_by: Payer) -> Payer {
@@ -462,6 +481,26 @@ pub struct InvoiceOnOtherVehicle {
     pub service_date: chrono::NaiveDate,
 }
 
+/// Says how the lines compare with the total, or `None` when they agree. A
+/// total above the lines is missing a `fee` line, and a total below them is
+/// missing a `discount` line.
+fn lines_note(total: i64, lines: i64) -> Option<String> {
+    let hint = match total.cmp(&lines) {
+        std::cmp::Ordering::Equal => return None,
+        std::cmp::Ordering::Greater => {
+            "Tax or fees can be recorded as a line with work_kind \"fee\"."
+        }
+        std::cmp::Ordering::Less => {
+            "A coupon or credit can be recorded as a line with work_kind \"discount\"."
+        }
+    };
+    Some(format!(
+        "The total is {total} cents and the line items add up to {lines} cents, a difference of \
+         {} cents. {hint}",
+        (total - lines).abs()
+    ))
+}
+
 impl ServiceRecordWithLinks {
     fn assemble(
         record: service_record::Model,
@@ -484,15 +523,10 @@ impl ServiceRecordWithLinks {
             .filter_map(|l| l.cost_cents)
             .map(i64::from)
             .fold(None, |acc, c| Some(acc.unwrap_or(0) + c));
-        let note = match (record.total_cost_cents, lines_total_cents) {
-            (Some(total), Some(lines)) if i64::from(total) != lines => Some(format!(
-                "The total is {total} cents and the line items add up to {lines} cents, a \
-                 difference of {} cents. Tax or fees can be recorded as a line with work_kind \
-                 \"fee\".",
-                i64::from(total) - lines
-            )),
-            _ => None,
-        };
+        let note = record
+            .total_cost_cents
+            .zip(lines_total_cents)
+            .and_then(|(total, lines)| lines_note(i64::from(total), lines));
         Self {
             lines_total_cents,
             note,
@@ -1056,6 +1090,7 @@ async fn check_new(
 ) -> DomainResult<(Performer, Option<i32>)> {
     validate_mileage(input.mileage)?;
     validate_owner_share(input.total_cost_cents, input.owner_paid_cents)?;
+    validate_line_items(input.line_items.as_deref().unwrap_or_default())?;
     let performed_by = input.performed_by.unwrap_or(Performer::Shop);
     // A self-performed service is refused before its shop is looked up, so
     // the refusal names the real problem.
@@ -1336,6 +1371,7 @@ async fn check_correction(
         None => existing.shop_id.map(|_| "shop_id"),
     };
     validate_mileage(input.mileage.flatten())?;
+    validate_line_items(input.line_items.as_deref().unwrap_or_default())?;
     validate_owner_share(
         input.total_cost_cents.unwrap_or(existing.total_cost_cents),
         input.owner_paid_cents.unwrap_or(existing.owner_paid_cents),
