@@ -20,6 +20,28 @@ pub async fn require(db: &impl ConnectionTrait, vehicle_id: i32) -> DomainResult
         .ok_or_else(|| DomainError::NotFound(format!("Vehicle {vehicle_id} not found")))
 }
 
+/// The name of each vehicle in `ids`, keyed by id, from one query that
+/// selects only the id and the name. No query runs for no ids.
+pub(crate) async fn vehicle_names(
+    db: &impl ConnectionTrait,
+    ids: impl IntoIterator<Item = i32>,
+) -> DomainResult<std::collections::HashMap<i32, String>> {
+    let ids: std::collections::BTreeSet<i32> = ids.into_iter().collect();
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    Ok(vehicle::Entity::find()
+        .select_only()
+        .column(vehicle::Column::Id)
+        .column(vehicle::Column::Name)
+        .filter(vehicle::Column::Id.is_in(ids))
+        .into_tuple::<(i32, String)>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect())
+}
+
 /// The car's year, make, model and trim in that order, such as
 /// `2017 Volkswagen Golf GTI`, with each one the vehicle lacks left out. It is
 /// none when the vehicle records none of them.
@@ -533,7 +555,7 @@ pub async fn unarchive<C: ConnectionTrait + TransactionTrait>(
 
 /// Deletes a vehicle that has no history yet, undoing a mistaken
 /// `create`. A vehicle with any service record, wear reading, part, incident,
-/// work item, appointment, to-do, research finding or warranty is a
+/// work item, appointment, to-do, order line, research finding or warranty is a
 /// `BadRequest` naming what it has. Its odometer readings, own schedule items and decoded attributes go
 /// with it.
 pub async fn delete_unused<C: ConnectionTrait + TransactionTrait>(
@@ -597,6 +619,13 @@ pub async fn delete_unused<C: ConnectionTrait + TransactionTrait>(
             "to-dos",
             todo::Entity::find()
                 .filter(todo::Column::VehicleId.eq(id))
+                .count(db)
+                .await?,
+        ),
+        (
+            "order lines",
+            crate::entities::order_line::Entity::find()
+                .filter(crate::entities::order_line::Column::VehicleId.eq(id))
                 .count(db)
                 .await?,
         ),

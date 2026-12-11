@@ -830,21 +830,33 @@ pub struct WrittenPart {
 // and Rust's `trim` takes every Unicode whitespace character.
 const ORDER_REF_PADDING: [char; 4] = [' ', '\t', '\n', '\r'];
 
-// The one statement of how order references compare: ASCII case and
-// surrounding spaces, tabs and line breaks do not count, and a blank or
-// missing reference matches nothing. The condition holds a part whose stored
-// reference equals any of `order_refs`, or is `None` when none of them is
-// worth matching. SQLite's `lower` changes ASCII letters only, as
-// `to_ascii_lowercase` does.
+/// The form of an order reference that compares: ASCII case and surrounding
+/// spaces, tabs and line breaks do not count. `None` for a blank reference,
+/// which matches nothing.
+pub(crate) fn order_ref_key(order_ref: &str) -> Option<String> {
+    let key = order_ref.trim_matches(ORDER_REF_PADDING);
+    (!key.is_empty()).then(|| key.to_ascii_lowercase())
+}
+
+/// The SQL form of [`order_ref_key`] applied to `column`, a quoted column
+/// name such as `"parts"."order_ref"`. A NULL column gives NULL, which equals
+/// no key.
+// SQLite's `lower` changes ASCII letters only, as `to_ascii_lowercase` does,
+// and `trim` is given the padding characters, because by default it takes
+// spaces only.
+pub(crate) fn order_ref_key_sql(column: &str) -> String {
+    format!("lower(trim({column}, char(32, 9, 10, 13)))")
+}
+
+// The condition holds a part whose stored reference equals any of
+// `order_refs`, or is `None` when none of them is worth matching.
 fn order_ref_condition<'a>(
     order_refs: impl IntoIterator<Item = Option<&'a str>>,
 ) -> Option<sea_query::SimpleExpr> {
     let mut keys: Vec<String> = order_refs
         .into_iter()
         .flatten()
-        .map(|key| key.trim_matches(ORDER_REF_PADDING))
-        .filter(|key| !key.is_empty())
-        .map(str::to_ascii_lowercase)
+        .filter_map(order_ref_key)
         .collect();
     keys.sort_unstable();
     keys.dedup();
@@ -853,7 +865,10 @@ fn order_ref_condition<'a>(
     }
     let marks = vec!["?"; keys.len()].join(", ");
     Some(Expr::cust_with_values(
-        format!("lower(trim(\"parts\".\"order_ref\", char(32, 9, 10, 13))) IN ({marks})"),
+        format!(
+            "{} IN ({marks})",
+            order_ref_key_sql("\"parts\".\"order_ref\"")
+        ),
         keys,
     ))
 }

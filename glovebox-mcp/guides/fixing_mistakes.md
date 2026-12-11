@@ -37,6 +37,15 @@ second service to patch the first.
 - A `correct_part` that sets `order_ref` returns `same_order_parts` when other parts carry that
   order number. It is not an error: ask Steve whether the part is a duplicate of one listed,
   and delete or correct the duplicate only after he says which record is right.
+- An order is corrected with `update_order`, and its lines with `add_order_line`,
+  `update_order_line` and `delete_order_line`. A line on the wrong car moves with
+  `update_order_line`; a line linked to a part stays on that part's car, so unlink the part
+  (`part_id: null`) first. A new order number goes into the `order_ref` of each linked part that
+  has none and overwrites no other: a line's `note` names a part whose `order_ref` differs, and
+  `correct_part` fixes it when Steve wants them to match. `update_order` refuses a seller and
+  number another order holds; when the two are one purchase, move the lines to one order and
+  delete the other. `delete_order` removes the order and its lines and keeps every part. Neither
+  delete can be undone.
 - `delete_appointment`, `delete_need`, `delete_need_option` and `delete_todo` remove a checklist
   record made by mistake. Deleting an appointment leaves its jobs, to-dos and services in place
   with no appointment. To put an appointment away use `update_appointment` with a `status`, to

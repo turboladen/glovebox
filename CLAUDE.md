@@ -156,7 +156,7 @@ command does. Tests use `test_db()` or a temporary directory.
 functions.
 
 **Services** (`services/`): One module per domain (`vehicle`, `service_record`, `part`, `incident`,
-`work_item`, `appointment`, `need`, `todo`, `undo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
+`work_item`, `appointment`, `need`, `todo`, `undo`, `order`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
 ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcoming` (the
 `whats_coming` answer: reminders, warranties, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
 `budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page and, through `milestone::passed_milestones` and `milestone::list_passed`, for the `list_passed_milestones` tool, which loads the car's records once and judges each mark from them, over every mark `all_passed_marks` lists and not the newest `PASSED_MARKS_SHOWN` the History tab links), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (`head`: one vehicle with its last odometer reading and the estimate for today, for the strip every page of a car shows; `history`: its recent activity, its wear readings, its schedule's interval changes, its passed milestones and every appointment in `appointment::history` order, for its History tab), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `disclosures` (a vehicle's accidents, open incidents and open recalls, with only the fields its page prints, for the printable disclosures), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
@@ -276,8 +276,11 @@ with CHECK constraints that the basis is one of three values, sits only on an in
 that a verified day goes only with `owner_verified`, and sets nothing on stored parts, and
 `m20261211_000006_service_document_kind`, which adds `service_records.document_kind` and
 `service_records.estimated_total_cents` with CHECK constraints that the kind is one of three
-values and the estimate is at least zero, and sets nothing on stored services. They run on
-startup.
+values and the estimate is at least zero, and sets nothing on stored services,
+and `m20261211_000007_orders`, which adds `orders` (seller, number, day, subtotal,
+tax, shipping and total) and `order_lines` (cascading with the order, with a vehicle key that has
+no delete action, a part key that is `ON DELETE SET NULL` and unique where set, and a CHECK that
+a line with a part has a vehicle). They run on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -302,6 +305,8 @@ named as things a person would say:
 - `services.rs`: `record_service`, `link_service_to_maintenance`, `list_services`,
   `correct_service`, `delete_service`
 - `parts.rs`: `record_part`, `list_parts`, `correct_part`, `delete_part`
+- `orders.rs`: `record_order`, `list_orders`, `get_order`, `update_order`, `add_order_line`,
+  `update_order_line`, `delete_order_line`, `delete_order`
 - `incidents.rs`: `log_incident`, `save_note`, `list_incidents`, `update_incident`,
   `add_incident_followup`, `update_incident_followup`, `delete_incident_followup`,
   `delete_incident`
@@ -595,6 +600,21 @@ under the rules the record meets today, names in `notes` what did not come back 
 refuses a record whose job, need or incident is gone. No other delete can be undone. A new leaf
 delete adds a `Snapshot` variant, a `DeletedKind` value (a migration rewriting the CHECK) and a
 `put_back`.
+
+**Orders** (`services::order`, `docs/adr/0053-an-order-is-its-own-record.md`): an order is one
+purchase (seller, number, day, subtotal, tax, shipping, total) with lines of its own, and each
+line waits on no car, is on a vehicle, or is linked to a part of a vehicle (`order::Assignment`,
+the one writer of `vehicle_id` and `part_id`). Linking a part gives the line the part's vehicle
+and fills the part's blank `order_ref` from the order's number, never overwriting one, as does
+`update_order` setting a number for every linked part; a line
+whose part records another reference carries a `note` on every read. A vehicle beside a part of
+another vehicle and a part another line holds are `Invalid`. `record_order` with a seller and
+number a stored order holds (compared by `part::order_ref_key`) returns it with
+`already_recorded` and writes nothing, and `update_order` refuses a seller and number another
+order holds. No cost summary counts an order, its lines, its tax or its
+shipping. `delete_vehicle` refuses a car an order line is on, `delete_order` keeps every part
+and names those it unlinked, and neither order delete goes through `undo`. No page shows an
+order and `search_records` does not index orders.
 
 **Wear readings** (`services::wear`, `docs/adr/0030-wear-is-read-from-typed-readings.md`): a
 brake series is one component on one axle, and the tires are one series judged by the lowest
@@ -1081,7 +1101,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261211_000006_service_document_kind`; the
+- **Migrations**: new migrations go after `m20261211_000007_orders`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

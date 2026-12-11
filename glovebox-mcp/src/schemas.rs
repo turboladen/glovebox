@@ -25,6 +25,8 @@ mod checklist;
 #[allow(clippy::option_option)]
 mod incidents;
 #[allow(clippy::option_option)]
+mod orders;
+#[allow(clippy::option_option)]
 mod parts;
 #[allow(clippy::option_option)]
 mod planning;
@@ -45,6 +47,7 @@ mod wear;
 
 pub use checklist::*;
 pub use incidents::*;
+pub use orders::*;
 pub use parts::*;
 pub use planning::*;
 pub use reads::*;

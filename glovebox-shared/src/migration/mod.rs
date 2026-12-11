@@ -35,6 +35,7 @@ mod m20261211_000003_vehicle_warranties;
 mod m20261211_000004_shop_predecessor;
 mod m20261211_000005_part_install_basis;
 mod m20261211_000006_service_document_kind;
+mod m20261211_000007_orders;
 mod schema;
 
 pub struct Migrator;
@@ -78,6 +79,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261211_000004_shop_predecessor::Migration),
             Box::new(m20261211_000005_part_install_basis::Migration),
             Box::new(m20261211_000006_service_document_kind::Migration),
+            Box::new(m20261211_000007_orders::Migration),
         ]
     }
 }

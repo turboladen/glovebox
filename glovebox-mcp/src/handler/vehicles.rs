@@ -108,8 +108,8 @@ impl GloveboxMcp {
         name = "delete_vehicle",
         description = "Delete a vehicle that has no history, to undo a mistaken or duplicate \
                        `add_vehicle`. It is refused when the vehicle has any service record, \
-                       part, incident, planned work, appointment, to-do, research finding or \
-                       warranty (a warranty recorded by mistake goes first with \
+                       part, incident, planned work, appointment, to-do, order line, research \
+                       finding or warranty (a warranty recorded by mistake goes first with \
                        `delete_warranty`); its odometer readings and car-specific schedule items \
                        go with it. There is no way to delete a car with history through this tool."
     )]

@@ -54,6 +54,7 @@ macro_rules! domain_input {
 
 mod checklist;
 mod incidents;
+mod orders;
 mod parts;
 mod planning;
 mod reads;
@@ -83,6 +84,7 @@ impl GloveboxMcp {
         Self::vehicles_router()
             + Self::services_router()
             + Self::parts_router()
+            + Self::orders_router()
             + Self::incidents_router()
             + Self::planning_router()
             + Self::checklist_router()
@@ -146,9 +148,11 @@ impl ServerHandler for GloveboxMcp {
                  `open_incidents`. Also: `log_mileage` whenever the user mentions an odometer \
                  reading (`list_mileage` / `delete_mileage` fix a typo, `delete_vehicle` undoes a \
                  mistaken `add_vehicle`), `record_part` and `list_parts` / `correct_part` / \
-                 `delete_part` for parts, `save_note` for facts worth keeping, \
-                 `file_research_finding` for research worth keeping (read back with \
-                 `list_research_findings`, which shows what was done about each; \
+                 `delete_part` for parts, `record_order` for a purchase that held parts for more \
+                 than one car or for a car not yet chosen (read with `list_orders` and \
+                 `get_order`, fixed with `update_order` and the order line tools), `save_note` \
+                 for facts worth keeping, `file_research_finding` for research worth keeping \
+                 (read back with `list_research_findings`, which shows what was done about each; \
                  `update_research_finding` and `delete_research_finding` fix one; never a recall, \
                  which comes only from `check_recalls`), `search_records` and `cost_summary` to \
                  look things up, `check_recalls` (once per conversation; a failed lookup still \
