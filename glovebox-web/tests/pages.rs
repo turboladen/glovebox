@@ -2463,6 +2463,34 @@ fn five_tabs(v: i32, current: Option<&str>) -> Vec<(String, String, bool)> {
     .collect()
 }
 
+// The demo seed's owner-performed oil change has no invoice, so its Costs tab
+// does not call the figures a floor.
+#[tokio::test]
+async fn the_demo_costs_tabs_print_no_missing_total_note() {
+    let app = demo_app().await;
+    for vehicle in [1, 2] {
+        let (status, body) = page(app.clone(), get(&costs_path(vehicle))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.contains("no total"), "{body}");
+    }
+}
+
+// A shop service that records no total makes the Costs tab call its figures
+// a floor, in a sentence that takes the panel's inset.
+#[tokio::test]
+async fn the_costs_tab_says_when_a_shop_service_has_no_total() {
+    let db = db().await;
+    let (_, golf, _) = shop_fixture(&db).await;
+    let (status, body) = page(app(db, "test"), get(&costs_path(golf))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(
+            r#"<p class="empty lone">1 service has no total, so these figures are a floor</p>"#
+        ),
+        "{body}"
+    );
+}
+
 // Each tab prints its own sections and none of another tab's. The demo's
 // first car has a row for every section.
 #[tokio::test]

@@ -947,6 +947,8 @@ struct CostsPage {
     chrome: Chrome,
     /// Empty for a vehicle with no service and no part.
     costs: Vec<CostRow>,
+    /// Says that the figures are a floor, when a service has no total.
+    without_total: Option<String>,
 }
 
 async fn costs_page(state: &AppState, vid: i32) -> Built<CostsPage> {
@@ -955,6 +957,7 @@ async fn costs_page(state: &AppState, vid: i32) -> Built<CostsPage> {
     Ok(CostsPage {
         chrome,
         costs: cost_rows(&summary),
+        without_total: summary.without_total_note(),
     })
 }
 

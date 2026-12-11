@@ -20,6 +20,9 @@
       </li>
       {% endfor %}
     </ul>
+    {% if let Some(note) = without_total %}
+    <p class="empty lone">{{ note }}</p>
+    {% endif %}
   </section>
 </section>
 {% endif %}

@@ -488,6 +488,35 @@ async fn cost_summary_lists_a_covered_service_that_has_no_total() {
 }
 
 #[tokio::test]
+async fn cost_summary_does_not_list_a_service_the_owner_performed() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    t.call(
+        "record_service",
+        json!({
+            "vehicle_id": v.id, "service_date": "2026-03-01", "performed_by": "self",
+            "description": "Oil change"
+        }),
+    )
+    .await;
+    let own = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(own["service_count"], 1);
+    assert_eq!(own["services_without_total"], json!([]));
+
+    let shop = t
+        .call(
+            "record_service",
+            json!({ "vehicle_id": v.id, "service_date": "2026-04-01", "description": "Estimate" }),
+        )
+        .await;
+    let both = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(
+        both["services_without_total"],
+        json!([{ "service_id": shop["id"], "service_date": "2026-04-01", "description": "Estimate" }])
+    );
+}
+
+#[tokio::test]
 async fn resources_list_and_read_cover_all_uri_forms() {
     let t = connect().await;
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();

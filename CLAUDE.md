@@ -378,7 +378,9 @@ lines someone else paid for, and a covered line's `cost_cents` is the value the 
 that work (zero or omitted when it shows none); the owner's share is the total minus the covered
 lines. `cost_summary`'s `covered_work` lists the services with covered work, each with
 `covered_by_others_cents` and `out_of_pocket_cents` (the covered figures sum to the summary's
-`covered_cents`). `miles_covered` (the highest odometer reading minus the earliest service or
+`covered_cents`). A service with no total adds nothing to those figures and, when someone else performed it, is listed in
+`services_without_total` (a service the owner performed has no invoice and is never listed;
+`CostSummary::without_total_note` words the floor). `miles_covered` (the highest odometer reading minus the earliest service or
 reading, dated by `history_starts_on`) is the base of the per-1,000-miles figure, which stays null
 until the records cover 1,000 miles (`costs::MIN_MILES_FOR_COST_PER_1000`).
 
@@ -753,7 +755,8 @@ A page is a view of the shared library, and a future page follows the same rules
   work tab (`view::VehicleLink`).
 - **Costs is read-only** (`/vehicles/{vid}/costs` from `costs::summary`). It prints the cost
   summary's figures (`view::cost_rows`), with `CostSummary::records_cover` beside the figure per
-  1,000 miles, and a car with no service and no part gets a sentence.
+  1,000 miles, a sentence under them while a service someone else performed has no total
+  (`CostSummary::without_total_note`), and a car with no service and no part gets a sentence.
 - **A passed milestone's page is read-only** (`/vehicles/{vid}/milestones/{mark}` from
   `milestone::retrospect`). It heads with the vehicle, the mark, when the car passed it and the
   results counted on one line, then lists the factory items and the other items whose current
