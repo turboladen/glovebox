@@ -82,40 +82,50 @@ impl GloveboxMcp {
                        incidents first noticed during it. Pass `recall_finding_ids` (from \
                        `check_recalls`) for recalls this work performed, e.g. when the invoice \
                        names a campaign number; completing a to-do that was planned for a recall \
-                       links that recall automatically. The result lists `performed_recalls` and \
-                       `completed_work_items`. When the invoice is for a planned appointment \
-                       (from `list_appointments`), pass `appointment_id`; naming it installs and \
-                       completes nothing by itself, so still name the finished jobs in \
-                       `work_item_ids` and the parts the shop fitted in `part_ids` (a part \
+                       links that recall automatically. The result lists `performed_recall_ids` \
+                       and `completed_work_item_ids`. When the invoice is for a planned \
+                       appointment (from `list_appointments`), pass `appointment_id`; naming it \
+                       installs and completes nothing by itself, so still name the finished jobs \
+                       in `work_item_ids` and the parts the shop fitted in `part_ids` (a part \
                        already recorded) or in `parts` (a new one, which may name the need it \
                        fills with `need_id` and, for a kit, list its `contents`). A shop does not \
                        always fit everything that was brought. The result's `unfitted_needs` \
                        lists every need on a completed job whose part is linked but neither \
-                       installed nor replaced; ask the owner about each one. Tell the owner each \
-                       incident in `resolved_incidents` that reads `resolved: true` by its title, \
-                       so a job that closed one never does so unnoticed. The result's \
-                       `open_incidents` lists the incidents this visit could have fixed and did \
-                       not: still unresolved, dated no later than the service (a month or a year \
-                       that starts by the service's last day counts, and so does an incident with \
-                       no date), and neither noticed during it nor brought by one of its jobs \
-                       (each with `planned_work_item_ids`, the planned jobs filed from it). Ask \
-                       the owner whether this work fixed any of them, and when it did, call \
-                       `correct_service` with `resolved_incident_ids`. An empty list means none \
-                       is open; the key is absent when the invoice was already recorded, because \
-                       that call did not look. After recording the newest renewal of a schedule \
-                       item with `is_renewal`, state the new expiry with `update_schedule_item`'s \
-                       `next_due_on`, or, when it is not known yet, clear `next_due_on` with null \
-                       so the item counts from the renewal. A renewal recorded for an earlier \
-                       period, with a later renewal or a later stated expiry already on record, \
-                       leaves `next_due_on` alone."
+                       installed nor replaced; ask the owner about each one. When the result's \
+                       `resolved_incident_ids` is not empty, read the service with `get_service` \
+                       and tell the owner each incident in its `resolved_incidents` that reads \
+                       `resolved: true` by its title, so a job that closed one never does so \
+                       unnoticed. The result's `open_incidents` lists the incidents this visit \
+                       could have fixed and did not: still unresolved, dated no later than the \
+                       service (a month or a year that starts by the service's last day counts, \
+                       and so does an incident with no date), and neither noticed during it nor \
+                       brought by one of its jobs (each with `planned_work_item_ids`, the planned \
+                       jobs filed from it). Ask the owner whether this work fixed any of them, \
+                       and when it did, call `correct_service` with `resolved_incident_ids`. An \
+                       empty list means none is open; the key is absent when the invoice was \
+                       already recorded, because that call did not look. After recording the \
+                       newest renewal of a schedule item with `is_renewal`, state the new expiry \
+                       with `update_schedule_item`'s `next_due_on`, or, when it is not known yet, \
+                       clear `next_due_on` with null so the item counts from the renewal. A \
+                       renewal recorded for an earlier period, with a later renewal or a later \
+                       stated expiry already on record, leaves `next_due_on` alone. The result is \
+                       short by default: the service's headline figures, a `line_item_count`, the \
+                       ids of what it wrote or linked and every key named above. Pass `detail: \
+                       \"full\"` for every line, part and link, or read them later with \
+                       `get_service`."
     )]
     async fn record_service(
         &self,
         params: Parameters<RecordServiceInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "record_service");
+        let detail = p.detail.unwrap_or_default();
         let (vehicle_id, input) = domain_input!(p.into_domain());
-        domain_result(service_record::create(&*self.db, vehicle_id, input).await)
+        domain_result(
+            service_record::create(&*self.db, vehicle_id, input)
+                .await
+                .map(|created| created.into_reply(detail)),
+        )
     }
 
     #[tool(
@@ -218,15 +228,22 @@ impl GloveboxMcp {
                        any other call); tell the owner which incidents the service resolves and \
                        ask about the open ones. To close an incident this invoice fixed, name it \
                        in `resolved_incident_ids`; `update_incident` is for one fixed with no \
-                       invoice."
+                       invoice. The reply is short by default, with the headline figures, the ids \
+                       of what the service holds and every key named above; pass `detail: \
+                       \"full\"` for every line, part and link, or read them with `get_service`."
     )]
     async fn correct_service(
         &self,
         params: Parameters<CorrectServiceInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "correct_service");
+        let detail = p.detail.unwrap_or_default();
         let (vehicle_id, service_id, input) = domain_input!(p.into_domain());
-        domain_result(service_record::update(&*self.db, vehicle_id, service_id, input).await)
+        domain_result(
+            service_record::update(&*self.db, vehicle_id, service_id, input)
+                .await
+                .map(|updated| updated.into_reply(detail)),
+        )
     }
 
     #[tool(

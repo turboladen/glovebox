@@ -23,7 +23,7 @@ async fn invoice_readings_project_when_the_brakes_and_tires_reach_their_limits()
                 "reading": { "value": value, "unit": unit } })
     };
 
-    t.call(
+    t.call_full(
         "record_service",
         json!({
             "vehicle_id": vid, "service_date": "2020-05-19", "mileage": 30_000,
@@ -37,7 +37,7 @@ async fn invoice_readings_project_when_the_brakes_and_tires_reach_their_limits()
     )
     .await;
     let brake_job = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": vid, "service_date": "2022-09-15", "mileage": 40_000,
@@ -49,7 +49,7 @@ async fn invoice_readings_project_when_the_brakes_and_tires_reach_their_limits()
     assert_eq!(brake_job["parts"][0]["wears_component"], "brake_pads");
     assert_eq!(brake_job["parts"][0]["wears_axle"], "front");
     let last = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": vid, "service_date": "2025-10-21", "mileage": 57_151,

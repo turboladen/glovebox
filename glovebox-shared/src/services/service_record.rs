@@ -32,6 +32,11 @@ use crate::{
     },
 };
 
+mod reply;
+#[cfg(any(test, feature = "test-support"))]
+pub use reply::read_with_every_follow_up;
+pub use reply::{ServiceReply, ShortServiceReply};
+
 /// Checks the date range runs forward and a self-performed job has no shop.
 /// `shop` is the argument that names the service's shop, when it has one.
 fn validate_who_and_when(

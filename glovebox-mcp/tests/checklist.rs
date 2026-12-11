@@ -640,7 +640,7 @@ async fn record_service_with_appointment_reports_unfitted_needs() {
     .await;
 
     let filed = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v, "service_date": "2026-11-10", "appointment_id": appt,

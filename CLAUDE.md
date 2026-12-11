@@ -349,7 +349,13 @@ and commits nothing. Re-recording an existing `invoice_ref` for the vehicle retu
 record with `already_recorded: true` and a `message` and writes nothing (both keys appear only
 on that path). That check is per vehicle: a new record whose `invoice_ref` a service of
 another vehicle holds is written, and its reply lists that service in `invoice_on_other_vehicles`
-(absent otherwise), as does a `correct_service` reply when the call sets an `invoice_ref`. A part write that stores an `order_ref` other parts hold, on any vehicle and compared without ASCII case or surrounding spaces, tabs and line breaks, lists them in `same_order_parts` (`part::SameOrderPart`; `record_part`, `correct_part` when it sets the reference, `mark_need_ordered` and the inline parts of `record_service`, which leave out the parts the call created): it is not an error and the client asks the owner whether the new part is one of them
+(absent otherwise), as does a `correct_service` reply when the call sets an `invoice_ref`. Both replies answer a short form by default (`service_record::ShortServiceReply`, built from the
+full read by `ServiceRecordWithLinks::into_reply` with a `detail::Detail`): the headline figures, a
+`line_item_count`, the ids of the parts, jobs, schedule items, incidents, recalls and wear readings
+it holds, and every follow-up key of the full read with the same presence rule. `detail: "full"`
+answers the whole read, and `get_service` reads it later. A key added to the full read's follow-ups
+goes into the short form too: `ShortServiceReply::KEYS` and the test in `service_record/reply.rs`
+fail otherwise (`docs/adr/0044-a-service-write-answers-in-a-short-form.md`). A part write that stores an `order_ref` other parts hold, on any vehicle and compared without ASCII case or surrounding spaces, tabs and line breaks, lists them in `same_order_parts` (`part::SameOrderPart`; `record_part`, `correct_part` when it sets the reference, `mark_need_ordered` and the inline parts of `record_service`, which leave out the parts the call created): it is not an error and the client asks the owner whether the new part is one of them
 (`docs/adr/0038-a-document-is-matched-to-its-car.md`). `list_vehicles` carries each car's VIN and plate, and the prompt's opening
 step and the `filing_an_invoice` guide tell the client to match a document to a car by them
 (`docs/adr/0038-a-document-is-matched-to-its-car.md`). Completing planned work happens by naming
@@ -401,7 +407,7 @@ until the records cover 1,000 miles (`costs::MIN_MILES_FOR_COST_PER_1000`).
 `limit`, which is applied after the other filters and refused at zero (`services::validate_limit`).
 `list_parts` answers a `part::ShortPart` row by default (`id`, `name`, `part_number`, `status`,
 `status_on`, `order_ref` and `warranty`, each left out when empty) and the whole `ListedPart` for
-`detail: "full"` (`part::list_detail_on`, `part::PartDetail`); `PartFilter` also takes
+`detail: "full"` (`part::list_detail_on`, `detail::Detail`); `PartFilter` also takes
 `installed_service_id` and `order_ref` (the `same_order_parts` comparison), both applied in SQL
 (`docs/adr/0040-a-list-of-parts-answers-with-a-short-row.md`).
 Incidents are ordered and cut in memory by `dates::newest_first_key` (a date counts as the end
@@ -972,7 +978,7 @@ role per control style, and `YYYY-MM-DD` dates.
   values (`milestone::SlotResult`, `wear::LimitSource`, `recall::ShownRecallStatus`, `finding::ShownFindingStatus`, `appointment::AppointmentStatus`,
   `appointment::AppointmentPhase`, `reminders::DueStatus`, which reminders and planned work's
   revisit share, `reminders::Trigger` and `activity::ActivityKind`). The other six are
-  arguments: `part::PartDetail`, `recall::RecallStatus` and `finding::FiledFindingStatus`, which their services map
+  arguments: `detail::Detail`, `recall::RecallStatus` and `finding::FiledFindingStatus`, which their services map
   to and from the stored `research_finding::FindingStatus`, `service_record::CompletedWork`,
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.

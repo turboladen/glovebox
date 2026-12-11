@@ -1992,7 +1992,7 @@ async fn a_short_row_carries_the_day_its_status_records() {
         &db,
         v,
         PartFilter::default(),
-        PartDetail::Short,
+        Detail::Short,
         date("2026-11-13"),
     )
     .await
@@ -2030,7 +2030,7 @@ async fn a_returned_parts_short_row_is_dated_by_its_return() {
         &db,
         v,
         PartFilter::default(),
-        PartDetail::Short,
+        Detail::Short,
         date("2026-11-13"),
     )
     .await

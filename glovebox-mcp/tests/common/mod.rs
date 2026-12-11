@@ -79,6 +79,13 @@ impl TestClient {
         }
     }
 
+    /// [`TestClient::call`] with `detail` set to `full`, for a service write
+    /// whose test reads the whole service from the reply.
+    pub async fn call_full(&self, tool: &str, mut args: Value) -> Value {
+        args["detail"] = Value::String("full".into());
+        self.call(tool, args).await
+    }
+
     /// Calls a tool that must fail and returns the error text. Panics if the
     /// call succeeds.
     pub async fn call_err(&self, tool: &str, args: Value) -> String {

@@ -113,17 +113,20 @@
    - A quote for work that was not done, such as a dealer's estimate printed on the invoice, is
      planned work and never a line. After the service is recorded, file it with `plan_work`, with
      the quoted amount in `est_cost_cents` and the service in `quote_service_id`.
-4. Read the result. `unfitted_needs` lists every need on a job the invoice completed whose part is
+4. Read the result. It is short: the service's figures, a `line_item_count` and the ids of what
+   the call wrote or linked (`part_ids`, `completed_work_item_ids`, `resolved_incident_ids` and
+   the like), plus the follow-up keys below. Call `get_service` for the lines, parts and links, or
+   send `detail: "full"` with the call to get them in the reply. `unfitted_needs` lists every need on a job the invoice completed whose part is
    linked but neither installed nor replaced. Ask Steve about every entry: was it fitted? When it was fitted, call
    `correct_service` with a `part_ids` list holding every part the service installed plus this one
    (the list replaces the old one). When it was not, leave it and say so. `lines_total_cents` is
    the sum of the lines; when it differs from the total, a `note` gives both amounts, and a `fee`
    line for the tax or shop charges closes the gap (use `correct_service` to add it). `message` is
    separate: it appears only for an already-recorded invoice number.
-5. Tell Steve what the service closed. Name every incident in `resolved_incidents` that reads
-   `resolved: true` by its title, whether the invoice named it or a completed job brought it, so
-   he hears that it is resolved and can say when it is not (`update_incident` with
-   `resolved: false` reopens it). Then read `open_incidents`, the incidents this visit could have
+5. Tell Steve what the service closed. When `resolved_incident_ids` is not empty, call
+   `get_service` and name every incident in its `resolved_incidents` that reads `resolved: true`
+   by its title, whether the invoice named it or a completed job brought it, so he hears that it
+   is resolved and can say when it is not (`update_incident` with `resolved: false` reopens it). Then read `open_incidents`, the incidents this visit could have
    fixed and did not: still unresolved, dated no later than the service (a month or a year that
    starts by the service's last day counts, and so does an incident with no date), and neither
    noticed during it nor brought by one of its jobs. Ask whether this visit fixed any of them. When it
