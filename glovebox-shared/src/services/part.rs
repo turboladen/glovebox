@@ -18,7 +18,7 @@ use crate::{
         },
         wear::WearTag,
     },
-    services::{service_record::CompletedWork, warranty::WarrantyBounds},
+    services::{detail::Detail, service_record::CompletedWork, warranty::WarrantyBounds},
 };
 
 /// A part's manufacturer and number joined by a space, such as
@@ -478,21 +478,6 @@ pub async fn list_on(
         .collect())
 }
 
-crate::vocab::vocabulary! {
-    /// How much of each part a list shows.
-    pub enum PartDetail {
-        Short => "short",
-        Full => "full",
-    }
-}
-
-impl Default for PartDetail {
-    /// The short row, which a list answers unless the full part is asked for.
-    fn default() -> Self {
-        Self::Short
-    }
-}
-
 /// A part in a short list: what a caller needs to pick the part out.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ShortPart {
@@ -531,10 +516,10 @@ pub async fn list_detail_on(
     db: &impl ConnectionTrait,
     vehicle_id: i32,
     filter: PartFilter,
-    detail: PartDetail,
+    detail: Detail,
     today: NaiveDate,
 ) -> DomainResult<PartList> {
-    if detail == PartDetail::Full {
+    if detail == Detail::Full {
         return Ok(PartList::Full(
             list_on(db, vehicle_id, filter, today).await?,
         ));

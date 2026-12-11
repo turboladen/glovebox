@@ -6,6 +6,9 @@ second service to patch the first.
 - `correct_service`, `correct_part`, `update_incident`, `update_planned_work`, `update_vehicle` and
   `update_schedule_item` change a record. A field you leave out is untouched, and a field you send
   as `null` is cleared.
+- `correct_service` answers short, like `record_service`: the service's figures, the ids of what
+  it holds and the keys that report what the correction did. Call `get_service` for the lines,
+  parts and links, or send `detail: "full"`.
 - `correct_service` also fixes the `invoice_ref` and replaces the recalls a service performed
   (`recall_finding_ids`). `update_incident` sets, changes or clears `noticed_during_service_id`.
 - A coupon, a dealer discount or a labor credit filed as a negative `fee` line is corrected to

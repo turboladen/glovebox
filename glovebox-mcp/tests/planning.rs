@@ -238,7 +238,7 @@ async fn revisit_by_work_reports_its_status_and_a_service_completes_it() {
     assert_eq!(item["revisit_status"], "ok");
 
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,

@@ -467,7 +467,7 @@ async fn service_completing_a_job_from_an_incident(
     if named {
         args["resolved_incident_ids"] = json!([incident["id"]]);
     }
-    let service = t.call("record_service", args).await;
+    let service = t.call_full("record_service", args).await;
     (incident, service)
 }
 
@@ -478,7 +478,7 @@ async fn an_incident_the_invoice_named_stays_resolved_when_its_job_is_taken_off(
     let (incident, service) = service_completing_a_job_from_an_incident(&t, v.id, true).await;
 
     let fixed = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id,
@@ -517,7 +517,7 @@ async fn an_incident_only_a_job_resolved_reopens_when_the_job_is_taken_off() {
         }),
     )
     .await;
-    t.call(
+    t.call_full(
         "correct_service",
         json!({
             "vehicle_id": v.id,

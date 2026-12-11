@@ -5,7 +5,9 @@ claim letters. The records are filed one document at a time, and then you check 
 left out.
 
 1. Filing a document is `filing_an_invoice`, once per document, so read that guide too and follow
-   it for each one. Do not batch several documents into one `record_service`.
+   it for each one. Do not batch several documents into one `record_service`. Its reply is short
+   (ids and the follow-up keys), which keeps a long import small; call `get_service` when you
+   need a service's lines or parts.
 2. An old incident needs to say when it happened. Ask Steve, and give `log_incident` the day when
    he knows it, a month such as `2025-10` or a year such as `2025` when that is all he knows, and
    `unknown` when he does not know. Never send today's date for an old problem, because the

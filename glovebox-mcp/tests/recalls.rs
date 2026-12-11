@@ -14,7 +14,7 @@ async fn a_recall_named_on_a_service_reads_as_done_with_that_service() {
     let other = seed_recall(&t.db, v.id, "24V220000").await;
 
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -721,7 +721,7 @@ async fn every_recall_read_names_the_model_line_it_was_found_under() {
     );
 
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,

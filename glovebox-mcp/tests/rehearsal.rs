@@ -75,7 +75,7 @@ async fn a_new_owner_can_set_up_file_an_invoice_and_ask_whats_coming() {
 
     // 3. File the invoice in one call.
     let recorded = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": vehicle_id,
@@ -172,7 +172,7 @@ async fn a_new_owner_can_set_up_file_an_invoice_and_ask_whats_coming() {
 
     // 7. Filing the same invoice again returns the existing record.
     let again = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": vehicle_id,

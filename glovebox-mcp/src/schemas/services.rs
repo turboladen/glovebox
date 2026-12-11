@@ -14,6 +14,7 @@ use glovebox_shared::{
         service_record::{NewLineItem, NewServiceRecord, ServiceFilter, UpdateServiceRecord},
         wear::NewWearReading,
     },
+    services::detail::Detail,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -124,6 +125,17 @@ pub struct RecordServiceInput {
     /// linked but neither installed nor replaced; ask the owner about each
     /// one.
     pub appointment_id: Option<i32>,
+    /// `short` (the default) answers the service's `id`, `vehicle_id`,
+    /// `service_date`, `description`, `appointment_id`, `total_cost_cents`, `owner_paid_cents`,
+    /// `lines_total_cents` and `note`, a `line_item_count`, the ids of what
+    /// it wrote or linked (`part_ids`, `schedule_item_ids`,
+    /// `completed_work_item_ids`, `resolved_incident_ids`,
+    /// `noticed_incident_ids`, `performed_recall_ids` and
+    /// `wear_reading_ids`), and every follow-up key unchanged
+    /// (`unfitted_needs`, `open_incidents`, `same_order_parts` and the rest).
+    /// `full` answers every line, part and link as well; `get_service` reads
+    /// them later.
+    pub detail: Option<Detail>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -447,6 +459,12 @@ pub struct CorrectServiceInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<i32>")]
     pub appointment_id: Option<Option<i32>>,
+    /// `short` (the default) answers the service's headline figures, the ids
+    /// of what it holds (`part_ids`, `schedule_item_ids` and the other id
+    /// lists) and every follow-up key the correction reports, unchanged.
+    /// `full` answers every line, part and link as well; `get_service` reads
+    /// them later.
+    pub detail: Option<Detail>,
 }
 
 impl CorrectServiceInput {

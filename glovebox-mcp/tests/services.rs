@@ -200,7 +200,7 @@ async fn record_service_payer_flows_into_cost_summary_split() {
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
 
     // A $100 self-paid service (payer omitted, so it defaults to self).
-    t.call(
+    t.call_full(
         "record_service",
         json!({
             "vehicle_id": v.id,
@@ -213,7 +213,7 @@ async fn record_service_payer_flows_into_cost_summary_split() {
 
     // A $150 insurance-paid repair.
     let repair = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -444,7 +444,7 @@ async fn record_service_files_a_multi_line_invoice_in_one_call() {
         .id;
     c.call("add_shop", json!({ "name": "Example VW" })).await;
     let out = c
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v, "service_date": "2025-03-24", "end_date": "2025-03-25",
@@ -476,7 +476,7 @@ async fn record_service_files_a_multi_line_invoice_in_one_call() {
     assert!(read.get("message").is_none(), "got: {read}");
 
     let again = c
-        .call(
+        .call_full(
             "record_service",
             json!({"vehicle_id": v, "service_date": "2025-03-24", "invoice_ref": "RO-1182"}),
         )
@@ -494,7 +494,7 @@ async fn record_service_files_a_multi_line_invoice_in_one_call() {
 
     // Different values sent with the same invoice number are ignored, and the message says so.
     let refiled = c
-        .call(
+        .call_full(
             "record_service",
             json!({"vehicle_id": v, "service_date": "2025-03-24", "invoice_ref": "RO-1182",
                    "total_cost_cents": 99_900}),
@@ -595,7 +595,7 @@ async fn correct_service_changes_the_cost_and_replaces_the_lines() {
     let t = connect().await;
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
     let recorded = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -612,7 +612,7 @@ async fn correct_service_changes_the_cost_and_replaces_the_lines() {
     let sid = recorded["id"].clone();
 
     let corrected = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id,
@@ -880,13 +880,13 @@ async fn correct_service_sets_changes_and_clears_the_invoice_ref() {
     let t = connect().await;
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
     let first = t
-        .call(
+        .call_full(
             "record_service",
             json!({ "vehicle_id": v.id, "service_date": "2026-01-10", "invoice_ref": "RO-1" }),
         )
         .await;
     let second = t
-        .call(
+        .call_full(
             "record_service",
             json!({ "vehicle_id": v.id, "service_date": "2026-02-10" }),
         )
@@ -904,21 +904,21 @@ async fn correct_service_sets_changes_and_clears_the_invoice_ref() {
     );
 
     let set = t
-        .call(
+        .call_full(
             "correct_service",
             json!({ "vehicle_id": v.id, "service_id": second["id"], "invoice_ref": "RO-2" }),
         )
         .await;
     assert_eq!(set["invoice_ref"], "RO-2");
     let cleared = t
-        .call(
+        .call_full(
             "correct_service",
             json!({ "vehicle_id": v.id, "service_id": second["id"], "invoice_ref": null }),
         )
         .await;
     assert!(cleared["invoice_ref"].is_null(), "got: {cleared}");
     // Keeping a service's own ref is not a clash.
-    t.call(
+    t.call_full(
         "correct_service",
         json!({ "vehicle_id": v.id, "service_id": first["id"], "invoice_ref": "RO-1" }),
     )
@@ -940,7 +940,7 @@ async fn correct_service_moves_the_jobs_a_service_completed() {
     let wrong = plan("Rear wiper").await;
     let right = plan("Front wiper").await;
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({ "vehicle_id": v.id, "service_date": "2026-11-01", "work_item_ids": [wrong] }),
         )
@@ -958,7 +958,7 @@ async fn correct_service_moves_the_jobs_a_service_completed() {
     );
 
     let fixed = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id, "service_id": service["id"], "work_item_ids": [right],
@@ -989,14 +989,14 @@ async fn correct_service_replaces_the_recalls_it_performed() {
     let wrong = common::seed_recall(&t.db, v.id, "24V110000").await;
     let right = common::seed_recall(&t.db, v.id, "24V220000").await;
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({ "vehicle_id": v.id, "service_date": "2026-03-01", "recall_finding_ids": [wrong] }),
         )
         .await;
 
     let fixed = t
-        .call(
+        .call_full(
             "correct_service",
             json!({ "vehicle_id": v.id, "service_id": service["id"], "recall_finding_ids": [right], "completed_work": "did_not_happen" }),
         )
@@ -1050,7 +1050,7 @@ async fn correct_service_keeps_the_recall_of_a_job_the_service_completed() {
         )
         .await;
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({ "vehicle_id": v.id, "service_date": "2026-03-01", "work_item_ids": [job["id"]] }),
         )
@@ -1058,7 +1058,7 @@ async fn correct_service_keeps_the_recall_of_a_job_the_service_completed() {
 
     // The service keeps the job it completed, so the call needs no `completed_work`.
     let fixed = t
-        .call(
+        .call_full(
             "correct_service",
             json!({ "vehicle_id": v.id, "service_id": service["id"], "recall_finding_ids": [] }),
         )
@@ -1083,7 +1083,7 @@ async fn correct_service_keeps_the_recall_of_a_job_it_lists() {
         )
         .await;
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({ "vehicle_id": v.id, "service_date": "2026-03-01", "recall_finding_ids": [recall] }),
         )
@@ -1091,7 +1091,7 @@ async fn correct_service_keeps_the_recall_of_a_job_it_lists() {
 
     // The listed job brings the recall back, so the call needs no `completed_work`.
     let fixed = t
-        .call(
+        .call_full(
             "correct_service",
             json!({ "vehicle_id": v.id, "service_id": service["id"], "recall_finding_ids": [], "work_item_ids": [job["id"]] }),
         )
@@ -1109,7 +1109,7 @@ async fn correcting_a_service_moves_its_parts_and_a_shop_part_is_not_charged_twi
     let t = connect().await;
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -1129,7 +1129,7 @@ async fn correcting_a_service_moves_its_parts_and_a_shop_part_is_not_charged_twi
     assert_eq!(costs["total_cost_cents"], 29_000, "got: {costs}");
 
     let corrected = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id,
@@ -1156,7 +1156,7 @@ async fn record_service_installs_parts_recorded_earlier() {
         )
         .await;
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -1571,7 +1571,7 @@ async fn recall_and_fee_lines_and_a_manufacturer_payer_are_accepted() {
         .unwrap()
         .id;
     let out = c
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v, "service_date": "2025-03-24", "total_cost_cents": 0,
@@ -1783,7 +1783,7 @@ async fn a_service_shows_each_installed_kits_contents() {
         )
         .await;
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -1814,7 +1814,7 @@ async fn an_inline_kit_on_an_invoice_records_its_contents() {
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
 
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -1984,7 +1984,7 @@ async fn record_service_lists_the_incidents_still_open() {
     // The service completes no job, so both incidents stay open and the leak
     // names the job planned for it.
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({ "vehicle_id": v.id, "service_date": "2026-06-01" }),
         )
@@ -1997,7 +1997,7 @@ async fn record_service_lists_the_incidents_still_open() {
 
     // Completing the job resolves the leak, which leaves the rattle open.
     let corrected = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id,
@@ -2028,7 +2028,7 @@ async fn record_service_lists_the_incidents_still_open() {
     )
     .await;
     let again = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id,
@@ -2096,7 +2096,7 @@ async fn correct_service_names_the_incidents_its_invoice_resolved() {
         )
         .await;
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -2111,7 +2111,7 @@ async fn correct_service_names_the_incidents_its_invoice_resolved() {
     );
 
     let named = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id,
@@ -2128,7 +2128,7 @@ async fn correct_service_names_the_incidents_its_invoice_resolved() {
     // The invoice names the incident, so taking the job off as not done
     // leaves it resolved and the reply says so.
     let out = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id,
@@ -2191,7 +2191,7 @@ async fn correct_service_ignores_a_jobs_incident_sent_with_the_call_that_takes_t
         )
         .await;
     let service = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -2202,7 +2202,7 @@ async fn correct_service_ignores_a_jobs_incident_sent_with_the_call_that_takes_t
         .await;
 
     let out = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id,
@@ -2329,12 +2329,7 @@ async fn service_with_wear_readings(
             }),
         )
         .await;
-    let ids = recorded["wear_readings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["id"].clone())
-        .collect();
+    let ids = recorded["wear_reading_ids"].as_array().unwrap().clone();
     (recorded["id"].as_i64().unwrap(), ids)
 }
 
@@ -2659,7 +2654,7 @@ async fn a_discount_line_is_filed_filtered_summed_on_its_own_and_never_above_zer
     let t = connect().await;
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
     let recorded = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -2719,7 +2714,7 @@ async fn correct_service_moves_a_negative_fee_line_to_the_discount_kind() {
     let t = connect().await;
     let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
     let recorded = t
-        .call(
+        .call_full(
             "record_service",
             json!({
                 "vehicle_id": v.id,
@@ -2732,7 +2727,7 @@ async fn correct_service_moves_a_negative_fee_line_to_the_discount_kind() {
         )
         .await;
     let corrected = t
-        .call(
+        .call_full(
             "correct_service",
             json!({
                 "vehicle_id": v.id,
@@ -2756,4 +2751,133 @@ async fn correct_service_moves_a_negative_fee_line_to_the_discount_kind() {
         )
         .await;
     assert!(err.contains("Coupon"), "got: {err}");
+}
+
+// An invoice of ten lines and four parts, one of them a kit with contents,
+// as `record_service` takes it.
+fn big_invoice(vehicle_id: i32) -> serde_json::Value {
+    let lines: Vec<_> = (1..=10)
+        .map(|n| {
+            json!({
+                "description": format!("Line {n}: labor and materials for a job of some length"),
+                "work_kind": "maintenance",
+                "cost_cents": 10_000
+            })
+        })
+        .collect();
+    let parts: Vec<_> = (1..=4)
+        .map(|n| {
+            let mut part = json!({
+                "name": format!("Part {n}"), "manufacturer": "Maker", "part_number": format!("P-{n}"),
+                "seller": "Parts Shop", "supplied_by": "shop", "cost_cents": 5_000,
+                "notes": "Bought with the invoice."
+            });
+            if n == 4 {
+                part["contents"] = json!([
+                    { "name": "Oil filter", "part_number": "HU 7020 z" },
+                    { "name": "Drain plug washer", "quantity": 2 },
+                    { "name": "Air filter" }
+                ]);
+            }
+            part
+        })
+        .collect();
+    json!({
+        "vehicle_id": vehicle_id, "service_date": "2026-11-10", "mileage": 60_000,
+        "description": "60k service", "total_cost_cents": 100_000,
+        "line_items": lines, "parts": parts
+    })
+}
+
+#[tokio::test]
+async fn a_service_write_answers_short_by_default_and_full_on_request() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let other = vehicle::create(&t.db, new_vehicle("Other")).await.unwrap();
+
+    let short = t.call_text("record_service", big_invoice(v.id)).await;
+    let mut full_args = big_invoice(other.id);
+    full_args["detail"] = json!("full");
+    let full = t.call_text("record_service", full_args).await;
+
+    // The acceptance bound is on the text as the tool result carries it.
+    assert!(short.len() < 4_000, "short reply is {} bytes", short.len());
+    assert!(
+        full.len() > short.len() * 2,
+        "full is {} bytes, short is {}",
+        full.len(),
+        short.len()
+    );
+    let short: serde_json::Value = serde_json::from_str(&short).unwrap();
+    assert_eq!(short["line_item_count"], 10);
+    assert_eq!(short["part_ids"].as_array().unwrap().len(), 4);
+    assert_eq!(short["lines_total_cents"], 100_000);
+    assert!(short.get("line_items").is_none() && short.get("parts").is_none());
+
+    // A correction answers short too, and `get_service` reads the rest.
+    let corrected = t
+        .call(
+            "correct_service",
+            json!({ "vehicle_id": v.id, "service_id": short["id"], "description": "60k" }),
+        )
+        .await;
+    assert_eq!(corrected["description"], "60k");
+    assert_eq!(corrected["part_ids"], short["part_ids"]);
+    assert!(corrected.get("line_items").is_none());
+    let read = t
+        .call(
+            "get_service",
+            json!({ "vehicle_id": v.id, "service_id": short["id"] }),
+        )
+        .await;
+    assert_eq!(read["line_items"].as_array().unwrap().len(), 10);
+    let err = t
+        .call_err(
+            "record_service",
+            json!({ "vehicle_id": v.id, "service_date": "2026-11-10", "detail": "medium" }),
+        )
+        .await;
+    assert!(err.contains("detail"), "got: {err}");
+}
+
+// The reply keys the guides name for `record_service` and `correct_service`.
+// Each must be a key of the short form, because the guides tell the client to
+// read it from the reply.
+const GUIDE_REPLY_KEYS: &[&str] = &[
+    "message",
+    "lines_total_cents",
+    "note",
+    "invoice_on_other_vehicles",
+    "same_order_parts",
+    "unfitted_needs",
+    "open_incidents",
+    "quoted_work_items",
+    "resolved_incident_ids",
+    "unassigned_job_ids",
+    "released_schedule_item_ids",
+    "recalls_kept_not_applicable",
+    "recalls_still_done_elsewhere",
+    "recalls_done_by_a_job",
+];
+
+#[tokio::test]
+async fn every_reply_key_a_guide_names_is_in_the_short_form() {
+    use glovebox_shared::services::{detail::Detail, service_record::read_with_every_follow_up};
+    let short =
+        serde_json::to_value(read_with_every_follow_up().await.into_reply(Detail::Short)).unwrap();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("guides");
+    let guides: String = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    for key in GUIDE_REPLY_KEYS {
+        assert!(
+            short.get(key).is_some(),
+            "{key} is not a key of the short form"
+        );
+        assert!(
+            guides.contains(&format!("`{key}`")),
+            "no guide names {key}: drop it from the list"
+        );
+    }
 }
