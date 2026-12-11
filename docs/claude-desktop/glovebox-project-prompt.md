@@ -74,6 +74,7 @@ that touches two kinds needs both guides.
   reporting what the car has cost.
 - `shops`: before adding, merging, correcting or deleting a shop, and before answering from a shop's
   history.
+- `importing_a_history`: before filing a car's back history from a stack of old documents.
 
 ## Ground rules
 

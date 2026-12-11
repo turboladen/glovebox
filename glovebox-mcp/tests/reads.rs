@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 // Every guide topic as the `guide` tool takes it. A topic's text is the file
 // of the same name under `glovebox-mcp/guides/`.
-const GUIDE_TOPICS: [&str; 8] = [
+const GUIDE_TOPICS: [&str; 9] = [
     "filing_an_invoice",
     "capturing_an_advisory",
     "planning_a_job",
@@ -15,6 +15,7 @@ const GUIDE_TOPICS: [&str; 8] = [
     "fixing_mistakes",
     "looking_things_up",
     "shops",
+    "importing_a_history",
 ];
 
 // The instructions the owner pastes into the Claude Desktop project.
@@ -303,6 +304,32 @@ async fn search_records_finds_a_part_number_however_it_is_spaced() {
         assert_eq!(hits.as_array().unwrap().len(), 1, "query {query}: {hits}");
         assert_eq!(hits[0]["id"], want["id"]);
     }
+}
+
+#[tokio::test]
+async fn search_records_finds_a_part_by_its_order_number() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let part = t
+        .call(
+            "record_part",
+            json!({ "vehicle_id": v.id, "name": "Brake pads", "order_ref": "ORD-48213" }),
+        )
+        .await;
+    t.call(
+        "record_part",
+        json!({ "vehicle_id": v.id, "name": "Wiper blades", "order_ref": "ORD-90007" }),
+    )
+    .await;
+
+    let hits = t
+        .call(
+            "search_records",
+            json!({ "query": "ORD-48213", "scope": "parts" }),
+        )
+        .await;
+    assert_eq!(hits.as_array().unwrap().len(), 1, "got: {hits}");
+    assert_eq!(hits[0]["id"], part["id"]);
 }
 
 #[tokio::test]
