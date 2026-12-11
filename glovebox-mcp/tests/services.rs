@@ -1875,7 +1875,7 @@ async fn correct_service_leaves_an_incident_resolved_by_hand_resolved() {
     let job = t
         .call(
             "plan_work",
-            json!({ "vehicle_id": v.id, "title": "Fix leak", "incident_id": incident["id"] }),
+            json!({ "vehicle_id": v.id, "title": "Fix leak", "incident_ids": [incident["id"]] }),
         )
         .await;
     let service = t
@@ -1971,7 +1971,7 @@ async fn record_service_lists_the_incidents_still_open() {
     let job = t
         .call(
             "plan_work",
-            json!({ "vehicle_id": v.id, "title": "Fix leak", "incident_id": leak["id"] }),
+            json!({ "vehicle_id": v.id, "title": "Fix leak", "incident_ids": [leak["id"]] }),
         )
         .await;
     let rattle = t
@@ -2092,7 +2092,7 @@ async fn correct_service_names_the_incidents_its_invoice_resolved() {
     let job = t
         .call(
             "plan_work",
-            json!({ "vehicle_id": v.id, "title": "Fix leak", "incident_id": incident["id"] }),
+            json!({ "vehicle_id": v.id, "title": "Fix leak", "incident_ids": [incident["id"]] }),
         )
         .await;
     let service = t
@@ -2187,7 +2187,7 @@ async fn correct_service_ignores_a_jobs_incident_sent_with_the_call_that_takes_t
     let job = t
         .call(
             "plan_work",
-            json!({ "vehicle_id": v.id, "title": "Fix leak", "incident_id": incident["id"] }),
+            json!({ "vehicle_id": v.id, "title": "Fix leak", "incident_ids": [incident["id"]] }),
         )
         .await;
     let service = t

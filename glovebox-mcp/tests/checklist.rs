@@ -1665,16 +1665,29 @@ async fn work_sheet_names_the_car_and_the_symptom() {
         )
         .await["id"]
         .clone();
-    t.call(
-        "plan_work",
-        json!({
-            "vehicle_id": v,
-            "title": "Diagnose the rattle",
-            "incident_id": incident,
-            "appointment_id": appt
-        }),
-    )
-    .await;
+    let pull = t
+        .call(
+            "log_incident",
+            json!({
+                "vehicle_id": v,
+                "occurred_at": common::today_text(),
+                "title": "Pulls to the left"
+            }),
+        )
+        .await["id"]
+        .clone();
+    let job = t
+        .call(
+            "plan_work",
+            json!({
+                "vehicle_id": v,
+                "title": "Diagnose the rattle",
+                "incident_ids": [pull, incident],
+                "appointment_id": appt
+            }),
+        )
+        .await;
+    assert_eq!(job["incident_ids"], json!([incident, pull]), "got: {job}");
     plan_job(&t, v, "Oil change", Some(appt)).await;
 
     let sheet = t
@@ -1693,13 +1706,21 @@ async fn work_sheet_names_the_car_and_the_symptom() {
     assert_eq!(sheet["odometer"], 61_000);
     assert_eq!(sheet["odometer_read_on"], "2026-11-01");
     let filed = &sheet["jobs"][0];
-    assert_eq!(filed["incident_id"], incident);
-    assert_eq!(filed["symptom"], "Rattle from the front left");
-    assert_eq!(filed["symptom_description"], "Over bumps below 20 mph.");
+    assert_eq!(filed["incident_ids"], json!([incident, pull]));
+    assert_eq!(
+        filed["symptoms"],
+        json!([
+            {
+                "incident_id": incident,
+                "title": "Rattle from the front left",
+                "description": "Over bumps below 20 mph."
+            },
+            { "incident_id": pull, "title": "Pulls to the left", "description": null }
+        ])
+    );
     let plain = &sheet["jobs"][1];
-    assert_eq!(plain["incident_id"], Value::Null);
-    assert_eq!(plain["symptom"], Value::Null);
-    assert_eq!(plain["symptom_description"], Value::Null);
+    assert_eq!(plain["incident_ids"], json!([]));
+    assert_eq!(plain["symptoms"], json!([]));
 }
 
 // A vehicle recorded with a name only has none of the car's details, and each

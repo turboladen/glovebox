@@ -10,7 +10,7 @@ use sea_orm_migration::prelude::*;
 
 use super::{
     m20261113_000001_job_checklist::add_column,
-    schema::{Check, add_checks},
+    schema::{Check, add_checks, has_column},
 };
 
 // The rule as this migration adds it. A rule changes only through a new
@@ -84,17 +84,21 @@ impl MigrationTrait for Migration {
         // A second run happens only when the first one failed before it was
         // recorded, and the database refuses to open for this build until
         // the migration is recorded, so the rows are the ones the first run saw.
-        manager
-            .exec_stmt(
-                Query::update()
-                    .table(Incidents::Table)
-                    .value(Incidents::ResolvedByHand, 1)
-                    .and_where(Expr::col(Incidents::Resolved).eq(1))
-                    .and_where(Expr::not_exists(stored_resolver))
-                    .and_where(Expr::not_exists(completed_job))
-                    .to_owned(),
-            )
-            .await?;
+        // Once `m20261211_000002_job_incidents` has moved a job's incidents
+        // out of `work_items`, the marks are in place and are left alone.
+        if has_column(manager.get_connection(), "work_items", "incident_id").await? {
+            manager
+                .exec_stmt(
+                    Query::update()
+                        .table(Incidents::Table)
+                        .value(Incidents::ResolvedByHand, 1)
+                        .and_where(Expr::col(Incidents::Resolved).eq(1))
+                        .and_where(Expr::not_exists(stored_resolver))
+                        .and_where(Expr::not_exists(completed_job))
+                        .to_owned(),
+                )
+                .await?;
+        }
 
         // One transaction pins one connection, which `PRAGMA writable_schema`
         // needs, holds the write lock from its start and leaves nothing half

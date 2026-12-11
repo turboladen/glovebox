@@ -90,3 +90,14 @@ is stored, and reopening an incident the invoice names is a wrong record.
   The flag is not changed. Clearing the job's incident takes the service off again.
 - An incident the owner marked resolved by hand carries `resolved_by_hand`, and `did_not_happen`
   leaves it resolved (ADR-0019).
+
+## Addendum 2026-12-11: a job addresses several incidents
+
+A job lists the incidents it addresses in `work_item_incidents` (ADR-0046), and every rule above
+holds for each incident of the list. A service that completes the job resolves each of them and
+stores no link for any. Taking the job off releases each one that the invoice does not name and no
+other job of the service addresses, deleting the completed job keeps a stored link for each one no
+other job brings. Every job read carries the list as `incident_ids`, and `update_planned_work`
+names every incident the service stopped resolving in `released_incident_ids`, which takes the
+place of the `released_incident_id` named above. The work sheet prints one entry of `symptoms` for
+each incident of a planned job that is unresolved and not a note.

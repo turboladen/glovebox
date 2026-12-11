@@ -1263,12 +1263,26 @@ async fn print_sheet_prints_the_symptom_of_a_job_filed_from_an_incident() {
     .unwrap()
     .incident
     .id;
+    // One diagnostic visit addresses a second complaint as well.
+    let pull = incident::create(
+        &db,
+        v,
+        NewIncident {
+            title: "Pulls to the left".into(),
+            occurred_at: (common::today() - chrono::Days::new(3)).into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .incident
+    .id;
     work_item::create(
         &db,
         v,
         NewWorkItem {
             title: "Diagnose the rattle".into(),
-            incident_id: Some(rattle),
+            incident_ids: vec![rattle, pull],
             appointment_id: Some(a),
             ..Default::default()
         },
@@ -1281,11 +1295,12 @@ async fn print_sheet_prints_the_symptom_of_a_job_filed_from_an_incident() {
     assert!(
         body.contains(
             "<p class=\"ws-note\"><b>Reported symptom:</b> Rattle from the driver&#39;s side<span \
-             class=\"ws-note\">Over bumps below 20 mph.</span></p>"
+             class=\"ws-note\">Over bumps below 20 mph.</span></p><p \
+             class=\"ws-note\"><b>Reported symptom:</b> Pulls to the left</p>"
         ),
         "{body}"
     );
-    assert_eq!(body.matches("Reported symptom").count(), 1, "{body}");
+    assert_eq!(body.matches("Reported symptom").count(), 2, "{body}");
 }
 
 #[tokio::test]

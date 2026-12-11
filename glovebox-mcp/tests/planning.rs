@@ -549,7 +549,7 @@ async fn giving_a_completed_job_an_incident_resolves_it_and_deleting_the_job_kee
 
     t.call(
         "update_planned_work",
-        json!({ "vehicle_id": v.id, "work_item_id": job, "incident_id": incident }),
+        json!({ "vehicle_id": v.id, "work_item_id": job, "incident_ids": [incident] }),
     )
     .await;
     let read = || {
@@ -580,11 +580,11 @@ async fn update_planned_work_names_the_incident_its_service_stopped_resolving() 
     let linked = t
         .call(
             "update_planned_work",
-            json!({ "vehicle_id": v.id, "work_item_id": job, "incident_id": incident }),
+            json!({ "vehicle_id": v.id, "work_item_id": job, "incident_ids": [incident] }),
         )
         .await;
     assert!(
-        linked.get("released_incident_id").is_none(),
+        linked.get("released_incident_ids").is_none(),
         "got: {linked}"
     );
 
@@ -594,7 +594,7 @@ async fn update_planned_work_names_the_incident_its_service_stopped_resolving() 
             json!({ "vehicle_id": v.id, "work_item_id": job, "status": "planned" }),
         )
         .await;
-    assert_eq!(back["released_incident_id"], incident);
+    assert_eq!(back["released_incident_ids"], json!([incident]));
     assert_eq!(back["released_from_service_id"], service);
 }
 
@@ -636,4 +636,67 @@ async fn whats_coming_reports_each_warranty_bound() {
 
     let due = t.call("whats_coming", json!({ "vehicle_id": bare })).await;
     assert!(due["warranty"].is_null(), "{due}");
+}
+
+// A job lists every incident it addresses, `update_planned_work` replaces
+// the list (null leaves it, `[]` clears it), and an incident of another
+// vehicle is refused exactly as a missing one is.
+#[tokio::test]
+async fn a_job_lists_its_incidents_and_an_update_replaces_them() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let other = vehicle::create(&t.db, new_vehicle("Other")).await.unwrap();
+    let log = async |vehicle_id: i32, title: &str| {
+        t.call(
+            "log_incident",
+            json!({ "vehicle_id": vehicle_id, "occurred_at": common::today_text(), "title": title }),
+        )
+        .await["id"]
+            .clone()
+    };
+    let (rattle, pull) = (log(v.id, "Rattle").await, log(v.id, "Pull").await);
+    let theirs = log(other.id, "Their rattle").await;
+
+    let job = t
+        .call(
+            "plan_work",
+            json!({ "vehicle_id": v.id, "title": "Diagnose", "incident_ids": [pull, rattle] }),
+        )
+        .await;
+    assert_eq!(job["incident_ids"], json!([rattle, pull]), "got: {job}");
+    assert!(job.get("incident_id").is_none(), "got: {job}");
+    let listed = t
+        .call("list_planned_work", json!({ "vehicle_id": v.id }))
+        .await;
+    assert_eq!(listed["items"][0]["incident_ids"], json!([rattle, pull]));
+
+    let update = async |ids: serde_json::Value| {
+        t.call(
+            "update_planned_work",
+            json!({ "vehicle_id": v.id, "work_item_id": job["id"], "incident_ids": ids }),
+        )
+        .await["incident_ids"]
+            .clone()
+    };
+    assert_eq!(update(json!([pull])).await, json!([pull]));
+    assert_eq!(update(json!(null)).await, json!([pull]));
+    assert_eq!(update(json!([])).await, json!([]));
+
+    let refusal = async |id: &serde_json::Value| {
+        t.call_err(
+            "plan_work",
+            json!({ "vehicle_id": v.id, "title": "Diagnose", "incident_ids": [rattle, id] }),
+        )
+        .await
+    };
+    let wrong = refusal(&theirs).await;
+    let missing = refusal(&json!(99_999)).await;
+    assert_eq!(
+        wrong.replace(&theirs.to_string(), "N"),
+        missing.replace("99999", "N")
+    );
+    let jobs = t
+        .call("list_planned_work", json!({ "vehicle_id": v.id }))
+        .await;
+    assert_eq!(jobs["items"].as_array().unwrap().len(), 1, "got: {jobs}");
 }

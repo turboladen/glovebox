@@ -93,7 +93,7 @@ impl GloveboxMcp {
                        hand resolved. `resolved_by_service_ids` REPLACES the services that fixed \
                        it: a non-empty list marks it resolved and an empty list marks it \
                        unresolved (unless `resolved` is sent too or the owner resolved it by \
-                       hand). The list cannot remove a service that completed a job filed from \
+                       hand). The list cannot remove a service that completed a job addressing \
                        the incident, and naming such a service changes nothing: send `resolved`, \
                        or take the job off with `correct_service`. For a fix that has paperwork, \
                        prefer `record_service` with `resolved_incident_ids`. To note a phone call \

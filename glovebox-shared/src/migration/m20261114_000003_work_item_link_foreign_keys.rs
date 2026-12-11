@@ -12,7 +12,7 @@
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
 
-use super::schema::edit_definitions;
+use super::schema::{edit_definitions, has_column};
 
 /// Each linking column of `work_items`, the table it points at and the name
 /// of its index.
@@ -36,6 +36,12 @@ pub struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // `m20261211_000002_job_incidents` drops `incident_id` and runs only
+        // after this migration finished, so with the column gone the keys
+        // and indexes are in place and there is nothing to do.
+        if !has_column(manager.get_connection(), "work_items", "incident_id").await? {
+            return Ok(());
+        }
         // One transaction pins one connection, which `PRAGMA writable_schema`
         // needs, and leaves nothing half done when a step fails.
         let txn = manager.get_connection().begin().await?;

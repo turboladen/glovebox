@@ -33,13 +33,13 @@ fn incident_date(value: &str) -> DomainResult<Option<EventDate>> {
 pub struct LogIncidentInput {
     /// Vehicle id, from `list_vehicles`.
     pub vehicle_id: i32,
-    /// Short title, e.g. "Squeak from front left on braking". When a planned job is filed from the incident, this prints on the appointment's work sheet for the shop, so keep it to what the shop may read.
+    /// Short title, e.g. "Squeak from front left on braking". When a planned job addresses the incident, this prints on the appointment's work sheet for the shop, so keep it to what the shop may read.
     pub title: String,
     /// Defaults to `general`. Collisions/crashes with another party belong
     /// under category `accident`; anything a shop flagged but did not fix
     /// belongs under `shop_observation`.
     pub category: Option<IncidentCategory>,
-    /// Longer description of what happened or was noticed. When a planned job is filed from the incident, this prints on the appointment's work sheet for the shop, so keep it to what the shop may read.
+    /// Longer description of what happened or was noticed. When a planned job addresses the incident, this prints on the appointment's work sheet for the shop, so keep it to what the shop may read.
     pub description: Option<String>,
     /// Odometer reading when it happened.
     pub odometer: Option<i32>,
@@ -125,7 +125,7 @@ pub struct UpdateIncidentInput {
     pub incident_id: i32,
     /// New category.
     pub category: Option<IncidentCategory>,
-    /// New title. When a planned job is filed from the incident, this prints on the appointment's work sheet for the shop, so keep it to what the shop may read.
+    /// New title. When a planned job addresses the incident, this prints on the appointment's work sheet for the shop, so keep it to what the shop may read.
     pub title: Option<String>,
     /// When it happened: a day (`YYYY-MM-DD`), a date and time (`YYYY-MM-DD HH:MM:SS`), a month (`YYYY-MM`) or a year (`YYYY`).
     ///
@@ -135,9 +135,9 @@ pub struct UpdateIncidentInput {
     pub occurred_at: Option<Option<String>>,
     /// Mark resolved or unresolved by hand, e.g. fixed with no invoice. Resolving by hand is remembered (`resolved_by_hand`), and undoing a service's work later leaves such an incident resolved. Omit to leave the flag to the service links.
     pub resolved: Option<bool>,
-    /// REPLACES the services that fixed it with exactly this list. A non-empty list marks the incident resolved; an empty list removes every fixing service and marks it unresolved, unless the owner resolved it by hand. A service that completed a job filed from the incident stays whatever the list says, and naming it here changes nothing, so the list alone neither resolves nor reopens the incident while only such services are on it; send `resolved`, or take the job off with `correct_service`. A `resolved` sent in the same call wins. Omit to leave the links alone.
+    /// REPLACES the services that fixed it with exactly this list. A non-empty list marks the incident resolved; an empty list removes every fixing service and marks it unresolved, unless the owner resolved it by hand. A service that completed a job addressing the incident stays whatever the list says, and naming it here changes nothing, so the list alone neither resolves nor reopens the incident while only such services are on it; send `resolved`, or take the job off with `correct_service`. A `resolved` sent in the same call wins. Omit to leave the links alone.
     pub resolved_by_service_ids: Option<Vec<i32>>,
-    /// Longer description. When a planned job is filed from the incident, this prints on the appointment's work sheet for the shop, so keep it to what the shop may read.
+    /// Longer description. When a planned job addresses the incident, this prints on the appointment's work sheet for the shop, so keep it to what the shop may read.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
     #[serde(default, deserialize_with = "nullable")]

@@ -255,7 +255,7 @@ pub struct OpenIncident {
     pub category: IncidentCategory,
     /// The incident's date as stored, or `None` when it is unknown.
     pub occurred_at: Option<EventDate>,
-    /// Ids of the planned jobs filed from the incident, in ascending order.
+    /// Ids of the planned jobs that address the incident, in ascending order.
     /// Completing one with a service resolves the incident.
     pub planned_work_item_ids: Vec<i32>,
 }
@@ -289,18 +289,7 @@ async fn open_incidents(
         return Ok(Vec::new());
     }
     let ids: Vec<i32> = open.iter().map(|i| i.id).collect();
-    let mut planned: std::collections::HashMap<i32, Vec<i32>> = std::collections::HashMap::new();
-    let jobs = job::Entity::find()
-        .filter(job::Column::IncidentId.is_in(ids))
-        .filter(job::Column::Status.eq(JobStatus::Planned))
-        .order_by_asc(job::Column::Id)
-        .all(db)
-        .await?;
-    for j in jobs {
-        if let Some(incident_id) = j.incident_id {
-            planned.entry(incident_id).or_default().push(j.id);
-        }
-    }
+    let mut planned = super::work_item::planned_jobs_by_incident(db, &ids).await?;
     Ok(open
         .into_iter()
         .map(|i| OpenIncident {
@@ -1045,8 +1034,8 @@ async fn same_invoice_elsewhere(
 }
 
 /// Links the record to the incidents its invoice says it fixed and the ones
-/// it noticed. A completed job that came from an incident fixes that incident
-/// too, so the incident is marked resolved.
+/// it noticed. A completed job fixes every incident it addresses too, so
+/// each of those is marked resolved.
 async fn link_incidents(
     txn: &impl ConnectionTrait,
     vehicle_id: i32,
@@ -1055,10 +1044,10 @@ async fn link_incidents(
     noticed_ids: Vec<i32>,
     completed: &[crate::entities::work_item::Model],
 ) -> DomainResult<()> {
-    // No link is stored for a job's incident, because the job names the
+    // No link is stored for a job's incidents, because the job names the
     // service, and a stored link then always means the invoice named it.
-    let from_jobs: Vec<i32> = completed.iter().filter_map(|w| w.incident_id).collect();
-    incident_svc::mark_resolved(txn, vehicle_id, &super::dedup_ids(&from_jobs)).await?;
+    let from_jobs = super::work_item::incidents_of_jobs(txn, completed).await?;
+    incident_svc::mark_resolved(txn, vehicle_id, &from_jobs).await?;
     for (ids, role) in [
         (resolved_ids, LinkRole::Resolved),
         (noticed_ids, LinkRole::Noticed),
@@ -1761,13 +1750,13 @@ impl RecordedWork {
 
     /// The part of this work that `input` takes off the service: the jobs,
     /// parts and recalls its replacement lists leave out, and with each job
-    /// taken off the work that hangs off it (the incident and the recall it
-    /// came from, and the parts fitted to its needs) unless a list the call
-    /// sends names that work, and each incident the call's
-    /// `resolved_incident_ids` stops naming. An incident or a recall that a
-    /// job in `kept_jobs` came from is never taken off, and neither is an
-    /// incident the invoice of `service_id` names once the call is applied.
-    /// `kept_jobs` are the jobs the service keeps or gains.
+    /// taken off the work that hangs off it (the incidents it addresses, the
+    /// recall it came from, and the parts fitted to its needs) unless a list
+    /// the call sends names that work, and each incident the call's
+    /// `resolved_incident_ids` stops naming. An incident a job in `kept_jobs`
+    /// addresses or a recall one came from is never taken off, and neither is
+    /// an incident the invoice of `service_id` names once the call is
+    /// applied. `kept_jobs` are the jobs the service keeps or gains.
     async fn left_out_by(
         mut self,
         db: &impl ConnectionTrait,
@@ -1784,10 +1773,19 @@ impl RecordedWork {
         let released = |id: Option<i32>, of: fn(&job::Model) -> Option<i32>| {
             id.filter(|id| !kept_jobs.iter().any(|j| of(j) == Some(*id)))
         };
-        let incident_ids: Vec<i32> = self
-            .jobs
-            .iter()
-            .filter_map(|j| released(j.incident_id, |l| l.incident_id))
+        let all_jobs: Vec<i32> = kept_jobs.iter().chain(&self.jobs).map(|j| j.id).collect();
+        let by_job = super::work_item::incidents_by_job(db, &all_jobs).await?;
+        let incidents_of = |jobs: &[job::Model]| -> std::collections::BTreeSet<i32> {
+            jobs.iter()
+                .filter_map(|j| by_job.get(&j.id))
+                .flatten()
+                .copied()
+                .collect()
+        };
+        let incidents_kept_by_jobs = incidents_of(kept_jobs);
+        let incident_ids: Vec<i32> = incidents_of(&self.jobs)
+            .into_iter()
+            .filter(|id| !incidents_kept_by_jobs.contains(id))
             .collect();
         let finding_ids: Vec<i32> = self
             .jobs
@@ -1795,7 +1793,7 @@ impl RecordedWork {
             .filter_map(|j| released(j.research_finding_id, |l| l.research_finding_id))
             .collect();
         // An incident the invoice names stays resolved by this service
-        // whatever happens to the job filed from it. The names are the ones
+        // whatever happens to the jobs that address it. The names are the ones
         // the call sends, or the stored ones when it sends none, and a name
         // the call takes off releases the incident like a job taken off does.
         let stored: Vec<i32> = incident_svc::named_resolved_by(db, &[service_id])
@@ -1803,9 +1801,9 @@ impl RecordedWork {
             .into_iter()
             .map(|(incident_id, _)| incident_id)
             .collect();
-        // A read lists a job's incident beside the named ones, so a list
-        // sent with the call that takes the job off would name the incident
-        // the job is taking with it. Such an id is ignored.
+        // A read lists the incidents of the service's jobs beside the named
+        // ones, so a list sent with the call that takes a job off would name
+        // the incidents the job is taking with it. Such an id is ignored.
         let named: Vec<i32> = match &input.resolved_incident_ids {
             Some(sent) => sent
                 .iter()
@@ -1817,7 +1815,8 @@ impl RecordedWork {
         self.names_to_store = input.resolved_incident_ids.is_some().then(|| named.clone());
         let from_names_taken_off: Vec<i32> = stored
             .iter()
-            .filter_map(|id| released(Some(*id), |l| l.incident_id))
+            .copied()
+            .filter(|id| !incidents_kept_by_jobs.contains(id))
             .collect();
         self.incidents_kept = incident_ids
             .iter()

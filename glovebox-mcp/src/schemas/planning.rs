@@ -32,9 +32,8 @@ pub struct PlanWorkInput {
     /// done. Completing a recall's work through `record_service` also links the service to
     /// the recall.
     pub research_finding_id: Option<i32>,
-    /// The incident this fixes (from `log_incident`) — completing the work
-    /// links the incident to the service record. While the job is planned and the incident is unresolved and not a `note`, the appointment's work sheet prints the incident's title and description for the shop as the reported symptom, so check that both hold only what the shop may read.
-    pub incident_id: Option<i32>,
+    /// The incidents this job addresses (from `log_incident` or the open incidents in `whats_coming`); one diagnostic visit can address several. Completing the work resolves each one and makes the service one of its resolvers. While the job is planned, the appointment's work sheet prints the title and description of each one that is unresolved and not a `note` for the shop as a reported symptom, so check that both hold only what the shop may read.
+    pub incident_ids: Option<Vec<i32>>,
     /// Date to look at this item again, `YYYY-MM-DD`, for work to watch
     /// rather than do now.
     pub revisit_by_date: Option<String>,
@@ -67,7 +66,7 @@ impl PlanWorkInput {
                 notes: self.notes,
                 schedule_item_id: self.schedule_item_id,
                 research_finding_id: self.research_finding_id,
-                incident_id: self.incident_id,
+                incident_ids: self.incident_ids.unwrap_or_default(),
                 est_cost_cents: self.est_cost_cents,
                 revisit_by_date: dates::parse_optional_date(
                     "revisit_by_date",
@@ -122,12 +121,8 @@ pub struct UpdatePlannedWorkInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<i32>")]
     pub research_finding_id: Option<Option<i32>>,
-    /// Incident this fixes. While the job is planned and the incident is unresolved and not a `note`, the appointment's work sheet prints the incident's title and description for the shop as the reported symptom, so check that both hold only what the shop may read.
-    ///
-    /// Send `null` to clear it; omit the key to leave it unchanged.
-    #[serde(default, deserialize_with = "nullable")]
-    #[schemars(with = "Option<i32>")]
-    pub incident_id: Option<Option<i32>>,
+    /// The incidents this job addresses. The list REPLACES the stored one: send every id from the job's `incident_ids` that should stay plus each new one, and `[]` to clear them; omit the key (or send `null`) to leave them unchanged. While the job is planned, the appointment's work sheet prints the title and description of each one that is unresolved and not a `note` for the shop as a reported symptom, so check that both hold only what the shop may read.
+    pub incident_ids: Option<Vec<i32>>,
     /// Estimated cost, integer cents.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
@@ -185,7 +180,7 @@ impl UpdatePlannedWorkInput {
                 notes: self.notes,
                 schedule_item_id: self.schedule_item_id,
                 research_finding_id: self.research_finding_id,
-                incident_id: self.incident_id,
+                incident_ids: self.incident_ids,
                 est_cost_cents: self.est_cost_cents,
                 revisit_by_date: dates::parse_date_change("revisit_by_date", self.revisit_by_date)?,
                 revisit_by_miles: self.revisit_by_miles,

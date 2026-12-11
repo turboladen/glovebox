@@ -9,6 +9,8 @@
 
 use sea_orm_migration::prelude::*;
 
+use super::schema::has_column;
+
 #[derive(DeriveIden)]
 enum IncidentServiceLinks {
     Table,
@@ -30,6 +32,12 @@ pub struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // Once `m20261211_000002_job_incidents` has dropped
+        // `work_items.incident_id`, no column is left for a stored link to
+        // repeat, so this migration has nothing to do.
+        if !has_column(manager.get_connection(), "work_items", "incident_id").await? {
+            return Ok(());
+        }
         let link = |column| (IncidentServiceLinks::Table, column);
         let repeating_job = Query::select()
             .expr(Expr::val(1))

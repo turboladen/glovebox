@@ -117,7 +117,7 @@ pub struct StepRow {
 /// A job with its needs.
 #[derive(Debug, Serialize)]
 pub struct JobView {
-    pub job: work_item::Model,
+    pub job: super::work_item::Job,
     pub needs: Vec<NeedView>,
     /// The service that completed the job, when one did.
     // A tool reply names that service by the job's `completed_service_id`,
@@ -498,7 +498,8 @@ async fn job_views(
         .into_iter()
         .map(|s| (s.id, ServiceRef::from(s)))
         .collect();
-    Ok(jobs
+    Ok(super::work_item::with_incidents(db, jobs)
+        .await?
         .into_iter()
         .map(|job| JobView {
             needs: by_job.remove(&job.id).unwrap_or_default(),

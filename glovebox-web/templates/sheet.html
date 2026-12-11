@@ -40,7 +40,7 @@
   {% for j in jobs %}
   <section class="ws-job">
     <p class="ws-title"><span class="ws-box"></span>{{ j.title }}</p>
-    {% if let Some(s) = j.symptom %}<p class="ws-note"><b>Reported symptom:</b> {{ s.title }}{% if let Some(d) = s.description %}<span class="ws-note">{{ d }}</span>{% endif %}</p>{% endif %}
+    {% for s in j.symptoms %}<p class="ws-note"><b>Reported symptom:</b> {{ s.title }}{% if let Some(d) = s.description %}<span class="ws-note">{{ d }}</span>{% endif %}</p>{% endfor %}
     {% if let Some(n) = j.notes %}<p class="ws-note">{{ n }}</p>{% endif %}
     {% if !j.owner.is_empty() %}
     <h2>I'm supplying</h2>

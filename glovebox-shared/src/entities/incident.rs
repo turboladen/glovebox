@@ -102,4 +102,13 @@ impl Related<super::service_record::Entity> for Entity {
     }
 }
 
+impl Related<super::work_item::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::work_item_incident::Relation::WorkItem.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::work_item_incident::Relation::Incident.def().rev())
+    }
+}
+
 super::stamp_on_insert!(created_at, updated_at);
