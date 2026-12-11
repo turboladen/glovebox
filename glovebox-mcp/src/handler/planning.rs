@@ -14,7 +14,7 @@ use glovebox_shared::services::{
 
 use crate::schemas::{
     DeletePlannedWorkInput, ListPlannedWorkInput, PlanWorkInput, UpdatePlannedWorkInput,
-    VehicleParams,
+    WhatsComingInput,
 };
 
 #[tool_router(router = planning_router, vis = "pub(super)")]
@@ -91,10 +91,14 @@ impl GloveboxMcp {
                        trip listing every overdue or due-soon item that is not a renewal when \
                        there are two or more; a renewal's `schedule_item` carries `is_renewal: \
                        true`, so leave it out of any shop trip), the planned to-do list sorted by \
-                       urgency, a 12-month budget forecast whose `planned_work_cents` totals that \
-                       list's estimates, open and planned recalls only (`list_recalls` shows done \
-                       ones too), unresolved incidents, the estimated mileage and the warranty \
-                       status. A warranty ends at whichever bound comes first, so report \
+                       urgency, a budget forecast over `horizon_months` (12 when omitted, 1 to \
+                       60) whose `planned_work_cents` totals the estimates of the planned jobs \
+                       inside the horizon (a job's day is its appointment's date, else its \
+                       revisit date, unless its revisit mileage is reached inside the horizon; \
+                       one with no day counts), with `planned_after_horizon` listing the jobs \
+                       whose day falls after it, open and planned recalls only (`list_recalls` \
+                       shows done ones too), unresolved incidents, the estimated mileage and the \
+                       warranty status. A warranty ends at whichever bound comes first, so report \
                        `warranty.in_force`: true only while neither the date nor the mileage \
                        bound has passed. `date_passed` and `days_left`, `mileage_passed` and \
                        `miles_left` give each bound, and each is null when the vehicle has no \
@@ -157,10 +161,11 @@ impl GloveboxMcp {
     )]
     async fn whats_coming(
         &self,
-        params: Parameters<VehicleParams>,
+        params: Parameters<WhatsComingInput>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "whats_coming");
-        domain_result(upcoming::upcoming(&*self.db, p.vehicle_id).await)
+        let (vehicle_id, horizon) = domain_input!(p.into_domain());
+        domain_result(upcoming::upcoming(&*self.db, vehicle_id, horizon).await)
     }
 
     #[tool(

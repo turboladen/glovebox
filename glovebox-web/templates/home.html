@@ -36,7 +36,7 @@
     {% if c.milestone.is_some() || c.budget.is_some() %}
     <div class="summary lone">
       {% if let Some(m) = c.milestone %}<div><span class="l">Milestone </span><a href="{{ c.milestone_href }}">{{ m.name }} {{ m.when }}</a></div>{% endif %}
-      {% if let Some(b) = c.budget %}<div><span class="l">Next 12 months </span><a class="price" href="{{ c.budget_href }}">{% if b.floor %}At least {% endif %}{{ b.total }}</a></div>{% endif %}
+      {% if let Some(b) = c.budget %}<div><span class="l">{{ b.period }} </span><a class="price" href="{{ c.budget_href }}">{% if b.floor %}At least {% endif %}{{ b.total }}</a></div>{% endif %}
     </div>
     {% endif %}
   </section>

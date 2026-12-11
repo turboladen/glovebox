@@ -608,7 +608,15 @@ carries a `baseline`, what it counts from (`last_service`, `purchase` or `none`,
 stated date in force is the time due date; with no purchase date a time-based
 item counts from the model year, a purchase date after today is refused, and the mileage estimate ignores a reading dated after today:
 `docs/adr/0022-a-reminder-with-no-purchase-date-counts-from-the-model-year.md`), the forecast names the schedule items
-and planned work it left unpriced, `bundle_suggestions` is one entry listing every overdue or
+and planned work it left unpriced (its horizon is a `budget::Horizon` of 1 to 60 months, twelve by
+default, which `whats_coming` takes as `horizon_months` and the web page leaves at the default; a
+planned job whose day (its open appointment's planned date, else its revisit date, unless the
+car reaches its revisit mileage inside the horizon) falls on or after the horizon's end, a
+calendar day from `Horizon::end`, is listed in `planned_after_horizon` and left out of every
+total, though it still stands in for its schedule item's first occurrence, and a job with no day
+counts; the Coming up panel says how many such jobs it leaves out
+(`BudgetForecast::after_horizon_note`) and the Garage card prints the total alone:
+`docs/adr/0047-the-forecast-takes-its-horizon.md`), `bundle_suggestions` is one entry listing every overdue or
 due-soon item that is not a renewal when there are two or more, and a stored recall title is the NHTSA component in title
 case. `milestone::from_reminders` names the 10,000-mile mark the car is due for (`70k service`):
 the last mark passed while a factory item due by it is not done (`passed`), else the next one. It
@@ -758,7 +766,8 @@ A page is a view of the shared library, and a future page follows the same rules
   latest reading, limit, how far, due day, and the `note` when the series is not judged,
   `WearOutlook::is_judged`), and a car whose outlook has no series shows none. The last panel
   prints the 12-month forecast (`budget::BudgetForecast`, a floor while `unestimated_note` names
-  unpriced items), and a car with nothing to forecast shows none. A car with none of the three
+  unpriced items, with a `Dated later` row from `after_horizon_note`), and a car with nothing to
+  forecast (`is_empty`: no cost, nothing unpriced and no job after the horizon) shows none. A car with none of the three
   gets a sentence. Each panel carries its `id` (`milestone`, `wear`, `forecast`), which the
   Garage page links to. `checklist::home` reads a vehicle's reminders and planned jobs once and
   judges the waiting lists, the milestone and the forecast from them (`waiting::from_parts`,

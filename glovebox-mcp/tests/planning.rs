@@ -700,3 +700,90 @@ async fn a_job_lists_its_incidents_and_an_update_replaces_them() {
         .await;
     assert_eq!(jobs["items"].as_array().unwrap().len(), 1, "got: {jobs}");
 }
+
+// The text of the day `n` days after today on the server's clock.
+fn days_ahead(n: u32) -> String {
+    let mut day = glovebox_shared::dates::parse_date("day", &common::today_text()).unwrap();
+    for _ in 0..n {
+        day = day.succ_opt().unwrap();
+    }
+    day.to_string()
+}
+
+#[tokio::test]
+async fn whats_coming_forecasts_over_the_horizon_it_is_given() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    for (title, cents, day) in [
+        ("No date", 8_000, None),
+        ("Fifty days", 1_000, Some(days_ahead(50))),
+        ("Two hundred days", 2_000, Some(days_ahead(200))),
+    ] {
+        t.call(
+            "plan_work",
+            json!({
+                "vehicle_id": v.id, "title": title, "est_cost_cents": cents,
+                "revisit_by_date": day
+            }),
+        )
+        .await;
+    }
+    let budget = |months: Option<u32>| {
+        let t = &t;
+        async move {
+            let args = months.map_or(
+                json!({ "vehicle_id": v.id }),
+                |m| json!({ "vehicle_id": v.id, "horizon_months": m }),
+            );
+            t.call("whats_coming", args).await["budget"].clone()
+        }
+    };
+    let titles = |b: &serde_json::Value| -> Vec<String> {
+        b["planned_after_horizon"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let one = budget(Some(1)).await;
+    assert_eq!(one["horizon_months"], 1);
+    assert_eq!(one["total_cents"], 8_000);
+    assert_eq!(titles(&one), ["Fifty days", "Two hundred days"]);
+    assert_eq!(one["planned_after_horizon"][0]["day"], days_ahead(50));
+    assert_eq!(one["planned_after_horizon"][0]["est_cost_cents"], 1_000);
+
+    let four = budget(Some(4)).await;
+    assert_eq!(four["total_cents"], 9_000);
+    assert_eq!(titles(&four), ["Two hundred days"]);
+
+    for months in [Some(12), None] {
+        let year = budget(months).await;
+        assert_eq!(year["horizon_months"], 12);
+        assert_eq!(year["total_cents"], 11_000);
+        assert_eq!(year["planned_after_horizon"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn whats_coming_refuses_a_horizon_outside_one_to_sixty_months() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    for months in [0, 61] {
+        let err = t
+            .call_err(
+                "whats_coming",
+                json!({ "vehicle_id": v.id, "horizon_months": months }),
+            )
+            .await;
+        assert!(err.contains("horizon_months"), "{err}");
+    }
+    common::assert_unknown_field_rejected(
+        &t,
+        "whats_coming",
+        json!({ "vehicle_id": v.id, "months": 4 }),
+        "months",
+    )
+    .await;
+}

@@ -48,12 +48,13 @@
 
   {% if let Some(b) = budget %}
   <section class="sheet" id="forecast" aria-labelledby="coming-forecast">
-    <div class="sheet-head"><h2 id="coming-forecast">12-month forecast</h2></div>
+    <div class="sheet-head"><h2 id="coming-forecast">{{ b.heading }}</h2></div>
     <div class="summary lone">
-      <div><span class="l">Next 12 months</span><span class="price">{% if b.floor %}At least {% endif %}{{ b.total }}</span></div>
+      <div><span class="l">{{ b.period }}</span><span class="price">{% if b.floor %}At least {% endif %}{{ b.total }}</span></div>
       <div><span class="l">Scheduled maintenance</span><span class="price">{{ b.maintenance }}</span></div>
       <div><span class="l">Planned work</span><span class="price">{{ b.planned }}</span></div>
       {% if let Some(n) = b.unpriced %}<div><span class="l">Not in the total</span>{{ n }}</div>{% endif %}
+      {% if let Some(n) = b.later %}<div><span class="l">Dated later</span>{{ n }}</div>{% endif %}
     </div>
   </section>
   {% endif %}
