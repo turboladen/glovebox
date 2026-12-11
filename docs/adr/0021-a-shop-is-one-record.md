@@ -72,3 +72,9 @@ shop the owner added.
   name ambiguous, so a client names either one by id.
 - An older build reads the NULL `shop_name` as no shop, and its writes of a shop name are refused
   by the CHECK, so every program is rebuilt together (the usual upgrade order applies).
+
+## Note, 2026-12-11
+
+A shop can name the shop that ran the same premises before it, and `merge_shops` refuses two shops
+that link joins unless the caller insists (ADR-0049). Two names at one address that the owner keeps
+apart are recorded with that link and not merged.

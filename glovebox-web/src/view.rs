@@ -40,7 +40,7 @@ use glovebox_shared::{
         schedule::IntervalChange,
         service_detail::ServiceDetail,
         service_record::{IncidentRef, ServiceRecordWithLinks},
-        shop::{ShopHistory, ShopListing, ShopRef},
+        shop::{ShopHistory, ShopLinks, ShopListing, ShopRef},
         trim_to_none, vehicle as vehicle_svc,
         vehicle_detail::{VehicleHead, VehicleRecords},
         waiting::{Waiting, booked_note},
@@ -1307,10 +1307,14 @@ pub struct ShopDetails {
     pub website_is_link: bool,
     pub specialty: Option<String>,
     pub notes: Option<String>,
+    /// The shop that ran the same premises before this one.
+    pub before: Option<ShopLink>,
+    /// The shops that name this one as their predecessor.
+    pub after: Vec<ShopLink>,
 }
 
-impl From<&shop::Model> for ShopDetails {
-    fn from(s: &shop::Model) -> Self {
+impl ShopDetails {
+    fn new(s: &shop::Model, links: &ShopLinks) -> Self {
         Self {
             name: s.name.clone(),
             address: s.address.clone(),
@@ -1319,6 +1323,12 @@ impl From<&shop::Model> for ShopDetails {
             website_is_link: s.website.as_deref().is_some_and(is_web_address),
             specialty: s.specialty.clone(),
             notes: s.notes.clone(),
+            before: ShopLink::of(links.predecessor.as_ref()),
+            after: links
+                .successors
+                .iter()
+                .map(|s| ShopLink::new(s.id, &s.name))
+                .collect(),
         }
     }
 }
@@ -1396,7 +1406,7 @@ pub struct ShopPageView {
 impl From<&ShopHistory> for ShopPageView {
     fn from(h: &ShopHistory) -> Self {
         Self {
-            details: ShopDetails::from(&h.shop),
+            details: ShopDetails::new(&h.shop, &h.links),
             total: format_cents(h.total_cost_cents),
             paid: format_cents(h.out_of_pocket_cents),
             services: h

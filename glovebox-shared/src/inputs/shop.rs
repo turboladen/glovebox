@@ -7,6 +7,8 @@ pub struct NewShop {
     pub website: Option<String>,
     pub specialty: Option<String>,
     pub notes: Option<String>,
+    /// The shop that ran the same premises before this one.
+    pub predecessor_shop_id: Option<i32>,
 }
 
 /// Changes to a shop. An absent field is left alone and `Some(None)` clears
@@ -19,6 +21,8 @@ pub struct UpdateShop {
     pub website: Option<Option<String>>,
     pub specialty: Option<Option<String>>,
     pub notes: Option<Option<String>>,
+    /// The shop before this one; `Some(None)` clears the link.
+    pub predecessor_shop_id: Option<Option<i32>>,
 }
 
 /// The shop a service or appointment names: a directory entry by id, or by a
