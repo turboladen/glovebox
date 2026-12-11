@@ -6,7 +6,7 @@ use crate::{
         part::NewPart,
     },
     services::incident,
-    test_support::{VehicleFixture, assert_empty, date, row_count, test_db},
+    test_support::{VehicleFixture, arrived, assert_empty, date, row_count, test_db},
 };
 
 use crate::test_support::seed_vehicle;
@@ -2686,7 +2686,7 @@ mod appointments {
     // A recorded part linked to the need, as the owner's own purchase.
     async fn link_new_part(f: &Fixture, need_id: i32, received: bool) -> i32 {
         let part_id = seed_part(&f.db, f.vehicle, "Pads").await;
-        let received_on = received.then(|| date("2026-11-01"));
+        let received_on = received.then(|| arrived("2026-11-01"));
         need::link_part(&f.db, f.vehicle, need_id, part_id, received_on)
             .await
             .unwrap();

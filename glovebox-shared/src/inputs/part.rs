@@ -1,6 +1,35 @@
 use chrono::NaiveDate;
 
+/// A day the owner holds a part from, or the fact that nobody knows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    On(NaiveDate),
+    UnknownDay,
+}
+
+impl Arrival {
+    /// Reads what the owner typed for `field`: a day, or `unknown`.
+    ///
+    /// # Errors
+    /// `Invalid` on `field` for any other text.
+    pub fn parse(field: &str, text: &str) -> DomainResult<Self> {
+        if text == dates::UNKNOWN {
+            return Ok(Self::UnknownDay);
+        }
+        dates::parse_date(field, text).map(Self::On).map_err(|_| {
+            DomainError::invalid(
+                field,
+                format!(
+                    "must be a date like 2027-05-01, or `{}` when nobody knows",
+                    dates::UNKNOWN
+                ),
+            )
+        })
+    }
+}
+
 use crate::{
+    dates,
     entities::part::{PartStatus, Supplier},
     error::{DomainError, DomainResult},
 };
@@ -225,8 +254,9 @@ pub struct UpdatePart {
     /// Plain option: the column is non-nullable, so there is no "clear" case.
     pub supplied_by: Option<Supplier>,
     pub order_ref: Option<Option<String>>,
-    /// The date the part arrived.
-    pub received_on: Option<Option<chrono::NaiveDate>>,
+    /// Whether the part has arrived: absent leaves the receipt, `Some(None)`
+    /// clears it, and `Some(Some(arrival))` sets it.
+    pub received: Option<Option<Arrival>>,
     /// Kit items to add after the ones the kit already holds.
     pub add_contents: Vec<NewPartContent>,
     /// Ids of the kit items to remove.

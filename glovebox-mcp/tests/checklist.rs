@@ -1948,3 +1948,101 @@ async fn mark_need_ordered_lists_the_parts_on_the_same_order() {
     assert_eq!(listed[0]["status"], "returned");
     assert!(again["part"].get("same_order_parts").is_none());
 }
+
+// A part the owner holds, bought on a day known but arrived on a day nobody
+// knows, linked to a need.
+async fn need_with_part_in_hand(t: &TestClient, v: i64, link: Value) -> (i64, i64, i64) {
+    let job = plan_job(t, v, "Rear brakes", None).await;
+    let need = add_need(t, v, job, "Rear pads").await;
+    let part = id(&t
+        .call(
+            "record_part",
+            json!({ "vehicle_id": v, "name": "Rear pads", "purchase_date": "2026-10-01" }),
+        )
+        .await);
+    let mut args = json!({ "vehicle_id": v, "need_id": need, "part_id": part });
+    args.as_object_mut()
+        .unwrap()
+        .extend(link.as_object().unwrap().clone());
+    t.call("link_part_to_need", args).await;
+    (job, need, part)
+}
+
+#[tokio::test]
+async fn a_part_received_on_an_unknown_day_reads_received_and_keeps_no_day() {
+    let t = connect().await;
+    let v = add_vehicle(&t, "GTI").await;
+    let (job, need, part) =
+        need_with_part_in_hand(&t, v, json!({ "received_on": "unknown" })).await;
+
+    let checklist = t
+        .call(
+            "get_checklist",
+            json!({ "vehicle_id": v, "work_item_id": job }),
+        )
+        .await;
+    let row = &checklist["needs"][0];
+    assert_eq!(row["stage"], "received", "got: {checklist}");
+    assert_eq!(row["part"]["received"], true);
+    assert_eq!(row["part"]["received_on"], Value::Null);
+
+    // A day can be told later, and `null` says the part has not arrived.
+    let dated = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v, "part_id": part, "received_on": "2026-10-20" }),
+        )
+        .await;
+    assert_eq!(dated["received_on"], "2026-10-20");
+    assert_eq!(dated["received"], true);
+    let unknown = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v, "part_id": part, "received_on": "unknown" }),
+        )
+        .await;
+    assert_eq!(unknown["received"], true);
+    assert_eq!(unknown["received_on"], Value::Null);
+    let cleared = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v, "part_id": part, "received_on": null }),
+        )
+        .await;
+    assert_eq!(cleared["received"], false);
+    let checklist = t
+        .call(
+            "get_checklist",
+            json!({ "vehicle_id": v, "work_item_id": job }),
+        )
+        .await;
+    assert_eq!(checklist["needs"][0]["stage"], "ordered");
+
+    // Marking the need received takes the word as well, and a repeat with no
+    // day is refused.
+    let marked = t
+        .call(
+            "mark_need_received",
+            json!({ "vehicle_id": v, "need_id": need, "received_on": "unknown" }),
+        )
+        .await;
+    assert_eq!(marked["part"]["received"], true);
+    assert_eq!(marked["part"]["received_on"], Value::Null);
+    let err = t
+        .call_err(
+            "mark_need_received",
+            json!({ "vehicle_id": v, "need_id": need }),
+        )
+        .await;
+    assert!(err.contains("already received"), "got: {err}");
+    let err = t
+        .call_err(
+            "mark_need_received",
+            json!({ "vehicle_id": v, "need_id": need, "received_on": "sometime" }),
+        )
+        .await;
+    assert!(
+        err.contains("received_on") && err.contains("unknown"),
+        "got: {err}"
+    );
+}

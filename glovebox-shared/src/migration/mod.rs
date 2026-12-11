@@ -29,6 +29,7 @@ mod m20261204_000001_checklist_search;
 mod m20261204_000002_deleted_records;
 mod m20261210_000001_incident_date_unknown;
 mod m20261210_000002_service_owner_share;
+mod m20261211_000001_part_received_flag;
 mod schema;
 
 pub struct Migrator;
@@ -66,6 +67,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261204_000002_deleted_records::Migration),
             Box::new(m20261210_000001_incident_date_unknown::Migration),
             Box::new(m20261210_000002_service_owner_share::Migration),
+            Box::new(m20261211_000001_part_received_flag::Migration),
         ]
     }
 }

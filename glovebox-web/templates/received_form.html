@@ -1,4 +1,7 @@
 <form method="post" action="/vehicles/{{ n.vid }}/needs/{{ n.id }}/received">
   <input type="hidden" name="back" value="{{ n.back }}">
-  <button class="btn" type="submit" aria-label="Mark {{ n.name }} received">Mark received</button>
+  <div class="form-actions">
+    <button class="btn" type="submit" aria-label="Mark {{ n.name }} received">Mark received</button>
+    <button class="btn btn--quiet" type="submit" name="arrival" value="unknown" aria-label="Mark {{ n.name }} received, day unknown">In hand, day unknown</button>
+  </div>
 </form>

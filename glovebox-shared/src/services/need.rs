@@ -22,6 +22,7 @@ use crate::{
         part::NewPart,
         todo::NewTodo,
     },
+    services::part::{Arrival, Receipt},
 };
 
 /// Where a need stands, from "nobody has decided" to "on the car".
@@ -88,7 +89,7 @@ pub fn stage(need: &job_need::Model, part: Option<&part::Model>) -> Stage {
     if let Some(part) = part {
         return if super::part::was_fitted(part) {
             Stage::Installed
-        } else if part.received_on.is_some() {
+        } else if Receipt::of(part) != Receipt::NotReceived {
             Stage::Received
         } else {
             Stage::Ordered
@@ -1012,20 +1013,20 @@ pub async fn mark_ordered<C: ConnectionTrait + TransactionTrait>(
     Ok(purchase(need, created.view, created.same_order_parts))
 }
 
-/// Links a part that is already recorded to a need, optionally stamping the
-/// date it arrived. A need with no supplier takes the part's.
+/// Links a part that is already recorded to a need, optionally marking it
+/// received. A need with no supplier takes the part's.
 ///
 /// # Errors
 /// `NotFound` for a need or part that is not the vehicle's; `BadRequest` for
 /// a returned part, a part linked to another need, a need that already has
-/// another part, or an arrival date given for an installed or replaced part;
-/// `Invalid` for an arrival date before the part's purchase date.
+/// another part, or an arrival given for an installed or replaced part;
+/// `Invalid` for an arrival day before the part's purchase date.
 pub async fn link_part<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     need_id: i32,
     part_id: i32,
-    received_on: Option<chrono::NaiveDate>,
+    received: Option<Arrival>,
 ) -> DomainResult<NeedPurchase> {
     let txn = super::begin_write(db).await?;
     let need = require(&txn, vehicle_id, need_id).await?;
@@ -1051,15 +1052,16 @@ pub async fn link_part<C: ConnectionTrait + TransactionTrait>(
             "Need {need_id} already has part {current} linked; unlink it first"
         )));
     }
-    if received_on.is_some() {
+    if received.is_some() {
         require_unfitted(&found, PartAction::MarkReceived)?;
     }
     let supplier = need.supplied_by.is_none().then_some(found.supplied_by);
-    let found = match received_on {
-        Some(date) => {
+    let found = match received {
+        Some(arrival) => {
             let purchase_date = found.purchase_date;
+            let receipt = Receipt::of(&found).after(arrival);
             let mut active: part::ActiveModel = found.into();
-            super::part::set_received(&mut active, Some(date), purchase_date)?;
+            super::part::set_receipt(&mut active, receipt, purchase_date)?;
             active.updated_at = Set(super::now());
             active.update(&txn).await?
         }
@@ -1080,18 +1082,18 @@ pub enum PartLinkOutcome {
     Unlinked(job_need::Model),
 }
 
-/// The part link that `part_id` and an optional date describe. `part_id` is
-/// `None` when no part and no unlink was asked for, `Some(None)` to unlink,
-/// and `Some(Some(id))` to link that part.
+/// The part link that `part_id` and an optional arrival describe. `part_id`
+/// is `None` when no part and no unlink was asked for, `Some(None)` to
+/// unlink, and `Some(Some(id))` to link that part.
 ///
 /// # Errors
-/// `Invalid` on `part_id` when it is `None`, and on `received_on` for a date
-/// given with an unlink.
+/// `Invalid` on `part_id` when it is `None`, and on `received_on` for an
+/// arrival given with an unlink.
 pub fn part_link(
     part_id: Option<Option<i32>>,
-    received_on: Option<chrono::NaiveDate>,
+    received: Option<Arrival>,
 ) -> DomainResult<PartLink> {
-    match (part_id, received_on) {
+    match (part_id, received) {
         (None, _) => Err(DomainError::invalid(
             "part_id",
             "is required: name a part to link, or unlink the need's current part",
@@ -1101,10 +1103,7 @@ pub fn part_link(
             "cannot be given when unlinking a part",
         )),
         (Some(None), None) => Ok(PartLink::Unlink),
-        (Some(Some(part_id)), received_on) => Ok(PartLink::Link {
-            part_id,
-            received_on,
-        }),
+        (Some(Some(part_id)), received) => Ok(PartLink::Link { part_id, received }),
     }
 }
 
@@ -1119,12 +1118,11 @@ pub async fn set_part<C: ConnectionTrait + TransactionTrait>(
     link: PartLink,
 ) -> DomainResult<PartLinkOutcome> {
     match link {
-        PartLink::Link {
-            part_id,
-            received_on,
-        } => link_part(db, vehicle_id, need_id, part_id, received_on)
-            .await
-            .map(|purchase| PartLinkOutcome::Linked(Box::new(purchase))),
+        PartLink::Link { part_id, received } => {
+            link_part(db, vehicle_id, need_id, part_id, received)
+                .await
+                .map(|purchase| PartLinkOutcome::Linked(Box::new(purchase)))
+        }
         PartLink::Unlink => unlink_part(db, vehicle_id, need_id)
             .await
             .map(PartLinkOutcome::Unlinked),
@@ -1175,61 +1173,58 @@ fn require_unfitted(found: &part::Model, action: PartAction) -> DomainResult<()>
     )))
 }
 
-// Writes the date `date_for` picks for the need's part, after the
-// fitted-part check. `date_for` sees the stored part and may refuse it.
+// Writes the receipt `receipt_for` picks for the need's part, after the
+// fitted-part check. `receipt_for` sees the stored part and may refuse it.
 async fn set_received<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     need_id: i32,
     action: PartAction,
-    date_for: impl FnOnce(&part::Model) -> DomainResult<Option<chrono::NaiveDate>>,
+    receipt_for: impl FnOnce(&part::Model) -> DomainResult<Receipt>,
 ) -> DomainResult<NeedPurchase> {
     let txn = super::begin_write(db).await?;
     let need = require(&txn, vehicle_id, need_id).await?;
     let found = linked_part(&txn, &need).await?;
     require_unfitted(&found, action)?;
-    let on = date_for(&found)?;
+    let receipt = receipt_for(&found)?;
     let purchase_date = found.purchase_date;
     let mut active: part::ActiveModel = found.into();
-    super::part::set_received(&mut active, on, purchase_date)?;
+    super::part::set_receipt(&mut active, receipt, purchase_date)?;
     active.updated_at = Set(super::now());
     let found = super::part::view(&txn, active.update(&txn).await?).await?;
     txn.commit().await?;
     Ok(purchase(need, found, Vec::new()))
 }
 
-/// Records the day a need's part arrived, today when `on` is `None`. A part
-/// that already has a date takes a new one only when `on` names it.
+/// Records that a need's part arrived, on `arrival`'s day or on a day nobody
+/// knows, and today when `arrival` is `None`. A part that has arrived
+/// already takes a new arrival only when `arrival` names it.
 ///
 /// # Errors
 /// `NotFound` for a need that is not the vehicle's; `BadRequest` when it has
-/// no part, its part is installed or replaced, or `on` is `None` and the
-/// part already has a date; `Invalid` for a date before the part's purchase
-/// date.
+/// no part, its part is installed or replaced, or `arrival` is `None` and
+/// the part has already arrived; `Invalid` for a day before the part's
+/// purchase date.
 pub async fn mark_received<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     need_id: i32,
-    on: Option<chrono::NaiveDate>,
+    arrival: Option<Arrival>,
 ) -> DomainResult<NeedPurchase> {
-    set_received(
-        db,
-        vehicle_id,
-        need_id,
-        PartAction::MarkReceived,
-        |found| match (on, found.received_on) {
-            (Some(date), _) => Ok(Some(date)),
-            (None, None) => Ok(Some(crate::services::today())),
-            (None, Some(stored)) => Err(DomainError::BadRequest(format!(
-                "Need {need_id}'s part was already received on {stored}"
+    set_received(db, vehicle_id, need_id, PartAction::MarkReceived, |found| {
+        let stored = Receipt::of(found);
+        match (arrival, stored.sentence()) {
+            (Some(arrival), _) => Ok(stored.after(arrival)),
+            (None, None) => Ok(Arrival::On(crate::services::today()).into()),
+            (None, Some(held)) => Err(DomainError::BadRequest(format!(
+                "Need {need_id}'s part was already {held}"
             ))),
-        },
-    )
+        }
+    })
     .await
 }
 
-/// Clears the arrival date of a need's part, so the need reads `ordered`
-/// again.
+/// Clears the receipt of a need's part, so the need reads `ordered` again.
 ///
 /// # Errors
 /// `NotFound` for a need that is not the vehicle's; `BadRequest` when it has
@@ -1240,23 +1235,20 @@ pub async fn clear_received<C: ConnectionTrait + TransactionTrait>(
     need_id: i32,
 ) -> DomainResult<NeedPurchase> {
     set_received(db, vehicle_id, need_id, PartAction::ClearReceived, |_| {
-        Ok(None)
+        Ok(Receipt::NotReceived)
     })
     .await
 }
 
-/// The arrival change that `received` and an optional date describe:
-/// `received` with the date, or a cleared date. A `None` date is resolved by
-/// [`mark_received`]: today for a part with no arrival date, and a refusal
-/// for a part that has one.
+/// The arrival change that `received` and an optional arrival describe:
+/// `received` with the arrival, or a cleared receipt. A `None` arrival is
+/// resolved by [`mark_received`]: today for a part that has not arrived, and
+/// a refusal for one that has.
 ///
 /// # Errors
-/// `Invalid` on `received_on` for a date given with `received` false.
-pub fn arrival(
-    received: bool,
-    received_on: Option<chrono::NaiveDate>,
-) -> DomainResult<ArrivalChange> {
-    match (received, received_on) {
+/// `Invalid` on `received_on` for an arrival given with `received` false.
+pub fn arrival(received: bool, on: Option<Arrival>) -> DomainResult<ArrivalChange> {
+    match (received, on) {
         (true, on) => Ok(ArrivalChange::Received(on)),
         (false, None) => Ok(ArrivalChange::NotReceived),
         (false, Some(_)) => Err(DomainError::invalid(

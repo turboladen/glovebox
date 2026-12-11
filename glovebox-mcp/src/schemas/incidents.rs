@@ -11,20 +11,18 @@ use serde::Deserialize;
 
 use super::nullable;
 
-// The word an incident's `occurred_at` takes for a date nobody knows.
-const UNKNOWN: &str = "unknown";
-
 // Reads an incident's `occurred_at`: `None` for `unknown`, else the date.
 fn incident_date(value: &str) -> DomainResult<Option<EventDate>> {
-    if value == UNKNOWN {
+    if value == dates::UNKNOWN {
         return Ok(None);
     }
     value.parse().map(Some).map_err(|_| {
         DomainError::invalid(
             "occurred_at",
             format!(
-                "{}, or `{UNKNOWN}` when nobody knows",
-                dates::EVENT_DATE_FORMS
+                "{}, or `{}` when nobody knows",
+                dates::EVENT_DATE_FORMS,
+                dates::UNKNOWN
             ),
         )
     })

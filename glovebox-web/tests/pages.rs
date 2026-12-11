@@ -15,7 +15,7 @@ use glovebox_shared::{
         work_item::NewWorkItem,
     },
     services::{appointment, incident, mileage, model_template, need, todo, waiting, work_item},
-    test_support::{VehicleFixture, date},
+    test_support::{VehicleFixture, arrived, date},
 };
 
 // A line of a service with the amount the invoice shows and no payer of its
@@ -804,7 +804,7 @@ async fn sheet_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
     )
     .await
     .unwrap();
-    need::link_part(db, v, rotors, bought.id, Some(date("2026-11-12")))
+    need::link_part(db, v, rotors, bought.id, Some(arrived("2026-11-12")))
         .await
         .unwrap();
     need::update(
@@ -4426,4 +4426,76 @@ async fn a_service_page_prints_a_discount_line_with_its_kind_and_negative_amount
         section_rows(&body, "Lines"),
         ["Oil change Maintenance $500.00", "Coupon Discount -$25.00"]
     );
+}
+
+#[tokio::test]
+async fn a_part_received_on_an_unknown_day_reads_received_on_every_page_that_shows_it() {
+    use glovebox_shared::{
+        entities::part::Supplier,
+        inputs::part::NewPart,
+        services::part::{self, Arrival},
+        test_support::add_job,
+    };
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf GTI").insert_id(&db).await;
+    let a = appointment::create(
+        &db,
+        v,
+        NewAppointment {
+            purpose: "Brakes".into(),
+            planned_date: Some(date("2026-11-20")),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let job = add_job(&db, v, "Front brakes", Some(a)).await;
+    let n = need::add(
+        &db,
+        v,
+        job,
+        NewNeed {
+            name: "Pads".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let held = part::create(
+        &db,
+        v,
+        NewPart {
+            name: "Pads from the garage".into(),
+            part_number: Some("P-77".into()),
+            supplied_by: Some(Supplier::Owner),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    need::link_part(&db, v, n, held.id, Some(Arrival::UnknownDay))
+        .await
+        .unwrap();
+
+    // The work sheet lists it among the parts the owner brings.
+    let (status, sheet) = page(app(db.clone(), "test"), get(&sheet_path(v, a))).await;
+    assert_eq!(status, StatusCode::OK, "{sheet}");
+    assert!(sheet.contains("I'm supplying"), "{sheet}");
+    assert!(sheet.contains("P-77"), "{sheet}");
+
+    // The job page reads the need as received.
+    let (_, job_page) = page(
+        app(db.clone(), "test"),
+        get(&format!("/vehicles/{v}/jobs/{job}")),
+    )
+    .await;
+    assert!(job_page.contains(">Received<"), "{job_page}");
+    assert!(!job_page.contains(">Ordered<"), "{job_page}");
+
+    // The parts page prints the receipt with its day unknown.
+    let (_, parts) = page(app(db, "test"), get(&format!("/vehicles/{v}/parts"))).await;
+    assert!(parts.contains("Received"), "{parts}");
+    assert!(parts.contains("day unknown"), "{parts}");
 }

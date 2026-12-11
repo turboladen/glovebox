@@ -8,7 +8,7 @@ use crate::{
         todo::NewTodo,
     },
     services::{need, part as part_svc},
-    test_support::{VehicleFixture, add_job, date, set_job_status, test_db},
+    test_support::{VehicleFixture, add_job, arrived, date, set_job_status, test_db},
 };
 
 async fn new_need(db: &DatabaseConnection, vehicle_id: i32, job_id: i32, name: &str) -> i32 {
@@ -161,6 +161,7 @@ fn part_with(
         warranty_expires_on: None,
         warranty_expires_miles: None,
         supplied_by: Supplier::Owner,
+        received: false,
         received_on: None,
         returned_on: None,
         return_reason: None,
@@ -282,7 +283,7 @@ async fn next_steps_group_by_stage_in_order() {
     order(&db, v, front_pads, "2026-11-14").await;
     let front_rotors = to_order_need(&db, v, job, "Front rotors", "Zimmermann rotors").await;
     order(&db, v, front_rotors, "2026-11-06").await;
-    need::mark_received(&db, v, front_rotors, Some(date("2026-11-09")))
+    need::mark_received(&db, v, front_rotors, Some(arrived("2026-11-09")))
         .await
         .unwrap();
     crate::services::todo::add(
@@ -606,7 +607,7 @@ async fn done_group_sentences_are_exact() {
     set_supplier(&db, v, shop, Supplier::Shop).await;
     let received = to_order_need(&db, v, job, "Front pads", "Textar pads").await;
     order(&db, v, received, "2026-11-06").await;
-    need::mark_received(&db, v, received, Some(date("2026-11-09")))
+    need::mark_received(&db, v, received, Some(arrived("2026-11-09")))
         .await
         .unwrap();
     let installed = to_order_need(&db, v, job, "Front rotors", "Zimmermann rotors").await;

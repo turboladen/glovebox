@@ -57,6 +57,8 @@ pub struct Model {
     pub returned_from_need_id: Option<i32>,
     pub wears_component: Option<super::wear_reading::WearComponent>,
     pub wears_axle: Option<super::wear_reading::Axle>,
+    /// Whether the part has arrived. `received_on` is the day when it is known.
+    pub received: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

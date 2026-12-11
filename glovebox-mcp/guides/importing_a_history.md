@@ -13,7 +13,10 @@ left out.
    `unknown` when he does not know. Never send today's date for an old problem, because the
    incident would then read as something that happened today and would sort among the newest
    records.
-3. To find a part you already recorded, call `search_records` with its order number, part number
+3. A part Steve already holds, for which no document gives an arrival day, is marked received
+   with `received_on: "unknown"` (through `link_part_to_need`, `mark_need_received` or
+   `correct_part`), never with today's date, which would read as a part that arrived today.
+   To find a part you already recorded, call `search_records` with its order number, part number
    or seller, scoped to `parts`. Do not list every part of a car to look for one. To list some,
    give `list_parts` a filter such as `order_ref` or `installed_service_id`; its rows are short,
    and `detail: "full"` is for one part's notes and kit contents.

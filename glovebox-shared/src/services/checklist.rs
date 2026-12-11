@@ -699,10 +699,10 @@ fn step_detail(view: &NeedView) -> String {
             )
         }
         Stage::ShopSupplies => "the shop supplies it".to_owned(),
-        Stage::Received => match view.linked_part().and_then(|p| p.received_on.as_ref()) {
-            Some(date) => format!("received on {date}"),
-            None => "received".to_owned(),
-        },
+        Stage::Received => view
+            .linked_part()
+            .and_then(|p| super::part::Receipt::of(p).sentence())
+            .unwrap_or_else(|| "received".to_owned()),
         Stage::Installed => "installed".to_owned(),
     }
 }

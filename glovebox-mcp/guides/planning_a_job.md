@@ -38,12 +38,14 @@ need has a decision, every decision has a reason, and every part ordered has arr
    and the date he gives. It creates the part record from the chosen option. When the part is
    already recorded, for example one bought before you started planning, call `link_part_to_need`
    with its id instead of entering it again, and ask Steve once whether it has arrived so you can
-   pass `received_on`. A part that is already installed or replaced takes no `received_on` there;
-   correct a stored date with `correct_part`. When the reply has `same_order_parts`, other parts
+   pass `received_on`: the day when he knows it, and `unknown` when he holds the part and does not
+   know the day, never today's date for a part that came earlier. A part that is already installed
+   or replaced takes no `received_on` there; correct a stored receipt with `correct_part`. When the reply has `same_order_parts`, other parts
    are already recorded under that order number: it is not an error, so ask Steve whether the
    part he just ordered is one of them.
 9. When a part arrives, call `mark_need_received`; skip it for a part you linked with `received_on`
-   in step 8, which is already received. This is the moment a wrong part is caught, so ask
+   in step 8, which is already received. A part Steve already holds, with no known arrival day, is
+   marked with `received_on: "unknown"`, never with today's date. This is the moment a wrong part is caught, so ask
    him to check the part number and fit against the option before ticking it off. When it is wrong,
    call `return_part` with the reason; set `option_was_wrong` when the option itself was the
    mistake. That records the return, sends the need back, and adds a to-do to take the part back.

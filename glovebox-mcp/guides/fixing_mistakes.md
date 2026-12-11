@@ -77,6 +77,9 @@ second service to patch the first.
   The owner reopens one with `update_incident` and `resolved: false`.
 - An incident another service also resolves is never named in the refusal either, and stays
   resolved when one of its services is corrected or deleted.
+- A part marked received with a day that was a guess is corrected with `correct_part` and
+  `received_on`: the real day, `unknown` when nobody knows it, or null when the part has not
+  arrived. Never mark a part Steve already holds as received today.
 - A mistyped odometer reading is found with `list_mileage` and removed with `delete_mileage`. A
   reading that came from a service is fixed with `correct_service` instead.
 - A deleted to-do, odometer reading, wear reading, incident followup, need option or need can be

@@ -15,6 +15,7 @@ use glovebox_shared::{
             ArrivalChange, NewNeed, NewOption, OrderDetails, PartLink, ReturnInput, UpdateNeed,
             UpdateOption,
         },
+        part::Arrival,
         todo::{NewTodo, UpdateTodo},
     },
     services::{appointment::AppointmentStatus, checklist, need},
@@ -473,20 +474,24 @@ pub struct LinkPartToNeedInput {
     #[schemars(with = "Option<i32>")]
     pub part_id: Option<Option<i32>>,
     /// The day the part arrived, `YYYY-MM-DD`, when linking a part that is
-    /// already in hand. Ask the owner once and set it here. Not allowed when
-    /// `part_id` is `null`, or for a part that is installed or replaced. It
-    /// cannot fall before the part's `purchase_date`; fix a wrong one with
-    /// `correct_part` first.
+    /// already in hand, or `unknown` when the owner holds it and nobody knows
+    /// the day. Ask the owner once and set it here. Not allowed when
+    /// `part_id` is `null`, or for a part that is installed or replaced. A
+    /// day cannot fall before the part's `purchase_date`; fix a wrong one
+    /// with `correct_part` first.
     pub received_on: Option<String>,
 }
 
 impl LinkPartToNeedInput {
     pub fn into_domain(self) -> DomainResult<(i32, i32, PartLink)> {
-        let received_on = dates::parse_optional_date("received_on", self.received_on)?;
+        let received = self
+            .received_on
+            .map(|v| Arrival::parse("received_on", &v))
+            .transpose()?;
         Ok((
             self.vehicle_id,
             self.need_id,
-            need::part_link(self.part_id, received_on)?,
+            need::part_link(self.part_id, received)?,
         ))
     }
 }
@@ -500,23 +505,29 @@ pub struct MarkNeedReceivedInput {
     /// installed or replaced.
     pub need_id: i32,
     /// `true` (the default) records that the part arrived; `false` clears the
-    /// arrival date so the need reads `ordered` again.
+    /// receipt so the need reads `ordered` again.
     pub received: Option<bool>,
-    /// The day it arrived, `YYYY-MM-DD`. Defaults to today when the part has
-    /// no arrival date yet; a part that has one is refused unless this names
-    /// the new date. Not allowed with `received: false`. It cannot fall
-    /// before the part's `purchase_date`, which `mark_need_ordered` sets to
-    /// today when none is given; fix a wrong one with `correct_part` first.
+    /// The day it arrived, `YYYY-MM-DD`, or `unknown` for a part the owner
+    /// already holds when nobody knows the day. Left out, it is today, which
+    /// fits a part that arrives the day the owner says so; send `unknown`
+    /// rather than today's date for a part that came earlier. A part that
+    /// has arrived already is refused unless this names the new day. Not
+    /// allowed with `received: false`. A day cannot fall before the part's
+    /// `purchase_date`, which `mark_need_ordered` sets to today when none is
+    /// given; fix a wrong one with `correct_part` first.
     pub received_on: Option<String>,
 }
 
 impl MarkNeedReceivedInput {
     pub fn into_domain(self) -> DomainResult<(i32, i32, ArrivalChange)> {
-        let received_on = dates::parse_optional_date("received_on", self.received_on)?;
+        let received = self
+            .received_on
+            .map(|v| Arrival::parse("received_on", &v))
+            .transpose()?;
         Ok((
             self.vehicle_id,
             self.need_id,
-            need::arrival(self.received.unwrap_or(true), received_on)?,
+            need::arrival(self.received.unwrap_or(true), received)?,
         ))
     }
 }

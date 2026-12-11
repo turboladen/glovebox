@@ -124,6 +124,86 @@ pub(crate) async fn relink_returned(
         .collect())
 }
 
+pub use crate::inputs::part::Arrival;
+
+/// Whether a part has arrived, and the day when that is known.
+// Every write of `received` and `received_on` goes through `Receipt::write`,
+// so the pair always holds a state the CHECK on `parts` accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Receipt {
+    NotReceived,
+    Received(Arrival),
+}
+
+impl From<Arrival> for Receipt {
+    fn from(arrival: Arrival) -> Self {
+        Self::Received(arrival)
+    }
+}
+
+impl Receipt {
+    /// The receipt `p` holds. A stored day reads as received on that day.
+    #[must_use]
+    pub fn of(p: &part::Model) -> Self {
+        match (p.received, p.received_on) {
+            (_, Some(day)) => Self::Received(Arrival::On(day)),
+            (true, None) => Self::Received(Arrival::UnknownDay),
+            (false, None) => Self::NotReceived,
+        }
+    }
+
+    /// The receipt that results from writing `arrival` over `self`: the
+    /// arrival, except that an unknown day never replaces a known one.
+    #[must_use]
+    pub fn after(self, arrival: Arrival) -> Self {
+        match (arrival, self) {
+            (Arrival::UnknownDay, held @ Self::Received(Arrival::On(_))) => held,
+            (arrival, _) => Self::Received(arrival),
+        }
+    }
+
+    /// The day the part arrived, when it is known.
+    #[must_use]
+    pub fn day(self) -> Option<NaiveDate> {
+        match self {
+            Self::Received(Arrival::On(day)) => Some(day),
+            Self::Received(Arrival::UnknownDay) | Self::NotReceived => None,
+        }
+    }
+
+    /// The day the part arrived as a page prints it: the date, or
+    /// `day unknown`. `None` for a part that has not arrived.
+    #[must_use]
+    pub fn day_text(self) -> Option<String> {
+        match self {
+            Self::Received(Arrival::On(day)) => Some(super::date_label(day)),
+            Self::Received(Arrival::UnknownDay) => Some("day unknown".to_owned()),
+            Self::NotReceived => None,
+        }
+    }
+
+    /// The receipt as a need's sentence says it, without the need's name.
+    /// `None` for a part that has not arrived.
+    #[must_use]
+    pub fn sentence(self) -> Option<String> {
+        match self {
+            Self::Received(Arrival::On(day)) => {
+                Some(format!("received on {}", super::date_label(day)))
+            }
+            Self::Received(Arrival::UnknownDay) => {
+                Some("received, on a day nobody knows".to_owned())
+            }
+            Self::NotReceived => None,
+        }
+    }
+
+    /// Sets `received` and `received_on` of `active` from this receipt.
+    pub(crate) fn write(self, active: &mut part::ActiveModel) {
+        active.received = Set(self != Self::NotReceived);
+        active.received_on = Set(self.day());
+    }
+}
+
 /// Where a part stands, with the details its status takes.
 // Every write of the status, install, replacement and return columns of
 // `parts` goes through `PartState::write`, except two bulk writes that patch
@@ -260,16 +340,16 @@ impl PartState {
     /// that comes off the car also returns the date it reads as received.
     ///
     /// `supplied_by` and `purchase_date` are the values the part has once
-    /// the same correction is applied, and `received_on` is the arrival date
-    /// it sends.
+    /// the same correction is applied, and `received` is the receipt it
+    /// sends.
     fn apply(
         self,
         change: Fitting,
         existing: &part::Model,
         supplied_by: Supplier,
         purchase_date: Option<NaiveDate>,
-        received_on: Option<Option<NaiveDate>>,
-    ) -> DomainResult<(Self, Option<NaiveDate>)> {
+        received: Option<Receipt>,
+    ) -> DomainResult<(Self, Option<Receipt>)> {
         let id = existing.id;
         let refused = |message: String| Err(DomainError::BadRequest(message));
         // A fitted part's install details are the base a change patches.
@@ -338,8 +418,8 @@ impl PartState {
                 Self::Installed(base.patched(install))
             }
             (Self::Installed(_) | Self::Replaced { .. }, Fitting::Purchased) => {
-                let received = coming_off(existing, supplied_by, purchase_date, received_on)?;
-                return Ok((Self::Purchased, Some(received)));
+                let receipt = coming_off(existing, supplied_by, purchase_date, received)?;
+                return Ok((Self::Purchased, Some(receipt)));
             }
         };
         Ok((next, None))
@@ -350,13 +430,14 @@ impl PartState {
 // the shop fitted never was, so saying it was not fitted is a correction to
 // the service or a deleted part.
 //
-// Returns the date the part reads as received.
+// Returns the receipt the part reads as having: its own when it has one, else
+// its install date, else today.
 fn coming_off(
     existing: &part::Model,
     supplied_by: Supplier,
     purchase_date: Option<NaiveDate>,
-    received_on: Option<Option<NaiveDate>>,
-) -> DomainResult<NaiveDate> {
+    received: Option<Receipt>,
+) -> DomainResult<Receipt> {
     if supplied_by == Supplier::Shop {
         // Dropping a replaced part from its service leaves it replaced, so
         // only deleting it applies.
@@ -371,7 +452,7 @@ fn coming_off(
             existing.id
         )));
     }
-    if received_on == Some(None) {
+    if received == Some(Receipt::NotReceived) {
         return Err(DomainError::BadRequest(format!(
             "Part {} goes back to purchased in the owner's hands, so its received date cannot be \
              cleared",
@@ -380,23 +461,27 @@ fn coming_off(
     }
     // A part is never received before it was bought.
     let not_before_purchase = |d: NaiveDate| Ord::max(d, purchase_date.unwrap_or(d));
-    Ok(existing
-        .received_on
-        .or(existing.installed_date.map(not_before_purchase))
-        .unwrap_or_else(|| not_before_purchase(super::today())))
+    let own = Receipt::of(existing);
+    if own != Receipt::NotReceived {
+        return Ok(own);
+    }
+    let day = existing
+        .installed_date
+        .map_or_else(|| not_before_purchase(super::today()), not_before_purchase);
+    Ok(Receipt::Received(Arrival::On(day)))
 }
 
-/// Sets the date the part arrived to `on`.
+/// Sets whether the part has arrived, and the day when that is known.
 ///
 /// # Errors
-/// `Invalid` for a date before `purchase_date`, the date the part has once
+/// `Invalid` for a day before `purchase_date`, the date the part has once
 /// the caller's write is applied.
-pub(crate) fn set_received(
+pub(crate) fn set_receipt(
     active: &mut part::ActiveModel,
-    on: Option<NaiveDate>,
+    receipt: Receipt,
     purchase_date: Option<NaiveDate>,
 ) -> DomainResult<()> {
-    if let (Some(received), Some(bought)) = (on, purchase_date)
+    if let (Some(received), Some(bought)) = (receipt.day(), purchase_date)
         && received < bought
     {
         return Err(DomainError::invalid(
@@ -407,7 +492,7 @@ pub(crate) fn set_received(
             ),
         ));
     }
-    active.received_on = Set(on);
+    receipt.write(active);
     Ok(())
 }
 
@@ -996,6 +1081,7 @@ async fn insert_part(
     };
     write_wear_tag(&mut model, input.wears_as);
     state.write(&mut model);
+    Receipt::NotReceived.write(&mut model);
     let out = model.insert(db).await?;
     let contents = insert_contents(db, out.id, 0, input.contents).await?;
     Ok((out, contents))
@@ -1048,20 +1134,26 @@ async fn apply_update(
     }
 
     let purchase_date = input.purchase_date.unwrap_or(existing.purchase_date);
-    let (state, shelved_on) = PartState::of(&existing)?.apply(
+    let (state, shelved) = PartState::of(&existing)?.apply(
         input.fitting,
         &existing,
         input.supplied_by.unwrap_or(existing.supplied_by),
         purchase_date,
-        input.received_on,
+        input
+            .received
+            .map(|r| r.map_or(Receipt::NotReceived, Receipt::from)),
     )?;
-    let received_on = input
-        .received_on
-        .unwrap_or(shelved_on.or(existing.received_on));
+    let sent = input
+        .received
+        .map(|r| r.map_or(Receipt::NotReceived, Receipt::from));
+    let receipt = match sent.or(shelved) {
+        Some(receipt) => receipt,
+        None => Receipt::of(&existing),
+    };
 
     let mut active: part::ActiveModel = existing.into();
     state.write(&mut active);
-    set_received(&mut active, received_on, purchase_date)?;
+    set_receipt(&mut active, receipt, purchase_date)?;
 
     if let Some(v) = input.supplied_by {
         active.supplied_by = Set(v);

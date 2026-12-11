@@ -333,12 +333,14 @@ impl GloveboxMcp {
         description = "Attach a part that is already recorded (from `list_parts`) to a need, so \
                        it is not entered again, or detach it with `part_id: null` (the part is \
                        kept). Linking needs no chosen option; a need with no supplier takes the \
-                       part's. Pass `received_on` when the part is already in hand; ask the owner \
-                       once and set it here. A part that is installed or replaced takes no \
-                       `received_on` here; `correct_part` corrects a stored date. A part reads \
-                       `ordered` until someone marks it received, and a part linked to one need \
-                       cannot be linked to another. `part_id` is required: send null to unlink, \
-                       never leave it out."
+                       part's. Pass `received_on` when the part is already in hand: its day, or \
+                       `unknown` when the owner holds it and nobody knows the day, never today's \
+                       date for a part that came earlier; ask the owner once and set it here. \
+                       `unknown` never replaces a day the part already has. A part that is \
+                       installed or replaced takes no `received_on` here; `correct_part` corrects \
+                       a stored receipt. A part reads `ordered` until someone marks it received, \
+                       and a part linked to one need cannot be linked to another. `part_id` is \
+                       required: send null to unlink, never leave it out."
     )]
     async fn link_part_to_need(
         &self,
@@ -351,14 +353,18 @@ impl GloveboxMcp {
 
     #[tool(
         name = "mark_need_received",
-        description = "Record that a need's part arrived, stamping the part with the date \
-                       (`received_on`, default today). Arrival is its own step because checking \
-                       the box is when a wrong part is caught. For a part that already has a \
-                       date, the call is refused unless `received_on` names the new date. \
-                       `received: false` clears the date so the need reads `ordered` again. The \
-                       need must have a part linked, and a part that is installed or replaced is \
-                       refused; `correct_part` corrects its stored date. If the part is wrong, \
-                       call `return_part`."
+        description = "Record that a need's part arrived, stamping the part with the day \
+                       (`received_on`). Left out, it is today, which fits a part that arrives the \
+                       day the owner says so; send `received_on: \"unknown\"` for a part the \
+                       owner already holds when nobody knows the day, and never today's date for \
+                       a part that came earlier. Arrival is its own step because checking the box \
+                       is when a wrong part is caught. A part that has already arrived is refused \
+                       unless `received_on` names the new day or `unknown`, and `unknown` never \
+                       replaces a day the part already has (`correct_part` does). `received: \
+                       false` clears the receipt so the need reads `ordered` again. The need must \
+                       have a part linked, and a part that is installed or replaced is refused; \
+                       `correct_part` corrects its stored receipt. If the part is wrong, call \
+                       `return_part`."
     )]
     async fn mark_need_received(
         &self,

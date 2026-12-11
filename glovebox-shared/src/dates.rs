@@ -270,6 +270,10 @@ impl<'de> Deserialize<'de> for EventDate {
     }
 }
 
+/// The word that stands for a day nobody knows, wherever a date field
+/// accepts one.
+pub const UNKNOWN: &str = "unknown";
+
 /// Reads a calendar date the owner typed for `field`.
 ///
 /// # Errors

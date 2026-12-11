@@ -1,3 +1,4 @@
+use super::part::Arrival;
 use crate::entities::{job_need::Approach, need_option::Fitment, part::Supplier};
 
 /// A need to add to a job.
@@ -78,22 +79,23 @@ pub struct ReturnInput {
 /// A change to the part linked to a need.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartLink {
-    /// Link a part that is already recorded, stamping the day it arrived when
-    /// `received_on` is given.
+    /// Link a part that is already recorded, marking it received when
+    /// `received` is given.
     Link {
         part_id: i32,
-        received_on: Option<chrono::NaiveDate>,
+        received: Option<Arrival>,
     },
     /// Detach the need's current part and keep the part.
     Unlink,
 }
 
-/// A change to the arrival date of a need's part.
+/// A change to whether a need's part has arrived.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArrivalChange {
-    /// The part arrived on this day. `None` means today for a part with no
-    /// arrival date, and is refused for a part that has one.
-    Received(Option<chrono::NaiveDate>),
-    /// The part has not arrived; its arrival date is cleared.
+    /// The part arrived on that day, or on a day nobody knows. `None` means
+    /// today for a part that has not arrived, and is refused for one that
+    /// has.
+    Received(Option<Arrival>),
+    /// The part has not arrived; its receipt is cleared.
     NotReceived,
 }

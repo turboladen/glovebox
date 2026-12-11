@@ -69,3 +69,9 @@ correction) and `inputs::part::NewFitting` (a new part) move, as ADR-0016 descri
   describes.
 - Taking a part off the car does not reopen its job. When the job should be done again, the job
   is set back to planned, or the service that completed it is corrected.
+
+## Note, 2026-12-11
+
+A part that comes off the car with no received date takes the install date. A part the owner
+already holds on a day nobody knows keeps that receipt (`part::Receipt`, ADR-0045): the correction
+leaves it as it is and does not replace it with the install date.
