@@ -1309,7 +1309,7 @@ pub struct ShopServiceRow {
     /// The path of the service's page.
     pub href: String,
     pub date: String,
-    pub vehicle: String,
+    pub vehicle: VehicleLink,
     pub description: Option<String>,
     /// The invoice's total, when the service records one.
     pub total: Option<String>,
@@ -1356,7 +1356,7 @@ impl AppointmentRow {
 /// One appointment in a shop's history.
 pub struct ShopAppointmentRow {
     pub row: AppointmentRow,
-    pub vehicle: String,
+    pub vehicle: VehicleLink,
 }
 
 /// One appointment on a car's History page.
@@ -1386,7 +1386,7 @@ impl From<&ShopHistory> for ShopPageView {
                 .map(|s| ShopServiceRow {
                     href: crate::pages::service_path(s.vehicle_id, s.id),
                     date: date_label(s.service_date),
-                    vehicle: s.vehicle_name.clone(),
+                    vehicle: VehicleLink::new(s.vehicle_id, &s.vehicle_name),
                     description: s.description.clone(),
                     total: s.total_cost_cents.map(format_cents),
                     paid: s.out_of_pocket_cents.map(format_cents),
@@ -1397,7 +1397,7 @@ impl From<&ShopHistory> for ShopPageView {
                 .iter()
                 .map(|a| ShopAppointmentRow {
                     row: AppointmentRow::from(&a.summary),
-                    vehicle: a.vehicle_name.clone(),
+                    vehicle: VehicleLink::new(a.summary.appointment.vehicle_id, &a.vehicle_name),
                 })
                 .collect(),
         }

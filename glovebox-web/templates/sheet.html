@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Work sheet - Glovebox{% endblock %}
+{% block title %}{{ chrome.car_name() }}: Work sheet - Glovebox{% endblock %}
 {% block content %}
 <div class="noprint page">
   <p><a href="{{ appointment_href }}">Back to the appointment</a>{% if let Some(shop) = shop %} <span class="l">· Shop</span> <a href="{{ shop.href }}">{{ shop.name }}</a>{% endif %}</p>

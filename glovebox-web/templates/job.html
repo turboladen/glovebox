@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ j.title }} - Glovebox{% endblock %}
+{% block title %}{{ vehicle.name }}: {{ j.title }} - Glovebox{% endblock %}
 {% block banner %}{% if let Some(b) = banner %}{% include "banner.html" %}{% endif %}{% endblock %}
 {% block content %}
 {% if let Some(e) = top_error %}<div class="page notice"><p class="error" role="alert"><b>Not saved.</b> {{ e }}</p></div>{% endif %}

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ purpose }} - Glovebox{% endblock %}
+{% block title %}{{ vehicle.name }}: {{ purpose }} - Glovebox{% endblock %}
 {% block banner %}{% if let Some(b) = banner %}{% include "banner.html" %}{% endif %}{% endblock %}
 {% block content %}
 {% if let Some(e) = top_error %}<div class="page notice"><p class="error" role="alert"><b>Not saved.</b> {{ e }}</p>{% if !takes_todos && !todo_form.title.is_empty() %}<p>The to-do you typed: {{ todo_form.title }}. Add it from the vehicle's Open work page.</p>{% endif %}</div>{% endif %}

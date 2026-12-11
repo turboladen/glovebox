@@ -667,13 +667,15 @@ A page is a view of the shared library, and a future page follows the same rules
   leaves the strip off with the header. A tab's `<h1>` and title name the car and the tab
   (`Demo GTI: Open work`): the strip builds the heading for the tab it marks
   (`CarStrip::heading`), so a tab's template prints `chrome.heading()` and its handler names
-  the tab once. Outside the site header a page of one car links and posts to no other car's
-  page; `tests/accessibility.rs` follows every link of the two-car demo to check it, checks
-  that each page under a vehicle carries one strip that marks at most one tab, and checks that
-  no page of the first car prints `seed::SECOND_CAR_WORD`. An archived car's strip links only
-  History, Parts and Costs (`view::Tab::shown_for`), and `pages::car_chrome` answers a tab the
-  strip does not list with a redirect to the History tab, so its Open work and Coming up
-  addresses lead there.
+  the tab once. Every other page of a car puts the car's name first in its title in the same
+  form (`Demo GTI: Brakes - Glovebox`, `Demo GTI: Work sheet - Glovebox`). Outside the site
+  header a page of one car links and posts to no other car's page; `tests/accessibility.rs`
+  follows every link of the two-car demo to check it, checks that each page under a vehicle
+  carries one strip that marks at most one tab and a title that opens with the car's name, and
+  checks that no page of the first car prints `seed::SECOND_CAR_WORD`. An archived
+  car's strip links only History, Parts and Costs (`view::Tab::shown_for`), and
+  `pages::car_chrome` answers a tab the strip does not list with a redirect to the History tab,
+  so its Open work and Coming up addresses lead there.
 - **The Garage page is a dashboard** (`/` from `checklist::home`, one `view::CarCard` per car
   that is not archived). A card heads with the car's name, linked to its Open work tab, its
   description and the mileage its lists are judged at. Its counts are links to the lists they
@@ -742,8 +744,8 @@ A page is a view of the shared library, and a future page follows the same rules
   its sale, and links the printable history. It lists the latest 20 records
   (`activity::recent`), each service linking to its page; an odometer reading's row prints its
   notes (`ActivityItem::reading_notes`, which is not serialized) or a gray "No note". Then it lists every appointment whatever its status (`appointment::history`: undated ones that still take work first, whether or not their jobs are done, then newest first by `AppointmentSummary::history_day`, which for a put-away one is the earlier of its planned date and the day it was put away, and its Date cell prints `history_when`, such as `Cancelled 2026-11-05` when the put-away day is the one used) in the shop page's appointment ledger (`row--appts`) with the shop in place of the vehicle, so a closed or cancelled appointment is reachable from here. Then come the passed milestones, every wear reading, newest day first and a day's readings in the order recorded, and the "Schedule changes" of its own schedule items (`schedule::interval_changes_for_vehicle`, each interval written by `schedule::interval_label`), newest first. A section with nothing in it is left
-  out. A car's name on a service, job, appointment or milestone page links to its Open work tab
-  (`view::VehicleLink`).
+  out. A car's name on a service, job, appointment, milestone or shop page links to its Open
+  work tab (`view::VehicleLink`).
 - **Costs is read-only** (`/vehicles/{vid}/costs` from `costs::summary`). It prints the cost
   summary's figures (`view::cost_rows`), with `CostSummary::records_cover` beside the figure per
   1,000 miles, and a car with no service and no part gets a sentence.

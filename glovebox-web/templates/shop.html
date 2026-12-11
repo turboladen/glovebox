@@ -27,7 +27,7 @@
       {% for s in v.services %}
       <li class="row row--visits">
         <span class="key"><a href="{{ s.href }}">{{ s.date }}</a></span>
-        <span data-l="Vehicle"><span class="vh">Vehicle </span>{{ s.vehicle }}</span>
+        <span data-l="Vehicle"><span class="vh">Vehicle </span><a href="{{ s.vehicle.href }}">{{ s.vehicle.name }}</a></span>
         <span data-l="Description">{% if let Some(t) = s.description %}<span class="vh">Description </span>{{ t }}{% endif %}</span>
         <span class="num price" data-l="Total"><span class="vh">Total </span>{% if let Some(t) = s.total %}{{ t }}{% else %}<span class="empty">No total</span>{% endif %}</span>
         <span class="num price" data-l="You paid">{% if let Some(p) = s.paid %}<span class="vh">You paid </span>{{ p }}{% endif %}</span>
@@ -47,7 +47,7 @@
       {% for a in v.appointments %}
       <li class="row row--appts">
         <span class="key"><a href="{{ a.row.href }}">{{ a.row.purpose }}</a></span>
-        <span data-l="Vehicle"><span class="vh">Vehicle </span>{{ a.vehicle }}</span>
+        <span data-l="Vehicle"><span class="vh">Vehicle </span><a href="{{ a.vehicle.href }}">{{ a.vehicle.name }}</a></span>
         <span data-l="Date"><span class="vh">Date </span>{% if a.row.dated %}{{ a.row.when }}{% else %}<span class="empty cap">{{ a.row.when }}</span>{% endif %}</span>
         <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ a.row.status.kind }}">{{ a.row.status.text }}</span></span>
       </li>
