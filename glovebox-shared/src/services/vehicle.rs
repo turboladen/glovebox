@@ -66,6 +66,16 @@ pub async fn list(
     Ok(query.order_by_asc(vehicle::Column::Id).all(db).await?)
 }
 
+/// The archived vehicles in id order, which [`list`] leaves out of the
+/// garage.
+pub async fn list_archived(db: &impl ConnectionTrait) -> DomainResult<Vec<vehicle::Model>> {
+    Ok(vehicle::Entity::find()
+        .filter(vehicle::Column::ArchivedAt.is_not_null())
+        .order_by_asc(vehicle::Column::Id)
+        .all(db)
+        .await?)
+}
+
 pub async fn get(db: &impl ConnectionTrait, id: i32) -> DomainResult<vehicle::Model> {
     require(db, id).await
 }
@@ -739,6 +749,7 @@ mod tests {
             names(list(&db, true).await.unwrap()),
             ["Old GTI", "Alltrack"]
         );
+        assert_eq!(names(list_archived(&db).await.unwrap()), ["Old GTI"]);
         assert_eq!(
             get(&db, sold.id).await.unwrap().name,
             "Old GTI",
@@ -753,6 +764,7 @@ mod tests {
         let back = unarchive(&db, sold.id).await.unwrap();
         assert_eq!(back.sold_date, Some(day), "the sale details stay");
         assert_eq!(list(&db, false).await.unwrap().len(), 2);
+        crate::test_support::assert_empty(&list_archived(&db).await.unwrap());
     }
 
     #[tokio::test]

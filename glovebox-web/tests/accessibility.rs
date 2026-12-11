@@ -3,25 +3,21 @@ mod common;
 use std::collections::BTreeMap;
 
 use axum::http::StatusCode;
-use common::{app, db, get, page, without_site_nav};
+use common::{app, db, demo_app, get, page, without_site_nav};
 
 // Every page the demo data reaches by following links from the Garage page,
 // keyed by its path.
 async fn demo_pages() -> BTreeMap<String, String> {
-    let db = db().await;
-    glovebox_shared::seed::demo(&db, common::today())
-        .await
-        .unwrap();
+    let app = demo_app().await;
     let mut pages = BTreeMap::new();
     let mut queue = vec!["/".to_owned()];
     while let Some(path) = queue.pop() {
         if pages.contains_key(&path) {
             continue;
         }
-        let (status, body) = page(app(db.clone(), "test"), get(&path)).await;
+        let (status, body) = page(app.clone(), get(&path)).await;
         assert_eq!(status, StatusCode::OK, "{path}");
-        for link in body.split("href=\"").skip(1) {
-            let target = link.split('"').next().unwrap_or_default();
+        for target in links(&body) {
             let target = target.split(['?', '#']).next().unwrap_or_default();
             if target.starts_with('/') && !target.starts_with("/assets/") {
                 queue.push(target.to_owned());
@@ -30,6 +26,53 @@ async fn demo_pages() -> BTreeMap<String, String> {
         pages.insert(path, body);
     }
     pages
+}
+
+// The address of each link in `html`, as its `href` writes it.
+fn links(html: &str) -> impl Iterator<Item = &str> {
+    html.split("href=\"")
+        .skip(1)
+        .map(|link| link.split('"').next().unwrap_or_default())
+}
+
+// A link that names a fragment leads to a page that holds an element with
+// that id, so a count on a car's card opens at the list it counts. The crawl
+// reads each page at its bare path, so the id is looked for on the target
+// page as it reads with no query.
+#[tokio::test]
+async fn every_fragment_a_link_names_is_an_id_on_its_page() {
+    let pages = demo_pages().await;
+    let (mut checked, mut into_tabs) = (0, 0);
+    for (path, body) in &pages {
+        for target in links(body) {
+            // Askama writes the `&` of a query as a character reference,
+            // which holds a `#` of its own.
+            let target = target.replace("&#38;", "&");
+            let Some((address, fragment)) = target.split_once('#') else {
+                continue;
+            };
+            let address = address.split('?').next().unwrap_or_default();
+            let address = if address.is_empty() {
+                path.as_str()
+            } else {
+                address
+            };
+            let Some(on) = pages.get(address) else {
+                assert!(!address.starts_with('/'), "{path} links to {target}");
+                continue;
+            };
+            assert!(
+                on.contains(&format!(r#" id="{fragment}""#)),
+                "{path} links to {target}, and {address} has no id {fragment}"
+            );
+            checked += 1;
+            into_tabs += usize::from(path == "/");
+        }
+    }
+    // Each demo car's card links seven counts, its milestone and its
+    // forecast.
+    assert_eq!(into_tabs, 18, "the Garage page's links into the tabs");
+    assert!(checked > into_tabs, "only {checked} fragments were checked");
 }
 
 // The text of each opening tag named `tag` in `html`.
@@ -270,6 +313,9 @@ async fn the_tick_is_a_24_pixel_target_and_focus_has_its_own_token() {
     for rule in [
         ".tick { display: block; position: relative; width: 1.5rem; height: 1.5rem;",
         ".chrome nav a { display: inline-flex; align-items: center; min-height: 1.5rem; }",
+        ".wordmark { display: inline-flex; align-items: center; min-height: 1.5rem;",
+        ".card :is(h2, .row, .lone) a { display: inline-flex; align-items: center; min-width: \
+         1.5rem; min-height: 1.5rem; }",
         ".tabs a { display: inline-flex; align-items: center; min-height: 2.25rem;",
         ".btn--quiet, .drawer--quiet > summary { min-height: 1.5rem;",
         ".drawer--quiet[open] > summary { min-height: 1.5rem; }",

@@ -24,7 +24,7 @@ use glovebox_shared::{
         activity::{ActivityItem, ActivityKind},
         appointment::{self, AppointmentPhase},
         budget::BudgetForecast,
-        checklist::{self, Checklist, HomeAppointment, JobView, NeedView, StepRow},
+        checklist::{self, Checklist, HomeAppointment, JobView, NeedView, StepRow, VehicleHome},
         costs::CostSummary,
         date_label,
         history::VehicleHistory,
@@ -39,10 +39,10 @@ use glovebox_shared::{
         service_detail::ServiceDetail,
         service_record::{IncidentRef, ServiceRecordWithLinks},
         shop::{ShopHistory, ShopListing, ShopRef},
-        trim_to_none,
+        trim_to_none, vehicle as vehicle_svc,
         vehicle_detail::{VehicleHead, VehicleRecords},
         waiting::{Waiting, booked_note},
-        wear::{WearOutlook, WearReading},
+        wear::{self, WearOutlook, WearReading},
         work_item::WorkItemRef,
         work_sheet::{SheetLine, WorkSheet},
     },
@@ -1646,14 +1646,14 @@ impl From<&ServiceDetail> for ServicePageView {
     }
 }
 
-/// A vehicle's name linked to its Open work page.
+/// A vehicle's name linked to one of its pages.
 pub struct VehicleLink {
     pub name: String,
     pub href: String,
 }
 
 impl VehicleLink {
-    /// The link to vehicle `id`, named `name`.
+    /// The link to the Open work page of vehicle `id`, named `name`.
     pub fn new(id: i32, name: &str) -> Self {
         Self {
             name: name.to_owned(),
@@ -1894,6 +1894,106 @@ impl From<&IntervalChange> for IntervalChangeRow {
             old: c.old_text(),
             new: c.new_text(),
             reason: c.change.reason.clone(),
+        }
+    }
+}
+
+/// One count on a car's card of the Garage page: a link to the list it
+/// counts, whose text is the label and the number.
+pub struct CountLink {
+    pub label: &'static str,
+    pub n: usize,
+    /// The list the count links to, on one of the car's tabs.
+    pub href: String,
+    /// What the list's head says beside its count, when it leaves items out.
+    pub note: Option<String>,
+}
+
+impl CountLink {
+    fn new(label: &'static str, n: usize, href: String) -> Self {
+        Self {
+            label,
+            n,
+            href,
+            note: None,
+        }
+    }
+
+    fn noted(self, note: Option<String>) -> Self {
+        Self { note, ..self }
+    }
+}
+
+/// One car's card on the Garage page: its counts, its open appointments,
+/// its milestone and its forecast.
+pub struct CarCard {
+    pub id: i32,
+    pub car: VehicleLink,
+    /// The year, make, model and trim on one line.
+    pub description: Option<String>,
+    /// The odometer reading the car's lists are judged at.
+    pub judged_at: String,
+    /// The counts in the card's order. The wear count is left out for a car
+    /// whose wear outlook has no series.
+    pub counts: Vec<CountLink>,
+    pub appointments: Vec<HomeAppointmentRow>,
+    /// None for a car whose Coming up page shows no milestone.
+    pub milestone: Option<MilestoneView>,
+    /// The milestone panel of the car's Coming up page.
+    pub milestone_href: String,
+    /// None for a car whose Coming up page shows no forecast.
+    pub budget: Option<BudgetLine>,
+    /// The forecast panel of the car's Coming up page.
+    pub budget_href: String,
+}
+
+impl CarCard {
+    /// The card of the car `home` describes.
+    pub fn of(home: &VehicleHome) -> Self {
+        let vid = home.vehicle.id;
+        let (open, coming) = (&home.open, &home.coming);
+        let w = &open.waiting;
+        let open_work = |list: &str| format!("{}#{list}", crate::pages::vehicle_path(vid));
+        let coming_up = |panel: &str| format!("{}#{panel}", crate::pages::coming_up_path(vid));
+        // The note of the maintenance list sits with the second of the two
+        // counts that add up to its rows.
+        let mut counts = vec![
+            CountLink::new(
+                "Maintenance overdue",
+                w.overdue_count(),
+                open_work("maintenance"),
+            ),
+            CountLink::new(
+                "Maintenance due soon",
+                w.due_soon_count(),
+                open_work("maintenance"),
+            )
+            .noted(booked_note(w.maintenance_booked)),
+            CountLink::new("Jobs not scheduled", w.jobs.len(), open_work("jobs")),
+            CountLink::new("Open recalls", w.recalls.len(), open_work("recalls"))
+                .noted(booked_note(w.recalls_booked)),
+            CountLink::new("Open incidents", w.incidents.len(), open_work("incidents"))
+                .noted(booked_note(w.incidents_booked)),
+            CountLink::new("To-dos", open.todos.len(), open_work("todos")),
+        ];
+        if !coming.wear.is_empty() {
+            counts.push(CountLink::new(
+                "Wear due",
+                wear::due_count(&coming.wear),
+                coming_up("wear"),
+            ));
+        }
+        Self {
+            id: vid,
+            car: VehicleLink::new(vid, &home.vehicle.name),
+            description: vehicle_svc::description(&home.vehicle),
+            judged_at: reminders::judged_at(w.estimated_mileage, w.mileage_is_estimate),
+            counts,
+            appointments: open.appointments.iter().map(Into::into).collect(),
+            milestone: coming.milestone.as_ref().map(|m| MilestoneView::of(vid, m)),
+            milestone_href: coming_up("milestone"),
+            budget: BudgetLine::of(&coming.budget),
+            budget_href: coming_up("forecast"),
         }
     }
 }

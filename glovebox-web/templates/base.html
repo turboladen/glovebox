@@ -80,9 +80,9 @@
 
   /* Header */
   .chrome .page { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; padding-block: 0.75rem 0.25rem; }
-  .wordmark { font-weight: 600; text-decoration: none; }
-  .chrome nav { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 0 1rem; }
   /* A pointer target is at least 24 by 24 CSS pixels. */
+  .wordmark { display: inline-flex; align-items: center; min-height: 1.5rem; font-weight: 600; text-decoration: none; }
+  .chrome nav { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 0 1rem; }
   .chrome nav a { display: inline-flex; align-items: center; min-height: 1.5rem; }
   .hint { font-size: var(--s-label); color: var(--label); }
   .hint .page { display: block; padding-bottom: 0.5rem; }
@@ -100,6 +100,22 @@
   .tabs { gap: 0 1.5rem; margin-top: 0.375rem; border-top: 1px solid var(--rule); }
   .tabs a { display: inline-flex; align-items: center; min-height: 2.25rem; border-bottom: 3px solid transparent; text-decoration: none; }
   .tabs a[aria-current="page"] { border-bottom-color: var(--ink); font-weight: 600; }
+  /* The Garage page: one panel per car. A count is a link to the list it
+     counts, a gray label over its number, and each count sits in the same
+     column on every card. Only the label is underlined, so the line does not
+     cross the number's box. */
+  .card > :is(.counts, .lone) { border-top: 1px solid var(--rule); }
+  .counts { display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; padding: 0.5rem var(--pad) 0.625rem; }
+  .counts li, .counts a { display: grid; justify-items: start; align-content: start; }
+  .counts a { text-decoration: none; }
+  .counts a .l { text-decoration: underline; text-underline-offset: 0.2em; }
+  .counts .n { font-size: var(--s-head); }
+  .card .summary { margin-top: 0; }
+  /* A pointer target is at least 24 by 24 CSS pixels. */
+  .card :is(h2, .row, .lone) a { display: inline-flex; align-items: center; min-width: 1.5rem; min-height: 1.5rem; }
+  @media (width > 76rem) {
+    .counts { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  }
   .banner .page > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem var(--pad); background: var(--panel); border-radius: 6px; }
 
   /* Appointment summary: labeled values, like the head of a ledger page. */
@@ -148,7 +164,7 @@
   .sheet { background: var(--panel); border-radius: 6px; margin-bottom: 0.75rem; }
   .sheet-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; padding: 0.625rem var(--pad) 0.5rem; }
   .sheet-head :is(h2, h3) { font-size: var(--s-head); }
-  .sheet-head h3 a { text-decoration: none; }
+  .sheet-head :is(h2, h3) a { text-decoration: none; }
   /* A count is bold, and sits in an accent box when it waits on the owner. */
   .n { font-weight: 600; }
   .n--todo { padding: 0 0.45rem; border-radius: 3px; background: var(--accent); color: var(--on-accent); }
@@ -284,6 +300,8 @@
 
   /* Open appointment rows: the appointments list of a car's Open work page. */
   .cols--home, .row--home { grid-template-columns: minmax(0, 1fr) 8rem 8rem minmax(0, 14rem) 4rem 7rem 7rem; }
+  /* Card rows: a car's open appointments on the Garage page. */
+  .cols--card, .row--card { grid-template-columns: minmax(0, 1fr) 8rem 8rem minmax(0, 14rem) 7rem; }
   /* Waiting rows: the four lists of what is not yet on an appointment share one set of columns. */
   .cols--wait, .row--wait { grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 13rem) minmax(0, 15rem) 8rem 7rem; }
   .cols--wait > .at-key, .row--wait > .at-key { grid-column: 1 / 3; }
@@ -295,7 +313,7 @@
   .cols--visits, .row--visits { grid-template-columns: 7rem minmax(0, 12rem) minmax(0, 1fr) 7rem 7rem; }
   .cols--appts, .row--appts { grid-template-columns: minmax(0, 1fr) minmax(0, 12rem) 7rem 8rem; }
   /* A ledger of rows that do not open sits under a ruled header line. */
-  .cols--home, .cols--wait, .cols--shops, .cols--visits, .cols--appts { border-bottom: 1px solid var(--rule); }
+  .cols--home, .cols--card, .cols--wait, .cols--shops, .cols--visits, .cols--appts { border-bottom: 1px solid var(--rule); }
   /* Part rows: a vehicle's parts page, one panel per status. */
   .cols--parts, .row--parts { grid-template-columns: minmax(0, 1fr) minmax(0, 11rem) minmax(0, 8rem) minmax(0, 17rem) minmax(0, 12rem) 6rem; }
   .cols--parts { border-bottom: 1px solid var(--rule); }
@@ -322,7 +340,10 @@
     .row > .key { grid-column: 1 / 3; }
     .row > .toggle { grid-column: 3; grid-row: 1; }
     .row .span, .memo, .work > *, .work > .l { grid-column: 1 / 3; grid-row: auto; }
-    .row--home, .row--wait, .row--shops, .row--visits, .row--appts, .row--parts { grid-template-columns: 7rem minmax(0, 1fr); }
+    /* The header line is hidden, so the list draws the line above its first
+       appointment. */
+    .card > .needs { border-top: 1px solid var(--rule); }
+    .row--home, .row--card, .row--wait, .row--shops, .row--visits, .row--appts, .row--parts { grid-template-columns: 7rem minmax(0, 1fr); }
     .num { text-align: left; }
     .opt .pick { justify-self: start; }
     .work { grid-template-columns: minmax(0, 1fr); }

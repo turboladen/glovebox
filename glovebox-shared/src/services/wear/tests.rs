@@ -417,6 +417,41 @@ fn a_series_is_judged_when_projected_or_at_its_limit() {
 }
 
 #[test]
+fn due_count_counts_the_series_that_are_overdue_or_due_soon() {
+    // The front pads are past their limit, the rear pads are projected far
+    // from theirs, and the rotors have one reading and no limit.
+    let out = judge(
+        vec![
+            pads(1, Axle::Front, 2.5, "2026-01-01", 45_000),
+            pads(2, Axle::Rear, 10.0, "2025-01-01", 40_000),
+            pads(3, Axle::Rear, 9.5, "2026-01-01", 45_000),
+            row(
+                4,
+                WearComponent::BrakeRotors,
+                Axle::Front,
+                25.0,
+                MM,
+                "2026-01-01",
+                45_000,
+            ),
+        ],
+        &BTreeMap::new(),
+    );
+    let read: Vec<DueStatus> = out.iter().map(|o| o.status).collect();
+    assert_eq!(
+        read,
+        [DueStatus::Overdue, DueStatus::NotDue, DueStatus::NotDue]
+    );
+    assert_eq!(due_count(&out), 1);
+
+    // A series due soon counts as well.
+    let mut soon = out.clone();
+    soon[1].status = DueStatus::DueSoon;
+    assert_eq!(due_count(&soon), 2);
+    assert_eq!(due_count(&[]), 0);
+}
+
+#[test]
 fn a_rate_too_slow_to_project_is_not_judged_and_says_why() {
     // A billionth of a millimeter over 9,000 miles puts the limit further
     // than any odometer can read.
