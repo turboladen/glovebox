@@ -247,16 +247,34 @@ mod tests {
         db
     }
 
-    // Lists the columns a table keeps, in the order the migrated table holds
-    // them.
-    fn kept(table: &str) -> Vec<&'static str> {
-        match table {
+    // Lists the columns of a table's entity that the migrated table has, in
+    // the entity's order. A column a later migration adds is not in the
+    // migrated table, so it needs no edit here.
+    async fn kept(db: &DatabaseConnection, table: &str) -> Vec<&'static str> {
+        let entity = match table {
             "appointments" => names::<appointment::Column>(),
             "research_reports" => names::<research_report::Column>(),
             "service_records" => names::<service_record::Column>(),
             "vehicle_attributes" => names::<vehicle_attribute::Column>(),
             other => panic!("{other} is not a table this migration changes"),
-        }
+        };
+        let stored = stored_columns(db, table).await;
+        entity
+            .into_iter()
+            .filter(|column| stored.split(',').any(|name| name == *column))
+            .collect()
+    }
+
+    // The table's columns as the migrated table holds them, in order.
+    async fn stored_columns(db: &DatabaseConnection, table: &str) -> String {
+        text(
+            db,
+            &format!(
+                "SELECT group_concat(name, ',') FROM (SELECT name FROM \
+                 pragma_table_info('{table}') ORDER BY cid)"
+            ),
+        )
+        .await
     }
 
     fn names<C: Iterable + IdenStatic>() -> Vec<&'static str> {
@@ -268,7 +286,8 @@ mod tests {
     async fn rows(db: &DatabaseConnection) -> String {
         let mut out = Vec::new();
         for table in TABLES {
-            let values = kept(table)
+            let values = kept(db, table)
+                .await
                 .iter()
                 .map(|column| format!("quote({column})"))
                 .collect::<Vec<_>>()
@@ -358,15 +377,8 @@ mod tests {
             assert_eq!(count(&db, &found).await, 0, "{table}.{column}");
         }
         for table in TABLES {
-            let stored = text(
-                &db,
-                &format!(
-                    "SELECT group_concat(name, ',') FROM (SELECT name FROM \
-                     pragma_table_info('{table}') ORDER BY cid)"
-                ),
-            )
-            .await;
-            assert_eq!(stored, kept(table).join(","), "{table}");
+            let stored = stored_columns(&db, table).await;
+            assert_eq!(stored, kept(&db, table).await.join(","), "{table}");
         }
         let fts_columns = text(
             &db,

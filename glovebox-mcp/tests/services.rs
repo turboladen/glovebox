@@ -2474,3 +2474,181 @@ async fn record_service_lists_parts_already_on_an_inline_parts_order() {
         .await;
     assert!(alone.get("same_order_parts").is_none(), "got: {alone}");
 }
+
+// An insurer paid a $1,000 invoice less a $250 deductible: the invoice's real
+// lines are filed and the owner's share is stated on the service.
+async fn file_insurer_paid_service(t: &common::TestClient, vehicle_id: i32) -> serde_json::Value {
+    t.call(
+        "record_service",
+        json!({
+            "vehicle_id": vehicle_id,
+            "service_date": "2026-11-03",
+            "total_cost_cents": 100_000,
+            "owner_paid_cents": 25_000,
+            "paid_by": "insurance",
+            "line_items": [
+                {"description": "Door skin", "work_kind": "repair", "cost_cents": 80_000},
+                {"description": "Paint", "work_kind": "repair", "cost_cents": 20_000}
+            ]
+        }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_stated_share_is_the_owners_part_in_every_cost_reading() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let recorded = file_insurer_paid_service(&t, v.id).await;
+    assert_eq!(recorded["owner_paid_cents"], 25_000, "got: {recorded}");
+
+    for args in [
+        json!({ "vehicle_id": v.id }),
+        json!({ "vehicle_id": v.id, "from": "2026-11-01", "to": "2026-11-30" }),
+    ] {
+        let summary = t.call("cost_summary", args).await;
+        assert_eq!(summary["out_of_pocket_cents"], 25_000, "got: {summary}");
+        assert_eq!(summary["covered_cents"], 75_000);
+        let work = &summary["covered_work"][0];
+        assert_eq!(work["owner_paid_cents"], 25_000);
+        assert_eq!(work["covered_by_others_cents"], 75_000);
+        let repair = &summary["by_work_kind"][0];
+        assert_eq!(repair["work_kind"], "repair");
+        assert_eq!(repair["cost_cents"], 100_000);
+        assert_eq!(repair["unsplit_cents"], 100_000);
+        assert_eq!(repair["out_of_pocket_cents"], 0);
+        assert_eq!(repair["covered_cents"], 0);
+        assert_eq!(
+            summary["services_with_owner_share"],
+            json!([{
+                "service_id": recorded["id"],
+                "service_date": "2026-11-03",
+                "description": null,
+                "owner_paid_cents": 25_000
+            }])
+        );
+    }
+
+    let got = t
+        .call(
+            "get_service",
+            json!({ "vehicle_id": v.id, "service_id": recorded["id"] }),
+        )
+        .await;
+    assert_eq!(got["owner_paid_cents"], 25_000, "got: {got}");
+    let listed = t.call("list_services", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(listed[0]["owner_paid_cents"], 25_000);
+}
+
+#[tokio::test]
+async fn a_summary_with_no_stated_share_lists_none_and_leaves_the_key_off_covered_work() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    t.call(
+        "record_service",
+        json!({
+            "vehicle_id": v.id, "service_date": "2026-11-03", "total_cost_cents": 10_000,
+            "paid_by": "insurance"
+        }),
+    )
+    .await;
+    let summary = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(summary["services_with_owner_share"], json!([]));
+    assert!(summary["covered_work"][0].get("owner_paid_cents").is_none());
+}
+
+#[tokio::test]
+async fn a_share_the_total_cannot_hold_is_refused_with_the_argument_named() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    for (total, share) in [
+        (json!(10_000), -1),
+        (json!(10_000), 10_001),
+        (json!(null), 100),
+    ] {
+        let err = t
+            .call_err(
+                "record_service",
+                json!({
+                    "vehicle_id": v.id, "service_date": "2026-11-03",
+                    "total_cost_cents": total, "owner_paid_cents": share
+                }),
+            )
+            .await;
+        assert!(err.contains("owner_paid_cents"), "got: {err}");
+    }
+    let listed = t.call("list_services", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(listed, json!([]));
+}
+
+#[tokio::test]
+async fn correct_service_states_changes_and_clears_the_share() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let recorded = file_insurer_paid_service(&t, v.id).await;
+    let id = &recorded["id"];
+
+    let err = t
+        .call_err(
+            "correct_service",
+            json!({ "vehicle_id": v.id, "service_id": id, "total_cost_cents": 20_000 }),
+        )
+        .await;
+    assert!(err.contains("owner_paid_cents"), "got: {err}");
+    let err = t
+        .call_err(
+            "correct_service",
+            json!({ "vehicle_id": v.id, "service_id": id, "owner_paid_cents": 100_001 }),
+        )
+        .await;
+    assert!(err.contains("owner_paid_cents"), "got: {err}");
+
+    let changed = t
+        .call(
+            "correct_service",
+            json!({ "vehicle_id": v.id, "service_id": id, "owner_paid_cents": 30_000 }),
+        )
+        .await;
+    assert_eq!(changed["owner_paid_cents"], 30_000);
+    // Leaving the key out keeps the share.
+    let kept = t
+        .call(
+            "correct_service",
+            json!({ "vehicle_id": v.id, "service_id": id, "notes": "Claim paid" }),
+        )
+        .await;
+    assert_eq!(kept["owner_paid_cents"], 30_000);
+
+    let cleared = t
+        .call(
+            "correct_service",
+            json!({ "vehicle_id": v.id, "service_id": id, "owner_paid_cents": null }),
+        )
+        .await;
+    assert!(cleared["owner_paid_cents"].is_null(), "got: {cleared}");
+    // The line-by-line reading returns: the insurer paid every line.
+    let summary = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(summary["out_of_pocket_cents"], 0);
+    assert_eq!(summary["covered_cents"], 100_000);
+    assert_eq!(summary["services_with_owner_share"], json!([]));
+}
+
+#[tokio::test]
+async fn a_self_paid_service_with_a_share_below_its_total_is_covered_work() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    t.call(
+        "record_service",
+        json!({
+            "vehicle_id": v.id, "service_date": "2026-11-03", "total_cost_cents": 40_000,
+            "owner_paid_cents": 10_000,
+            "line_items": [{"description": "Pump", "work_kind": "repair", "cost_cents": 40_000}]
+        }),
+    )
+    .await;
+    let summary = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(summary["out_of_pocket_cents"], 10_000);
+    assert_eq!(summary["covered_cents"], 30_000);
+    assert_eq!(summary["covered_work_count"], 1);
+    assert_eq!(summary["covered_work"][0]["lines"], json!([]));
+}

@@ -29,6 +29,17 @@
      `cost_cents: 45000` with `paid_by: "manufacturer"`, the oil change at 12900 and the fee at 1100.
      `cost_summary` then reports $140 out of pocket and $450 covered. Fill `parts_cost_cents` and
      `labor_cost_cents` only when the invoice prints those subtotals.
+   - An insurer or a service contract that paid the bill less a flat deductible fits no line.
+     File the invoice's real lines, set the service's `paid_by` (`insurance` for an insurer,
+     `third_party` for a service contract), and state what Steve paid in `owner_paid_cents`: the
+     deductible, or whatever the invoice shows him owing. It needs `total_cost_cents` and is never
+     above it. Never invent a line for the payer's portion or for the deductible. Example: a $1,000
+     body repair with a $250 deductible is filed with `total_cost_cents: 100000`,
+     `paid_by: "insurance"`, `owner_paid_cents: 25000` and the repair's own lines. `cost_summary`
+     then reports $250 out of pocket and $750 covered. For an insurer, find or log the accident
+     incident with `log_incident` (category `accident`), put the claim details on it with
+     `update_incident`, and name it in `resolved_incident_ids`. A service contract claim has no
+     accident, so it needs no incident.
    - `invoice_ref` is the number printed on the invoice. Always send it when there is one: filing
      the same number again returns the existing record with `already_recorded: true` and a `message`, and ignores
      everything else you sent, which makes a stack of scans safe to file twice. The check is per

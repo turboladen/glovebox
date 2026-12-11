@@ -28,6 +28,10 @@ pub struct NewServiceRecord {
     pub parts_cost_cents: Option<i32>,
     pub labor_cost_cents: Option<i32>,
     pub total_cost_cents: Option<i32>,
+    /// What the owner paid of the total when the invoice states a flat amount,
+    /// such as a deductible, that fits no line. Never negative or above the
+    /// total, and needs a total.
+    pub owner_paid_cents: Option<i32>,
     /// The shop that did the work; a blank name names none.
     pub shop: Option<ShopChoice>,
     pub notes: Option<String>,
@@ -75,6 +79,9 @@ pub struct UpdateServiceRecord {
     pub parts_cost_cents: Option<Option<i32>>,
     pub labor_cost_cents: Option<Option<i32>>,
     pub total_cost_cents: Option<Option<i32>>,
+    /// Set, change or clear the owner's share of the total. The final state
+    /// must hold the same rules as `NewServiceRecord::owner_paid_cents`.
+    pub owner_paid_cents: Option<Option<i32>>,
     pub shop: Option<Option<ShopChoice>>,
     pub notes: Option<Option<String>>,
     /// Plain option: the column is non-nullable, so there is no "clear" case.

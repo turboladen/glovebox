@@ -55,6 +55,7 @@ async fn create_wires_line_items_schedule_links_and_parts() {
             parts_cost_cents: None,
             labor_cost_cents: None,
             total_cost_cents: Some(6_000),
+            owner_paid_cents: None,
             shop: None,
             notes: None,
             paid_by: None,
@@ -133,6 +134,7 @@ async fn update_replaces_line_items_and_relinks_parts() {
             parts_cost_cents: None,
             labor_cost_cents: None,
             total_cost_cents: None,
+            owner_paid_cents: None,
             shop: None,
             notes: None,
             paid_by: None,
@@ -221,6 +223,7 @@ async fn delete_unlinks_parts_and_removes_links() {
             parts_cost_cents: None,
             labor_cost_cents: None,
             total_cost_cents: None,
+            owner_paid_cents: None,
             shop: None,
             notes: None,
             paid_by: None,
@@ -525,6 +528,7 @@ fn minimal_record(schedule_item_ids: Option<Vec<i32>>) -> NewServiceRecord {
         parts_cost_cents: None,
         labor_cost_cents: None,
         total_cost_cents: None,
+        owner_paid_cents: None,
         shop: None,
         notes: None,
         paid_by: None,
@@ -5753,4 +5757,160 @@ async fn two_inline_parts_on_an_order_list_another_cars_part_once() {
         .map(|p| (p.part_id, p.vehicle_id))
         .collect();
     assert_eq!(listed, [(elsewhere, other)]);
+}
+
+// ─── the owner's stated share ───
+
+fn share_is_refused(err: &DomainError) -> bool {
+    matches!(err, DomainError::Invalid { field, .. } if field == "owner_paid_cents")
+}
+
+#[tokio::test]
+async fn a_new_service_refuses_a_share_that_is_negative_untotaled_or_over_the_total() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    for (total, share) in [(Some(10_000), -1), (None, 100), (Some(10_000), 10_001)] {
+        let err = create(
+            &db,
+            vid,
+            NewServiceRecord {
+                total_cost_cents: total,
+                owner_paid_cents: Some(share),
+                ..minimal_record(None)
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(share_is_refused(&err), "{total:?} {share}: {err}");
+    }
+    assert_eq!(row_count::<service_record::Entity>(&db).await, 0);
+}
+
+#[tokio::test]
+async fn a_stated_share_is_stored_and_read_back() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    for share in [0, 2_500, 10_000] {
+        let made = create(
+            &db,
+            vid,
+            NewServiceRecord {
+                total_cost_cents: Some(10_000),
+                owner_paid_cents: Some(share),
+                ..minimal_record(None)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(made.record.owner_paid_cents, Some(share));
+        let read = get(&db, vid, made.record.id).await.unwrap();
+        assert_eq!(read.record.owner_paid_cents, Some(share));
+    }
+}
+
+#[tokio::test]
+async fn a_correction_sets_changes_and_clears_the_share() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let made = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            total_cost_cents: Some(10_000),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap();
+    let id = made.record.id;
+    let share_of = |share| UpdateServiceRecord {
+        owner_paid_cents: Some(share),
+        ..Default::default()
+    };
+    let set = update(&db, vid, id, share_of(Some(2_500))).await.unwrap();
+    assert_eq!(set.record.owner_paid_cents, Some(2_500));
+    // A correction that leaves the key out keeps the stored share.
+    let kept = update(
+        &db,
+        vid,
+        id,
+        UpdateServiceRecord {
+            notes: Some(Some("Paid by the contract".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept.record.owner_paid_cents, Some(2_500));
+    let cleared = update(&db, vid, id, share_of(None)).await.unwrap();
+    assert_eq!(cleared.record.owner_paid_cents, None);
+}
+
+#[tokio::test]
+async fn a_correction_refuses_a_share_the_final_state_cannot_hold() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let made = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            total_cost_cents: Some(10_000),
+            owner_paid_cents: Some(5_000),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap();
+    let id = made.record.id;
+    let refused = [
+        // A negative share and one above the total.
+        UpdateServiceRecord {
+            owner_paid_cents: Some(Some(-5)),
+            ..Default::default()
+        },
+        UpdateServiceRecord {
+            owner_paid_cents: Some(Some(10_001)),
+            ..Default::default()
+        },
+        // A total that drops under the stored share, or goes away.
+        UpdateServiceRecord {
+            total_cost_cents: Some(Some(4_999)),
+            ..Default::default()
+        },
+        UpdateServiceRecord {
+            total_cost_cents: Some(None),
+            ..Default::default()
+        },
+    ];
+    for input in refused {
+        let err = update(&db, vid, id, input).await.unwrap_err();
+        assert!(share_is_refused(&err), "{err}");
+    }
+    // Lowering the total and the share together is a valid final state, and
+    // so is clearing both.
+    let both = update(
+        &db,
+        vid,
+        id,
+        UpdateServiceRecord {
+            total_cost_cents: Some(Some(4_000)),
+            owner_paid_cents: Some(Some(1_000)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(both.record.owner_paid_cents, Some(1_000));
+    update(
+        &db,
+        vid,
+        id,
+        UpdateServiceRecord {
+            total_cost_cents: Some(None),
+            owner_paid_cents: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 }

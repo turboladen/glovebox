@@ -64,6 +64,30 @@ fn validate_mileage(mileage: Option<i32>) -> DomainResult<()> {
     Ok(())
 }
 
+/// Checks that the owner's stated share sits between zero and the total.
+fn validate_owner_share(total: Option<i32>, share: Option<i32>) -> DomainResult<()> {
+    let Some(share) = share else {
+        return Ok(());
+    };
+    if share < 0 {
+        return Err(DomainError::invalid(
+            "owner_paid_cents",
+            "must not be negative",
+        ));
+    }
+    match total {
+        None => Err(DomainError::invalid(
+            "owner_paid_cents",
+            "needs the service's total, which the share is part of",
+        )),
+        Some(total) if share > total => Err(DomainError::invalid(
+            "owner_paid_cents",
+            format!("must not be more than the service's total, {total} cents"),
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Who paid for a line: its own `paid_by` when it has one, otherwise the
 /// service's.
 pub(crate) fn effective_payer(line_paid_by: Option<Payer>, service_paid_by: Payer) -> Payer {
@@ -288,7 +312,9 @@ pub struct LineItemView {
     #[serde(flatten)]
     pub line: service_record_line_item::Model,
     /// The line's own `paid_by` when it has one, otherwise the service's.
-    /// `paid_by` itself stays null for a line that follows its service.
+    /// `paid_by` itself stays null for a line that follows its service. On a
+    /// service that states `owner_paid_cents` the payer does not split the
+    /// total: the split is the share and the rest.
     pub effective_paid_by: Payer,
 }
 
@@ -1029,6 +1055,7 @@ async fn check_new(
     input: &NewServiceRecord,
 ) -> DomainResult<(Performer, Option<i32>)> {
     validate_mileage(input.mileage)?;
+    validate_owner_share(input.total_cost_cents, input.owner_paid_cents)?;
     let performed_by = input.performed_by.unwrap_or(Performer::Shop);
     // A self-performed service is refused before its shop is looked up, so
     // the refusal names the real problem.
@@ -1172,6 +1199,7 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         parts_cost_cents: Set(input.parts_cost_cents),
         labor_cost_cents: Set(input.labor_cost_cents),
         total_cost_cents: Set(input.total_cost_cents),
+        owner_paid_cents: Set(input.owner_paid_cents),
         shop_id: Set(shop_id),
         notes: Set(input.notes),
         paid_by: Set(input.paid_by.unwrap_or(Payer::Owner)),
@@ -1308,6 +1336,10 @@ async fn check_correction(
         None => existing.shop_id.map(|_| "shop_id"),
     };
     validate_mileage(input.mileage.flatten())?;
+    validate_owner_share(
+        input.total_cost_cents.unwrap_or(existing.total_cost_cents),
+        input.owner_paid_cents.unwrap_or(existing.owner_paid_cents),
+    )?;
     validate_who_and_when(
         input.service_date.unwrap_or(existing.service_date),
         input.end_date.unwrap_or(existing.end_date),
@@ -1368,6 +1400,9 @@ fn apply_fields(
     }
     if let Some(v) = input.total_cost_cents {
         active.total_cost_cents = Set(v);
+    }
+    if let Some(v) = input.owner_paid_cents {
+        active.owner_paid_cents = Set(v);
     }
     if let Some(v) = shop_id {
         active.shop_id = Set(v);

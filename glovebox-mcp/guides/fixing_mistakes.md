@@ -8,6 +8,13 @@ second service to patch the first.
   as `null` is cleared.
 - `correct_service` also fixes the `invoice_ref` and replaces the recalls a service performed
   (`recall_finding_ids`). `update_incident` sets, changes or clears `noticed_during_service_id`.
+- A service filed with invented lines for an insurer's or a service contract's portion, or for a
+  deductible, is corrected to the invoice's real lines, with the service's `paid_by` and
+  `owner_paid_cents` stating what Steve paid. Send `line_items` with every real line (the list
+  replaces the stored one) and `owner_paid_cents` in one `correct_service` call. The share needs
+  `total_cost_cents` and is never above it, so a correction that lowers or clears the total sends
+  the share with it. Send `owner_paid_cents` as `null` to return the service to the line-by-line
+  reading.
 - A `correct_part` that sets `order_ref` returns `same_order_parts` when other parts carry that
   order number. It is not an error: ask Steve whether the part is a duplicate of one listed,
   and delete or correct the duplicate only after he says which record is right.
