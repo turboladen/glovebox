@@ -73,7 +73,8 @@ pub struct RecordServiceInput {
     /// Ids of parts already recorded for this vehicle (from `record_part` or
     /// `list_parts`) that this service installed. Each is marked installed
     /// at this service's date and mileage. Do not list such a part again
-    /// under `parts`.
+    /// under `parts`. The default short row of `list_parts` is enough to pick
+    /// an id; ask for `detail: "full"` only with a filter.
     pub part_ids: Option<Vec<i32>>,
     /// Ids of schedule items (from `whats_coming`) this work satisfies, every
     /// one of them and not only the one the owner mentioned. Linking clears
@@ -334,7 +335,7 @@ pub struct CorrectServiceInput {
     pub paid_by: Option<Payer>,
     /// REPLACES the schedule items this invoice names with exactly this list (ids from `list_schedule`). The schedule item of a job the service completes counts as well, is listed in a service read, and is never stored from this list; take the job off through `work_item_ids` to remove it, or change which item the job satisfies with `update_planned_work`. A call that takes a job off ignores that job's item in this list; when the invoice still covered the item, name it in a later call. Omit to leave the list alone.
     pub schedule_item_ids: Option<Vec<i32>>,
-    /// REPLACES the existing parts installed by this service with exactly this list (ids from `list_parts`). A fitted part taken off the list needs `completed_work`. Omit to leave them alone.
+    /// REPLACES the existing parts installed by this service with exactly this list (ids from `list_parts`, whose default short row is enough to pick one; ask for `detail: "full"` only with a filter). A fitted part taken off the list needs `completed_work`. Omit to leave them alone.
     pub part_ids: Option<Vec<i32>>,
     /// REPLACES every line item with exactly this list. Omit to leave the lines alone.
     pub line_items: Option<Vec<LineItemInput>>,

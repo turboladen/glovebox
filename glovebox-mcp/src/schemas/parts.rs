@@ -5,6 +5,7 @@ use glovebox_shared::{
     entities::part::{PartStatus, Supplier},
     error::DomainResult,
     inputs::part::{Fitting, Install, InstallPatch, NewFitting, NewPart, ReplacePatch, UpdatePart},
+    services::part::PartDetail,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -109,6 +110,19 @@ pub struct ListPartsInput {
     pub vehicle_id: i32,
     /// Only parts with this status.
     pub status: Option<PartStatus>,
+    /// Only the parts installed by the service with this id, from
+    /// `list_services`. An id that is not one of the vehicle's services
+    /// matches nothing.
+    pub installed_service_id: Option<i32>,
+    /// Only the parts bought on this order number, as `record_part` took it.
+    /// Capital letters and surrounding spaces, tabs and line breaks do not
+    /// matter.
+    pub order_ref: Option<String>,
+    /// `short` (the default) answers one small row per part: `id`, `name`,
+    /// `part_number`, `status`, `status_on`, `order_ref` and `warranty`, each
+    /// left out when the part has no value. `full` answers every field of
+    /// each part, with its kit `contents`, notes and links.
+    pub detail: Option<PartDetail>,
     /// `true` for the parts still under warranty: purchased or installed, with a warranty expiry date or expiry odometer reading, and no bound passed (a part with both is under warranty only while neither has passed). `false` for every other part. Omit for all.
     pub under_warranty: Option<bool>,
     /// The most parts to return, counted from the most recently recorded after the other filters. At least 1; 0 is an error. Omit for all.

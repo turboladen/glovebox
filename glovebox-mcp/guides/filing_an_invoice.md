@@ -57,7 +57,11 @@
      facts a warranty claim needs. A self-supplied part was paid for elsewhere, so its `cost_cents` is
      not part of the invoice total.
    - A part recorded earlier with `record_part`, such as one Steve bought before the visit, is
-     attached with `part_ids`, not listed again under `parts`. `list_parts` has the ids.
+     attached with `part_ids`, not listed again under `parts`. Find one part with `search_records`
+     (by its name, number, seller or order number), or list with a filter such as `order_ref` or
+     `status`; each row of `list_parts` carries the part's `id`, and the default short row is enough to
+     pick it. Ask for `detail: "full"` only together with a filter, when a part's notes or a kit's
+     contents are needed.
    - When the invoice says the shop used the customer's parts without naming them, ask Steve
      which of the recorded parts went on before you send `part_ids`.
    - A part in `parts` or recorded with `record_part` that carries an `order_ref` another part

@@ -10,8 +10,9 @@ left out.
    default of now for a problem that is not new, because the incident would then read as
    something that happened today and would sort among the newest records.
 3. To find a part you already recorded, call `search_records` with its order number, part number
-   or seller, scoped to `parts`. Do not list every part of a car to look for one: a car with a
-   long history has more parts than a reply holds.
+   or seller, scoped to `parts`. Do not list every part of a car to look for one. To list some,
+   give `list_parts` a filter such as `order_ref` or `installed_service_id`; its rows are short,
+   and `detail: "full"` is for one part's notes and kit contents.
 4. When one order holds parts for more than one car, ask Steve which car each part is on before
    you record it. An order number alone does not say, and a part on the wrong car is a record
    that someone has to find and move. When a reply carries `same_order_parts`, the order number is

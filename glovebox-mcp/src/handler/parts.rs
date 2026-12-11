@@ -5,7 +5,10 @@ use rmcp::{ErrorData as McpError, model::CallToolResult, tool, tool_router};
 use super::{GloveboxMcp, Parameters, deleted_result, domain_result};
 use glovebox_shared::{
     inputs::part::PartFilter,
-    services::{part, today},
+    services::{
+        part::{self},
+        today,
+    },
 };
 
 use crate::schemas::{CorrectPartInput, DeletePartInput, ListPartsInput, RecordPartInput};
@@ -41,19 +44,26 @@ impl GloveboxMcp {
     #[tool(
         name = "list_parts",
         description = "The vehicle's parts, the most recently recorded first: what was bought, \
-                       what is installed (and by which service), and what has been replaced. \
-                       Filter with `status` (`purchased`, `installed`, `replaced`, `returned`). \
-                       Each part carries the `contents` of a kit. A part with a warranty expiry \
-                       date or expiry odometer reading also carries `warranty`: `in_force` (true \
-                       while none of its bounds has passed, because a warranty ends at whichever \
-                       comes first), `date_passed` and `days_left`, `mileage_passed` and \
-                       `miles_left` (each null when the part has no such bound; the mileage is \
-                       compared with the vehicle's estimated mileage today, or for a sold car, an \
-                       archived vehicle that records a sale, with the highest of its sale \
-                       reading, its newest logged reading and its purchase mileage; \
-                       `judged_at_miles` names the mileage used). `warranty` reads the bounds \
-                       alone, whatever the part's status. Pass `under_warranty: true` for the \
-                       parts a warranty claim could still cover, which are the purchased and \
+                       what is installed, and what has been replaced. Each part is a short row by \
+                       default: `id`, `name`, `part_number`, `status`, `status_on` (the day that \
+                       status records), `order_ref` and `warranty`, each left out when the part \
+                       has no value. For the rest of a part (the installing service, the cost, \
+                       the seller, the notes, a kit's `contents` and the links) pass `detail: \
+                       \"full\"`. To find one part, use `search_records` with its name, number, \
+                       seller or order number; to list some, filter with `status` (`purchased`, \
+                       `installed`, `replaced`, `returned`), `order_ref` (the order number, \
+                       ignoring capitals and surrounding spaces, tabs and line breaks) or \
+                       `installed_service_id` (the parts one service installed). A part with a \
+                       warranty expiry date or expiry odometer reading also carries `warranty`: \
+                       `in_force` (true while none of its bounds has passed, because a warranty \
+                       ends at whichever comes first), `date_passed` and `days_left`, \
+                       `mileage_passed` and `miles_left` (each null when the part has no such \
+                       bound; the mileage is compared with the vehicle's estimated mileage today, \
+                       or for a sold car, an archived vehicle that records a sale, with the \
+                       highest of its sale reading, its newest logged reading and its purchase \
+                       mileage; `judged_at_miles` names the mileage used). `warranty` reads the \
+                       bounds alone, whatever the part's status. Pass `under_warranty: true` for \
+                       the parts a warranty claim could still cover, which are the purchased and \
                        installed ones whose warranty is in force. `limit` keeps that many from \
                        the top of the list, after the other filters, and must be at least 1. Use \
                        this to find the `part_id` for `correct_part` or `delete_part`."
@@ -66,9 +76,12 @@ impl GloveboxMcp {
         let filter = PartFilter {
             status: p.status,
             under_warranty: p.under_warranty,
+            installed_service_id: p.installed_service_id,
+            order_ref: p.order_ref,
             limit: p.limit,
         };
-        domain_result(part::list_on(&*self.db, p.vehicle_id, filter, today()).await)
+        let detail = p.detail.unwrap_or_default();
+        domain_result(part::list_detail_on(&*self.db, p.vehicle_id, filter, detail, today()).await)
     }
 
     #[tool(

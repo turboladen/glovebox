@@ -466,12 +466,168 @@ pub async fn list_on(
     filter: PartFilter,
     today: NaiveDate,
 ) -> DomainResult<Vec<ListedPart>> {
+    let (parts, warranties): (Vec<_>, Vec<_>) = judged_parts(db, vehicle_id, filter, today)
+        .await?
+        .into_iter()
+        .unzip();
+    Ok(views(db, parts)
+        .await?
+        .into_iter()
+        .zip(warranties)
+        .map(|(view, warranty)| ListedPart { view, warranty })
+        .collect())
+}
+
+crate::vocab::vocabulary! {
+    /// How much of each part a list shows.
+    pub enum PartDetail {
+        Short => "short",
+        Full => "full",
+    }
+}
+
+impl Default for PartDetail {
+    /// The short row, which a list answers unless the full part is asked for.
+    fn default() -> Self {
+        Self::Short
+    }
+}
+
+/// A part in a short list: what a caller needs to pick the part out.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ShortPart {
+    pub id: i32,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_number: Option<String>,
+    pub status: PartStatus,
+    /// The day the status records: the purchase day of a purchased part, the
+    /// install day of an installed one (else the date of the service that
+    /// installed it), the replacement day or the return day, falling back to
+    /// the install day and then the purchase day. Left out when the part
+    /// records none of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_on: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_ref: Option<String>,
+    /// The warranty reading of [`ListedPart::warranty`], left out for a part
+    /// with no warranty bound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warranty: Option<WarrantyBounds>,
+}
+
+/// A list of parts in the detail the caller asked for.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum PartList {
+    Short(Vec<ShortPart>),
+    Full(Vec<ListedPart>),
+}
+
+/// [`list_on`] in the detail asked for: `short` rows by default, and the
+/// whole part with its kit contents for `full`. The filters, the warranty
+/// judgment and the limit behave the same for both.
+pub async fn list_detail_on(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    filter: PartFilter,
+    detail: PartDetail,
+    today: NaiveDate,
+) -> DomainResult<PartList> {
+    if detail == PartDetail::Full {
+        return Ok(PartList::Full(
+            list_on(db, vehicle_id, filter, today).await?,
+        ));
+    }
+    let judged = judged_parts(db, vehicle_id, filter, today).await?;
+    let days = installing_service_days(db, judged.iter().map(|(p, _)| p)).await?;
+    Ok(PartList::Short(
+        judged
+            .into_iter()
+            .map(|(p, warranty)| ShortPart {
+                status_on: status_day(&p, installed_on(&p, &days)),
+                id: p.id,
+                name: p.name,
+                part_number: p.part_number,
+                status: p.status,
+                order_ref: p.order_ref,
+                warranty,
+            })
+            .collect(),
+    ))
+}
+
+/// The day a part went on the car: its own install date, else the date of the
+/// service that installed it, looked up in `service_days`.
+pub(crate) fn installed_on(
+    p: &part::Model,
+    service_days: &HashMap<i32, NaiveDate>,
+) -> Option<NaiveDate> {
+    p.installed_date.or_else(|| {
+        p.installed_service_id
+            .and_then(|id| service_days.get(&id).copied())
+    })
+}
+
+// Gives the day the part's status records, which orders its group. A part
+// that records no such day falls back to its install day, then its purchase
+// day, so an undated replacement still sorts near its era.
+pub(crate) fn status_day(p: &part::Model, installed_on: Option<NaiveDate>) -> Option<NaiveDate> {
+    let own = match p.status {
+        PartStatus::Purchased => p.purchase_date,
+        PartStatus::Installed => installed_on,
+        PartStatus::Replaced => p.replaced_date,
+        PartStatus::Returned => p.returned_on,
+    };
+    own.or(installed_on).or(p.purchase_date)
+}
+
+// Reads the date of each service that installed a part with no install date
+// of its own, keyed by service id, in one query made only when such a part
+// exists.
+pub(crate) async fn installing_service_days<'a>(
+    db: &impl ConnectionTrait,
+    parts: impl Iterator<Item = &'a part::Model>,
+) -> DomainResult<HashMap<i32, NaiveDate>> {
+    let ids: Vec<i32> = parts
+        .filter(|p| p.installed_date.is_none())
+        .filter_map(|p| p.installed_service_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(service_record::Entity::find()
+        .filter(service_record::Column::Id.is_in(ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|s| (s.id, s.service_date))
+        .collect())
+}
+
+// The vehicle's filtered parts, newest first, each with its warranty as of
+// `today`.
+async fn judged_parts(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    filter: PartFilter,
+    today: NaiveDate,
+) -> DomainResult<Vec<(part::Model, Option<WarrantyBounds>)>> {
     let vehicle = super::vehicle::require(db, vehicle_id).await?;
     super::validate_limit(filter.limit)?;
     let mut query = part::Entity::find().filter(part::Column::VehicleId.eq(vehicle_id));
 
     if let Some(status) = filter.status {
         query = query.filter(part::Column::Status.eq(status));
+    }
+    if let Some(service_id) = filter.installed_service_id {
+        query = query.filter(part::Column::InstalledServiceId.eq(service_id));
+    }
+    if let Some(order_ref) = &filter.order_ref {
+        let Some(condition) = order_ref_condition([Some(order_ref.as_str())]) else {
+            return Ok(Vec::new());
+        };
+        query = query.filter(condition);
     }
 
     // Stamps hold whole seconds, so the id orders parts recorded together.
@@ -505,13 +661,7 @@ pub async fn list_on(
         judged.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     }
 
-    let (parts, warranties): (Vec<_>, Vec<_>) = judged.into_iter().unzip();
-    Ok(views(db, parts)
-        .await?
-        .into_iter()
-        .zip(warranties)
-        .map(|(view, warranty)| ListedPart { view, warranty })
-        .collect())
+    Ok(judged)
 }
 
 /// Each part with its kit contents, in the order given, from one query.

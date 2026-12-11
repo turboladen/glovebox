@@ -16,6 +16,11 @@ everything NHTSA decoded from the VIN (plant, doors, airbags, displacement and t
 call it only when a question needs such a detail; an empty list means the car has no stored decode,
 and `decode_vin` fetches one. `list_services`, `list_parts` and
 `list_incidents` list records, and `get_service` and `get_incident` read one in full.
+`list_parts` answers one short row per part (`id`, `name`, `part_number`, `status`, `status_on`,
+`order_ref`, and `warranty` when the part has a bound; a key with no value is left out) and takes
+`status`, `order_ref` and `installed_service_id` filters. Pass `detail: "full"` only when you need
+the notes, links or a kit's `contents`. To find one part, call `search_records` with its name,
+number, seller or order number instead of listing every part of the car.
 Each list is newest first (services by service date, incidents by when they happened, parts by
 when they were recorded) and takes `limit` (at least 1), so ask for what the question needs: "the last three
 services" is `limit: 3`. An incident dated only to the day sorts as the end of that day. `list_services` also narrows by `from` and `to`, by `shop_id` and by
@@ -23,9 +28,10 @@ services" is `limit: 3`. An incident dated only to the day sorts as the end of t
 `category` and `resolved`.
 When a part fails or Steve asks what a warranty still covers, call `list_parts` with
 `under_warranty: true`. It lists the purchased and installed parts whose warranty is in force. A
-part's `warranty` in any `list_parts` reply gives `in_force`, `days_left` and `miles_left`; a
-warranty with both a date and a mileage ends at whichever comes first, so report `in_force` and
-never the more generous bound.
+part's `warranty` in any `list_parts` reply, short row or full, gives `in_force`, `days_left` and
+`miles_left`; a warranty with both a date and a mileage ends at whichever comes first, so report
+`in_force` and never the more generous bound. For a claim, where the seller, the purchase date,
+the cost and the notes are needed, pass `detail: "full"` with the same filter.
 `search_records` searches everything (the `todo` scope covers jobs, appointments and to-dos, and
 `shops` covers shops), and `cost_summary` reports what the car has cost. For
 "what did I spend this year", pass `from` and `to` (inclusive dates); the reply then counts only
