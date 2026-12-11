@@ -206,7 +206,7 @@ pub struct InlinePartInput {
     pub name: String,
     /// Manufacturer/brand, e.g. "Sachs".
     pub manufacturer: Option<String>,
-    /// Manufacturer part number.
+    /// Manufacturer part number. It holds the number only: a seller's SKU or a size belongs in the notes.
     pub part_number: Option<String>,
     /// Where it was bought, e.g. "FCP Euro".
     pub seller: Option<String>,

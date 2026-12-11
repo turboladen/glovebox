@@ -313,7 +313,11 @@ impl GloveboxMcp {
                        chosen option and a supplier other than `shop`. For a part that is already \
                        recorded, use `link_part_to_need` so it is not entered twice. A mistaken \
                        order is corrected with `correct_part`, `link_part_to_need` or \
-                       `return_part`. Next, `mark_need_received` when it arrives."
+                       `return_part`. When another part is already recorded under the same \
+                       `order_ref`, the reply has `same_order_parts`, which lists parts already \
+                       recorded from the same order, on this car or another; it is not an error, \
+                       so ask Steve whether the new part is one of them. Next, \
+                       `mark_need_received` when it arrives."
     )]
     async fn mark_need_ordered(
         &self,

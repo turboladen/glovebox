@@ -18,7 +18,8 @@ need has a decision, every decision has a reason, and every part ordered has arr
    decided before and ask whether it still holds.
 4. Record every option you consider with `add_need_option`, the ones that do not fit as well as the
    ones that do. Always fill `manufacturer` and `part_number` when you know them, because Steve
-   reads an option by those. Give each a `fitment` verdict (`confirmed`, `unconfirmed` or
+   reads an option by those. `part_number` holds the number only: a seller's SKU or a size goes
+   in `fitment_note` or the option's other text fields. Give each a `fitment` verdict (`confirmed`, `unconfirmed` or
    `does_not_fit`) and put the evidence in `fitment_note`, for example "340 x 30 mm, Performance
    Pack, checked against sales code AU16X2". Use `unconfirmed` until you have evidence. A part that
    does not fit this car cannot be chosen.
@@ -38,7 +39,9 @@ need has a decision, every decision has a reason, and every part ordered has arr
    already recorded, for example one bought before you started planning, call `link_part_to_need`
    with its id instead of entering it again, and ask Steve once whether it has arrived so you can
    pass `received_on`. A part that is already installed or replaced takes no `received_on` there;
-   correct a stored date with `correct_part`.
+   correct a stored date with `correct_part`. When the reply has `same_order_parts`, other parts
+   are already recorded under that order number: it is not an error, so ask Steve whether the
+   part he just ordered is one of them.
 9. When a part arrives, call `mark_need_received`; skip it for a part you linked with `received_on`
    in step 8, which is already received. This is the moment a wrong part is caught, so ask
    him to check the part number and fit against the option before ticking it off. When it is wrong,

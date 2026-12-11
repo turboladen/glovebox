@@ -14,7 +14,8 @@ left out.
    long history has more parts than a reply holds.
 4. When one order holds parts for more than one car, ask Steve which car each part is on before
    you record it. An order number alone does not say, and a part on the wrong car is a record
-   that someone has to find and move.
+   that someone has to find and move. When a reply carries `same_order_parts`, the order number is
+   already on other parts, possibly on another car: ask Steve whether the new part is one of them.
 5. A service an insurer paid has an accident behind it. Log the accident with `log_incident`
    (category `accident`), put the claim details Steve gives you on it with `update_incident`, and
    name it in the service's `resolved_incident_ids`, so the claim and the repair read as one

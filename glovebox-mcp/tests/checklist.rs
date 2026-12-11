@@ -1904,3 +1904,44 @@ async fn mark_need_ordered_records_a_kits_contents() {
     assert_eq!(ordered["part"]["part_number"], "06K115562LM");
     assert_eq!(ordered["part"]["contents"][0]["part_number"], "HU 7020 z");
 }
+
+#[tokio::test]
+async fn mark_need_ordered_lists_the_parts_on_the_same_order() {
+    let t = connect().await;
+    let v = add_vehicle(&t, "GTI").await;
+    let job = plan_job(&t, v, "Rear brakes", None).await;
+    let rotors = add_need(&t, v, job, "Rear rotors").await;
+    let option = add_option(&t, v, rotors, json!({ "description": "310 mm rotor" })).await;
+    t.call(
+        "update_need",
+        json!({
+            "vehicle_id": v, "need_id": rotors, "supplied_by": "self",
+            "chosen_option_id": option, "decision_reason": "Matches the brakes"
+        }),
+    )
+    .await;
+
+    let first = t
+        .call(
+            "mark_need_ordered",
+            json!({ "vehicle_id": v, "need_id": rotors, "order_ref": "ORD-61" }),
+        )
+        .await;
+    assert!(first.get("same_order_parts").is_none(), "got: {first}");
+    t.call(
+        "return_part",
+        json!({ "vehicle_id": v, "need_id": rotors, "reason": "Wrong size" }),
+    )
+    .await;
+    let again = t
+        .call(
+            "mark_need_ordered",
+            json!({ "vehicle_id": v, "need_id": rotors, "order_ref": "ORD-61" }),
+        )
+        .await;
+    let listed = again["same_order_parts"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "got: {again}");
+    assert_eq!(listed[0]["part_id"], first["part"]["id"]);
+    assert_eq!(listed[0]["status"], "returned");
+    assert!(again["part"].get("same_order_parts").is_none());
+}

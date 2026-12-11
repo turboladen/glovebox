@@ -345,7 +345,8 @@ and commits nothing. Re-recording an existing `invoice_ref` for the vehicle retu
 record with `already_recorded: true` and a `message` and writes nothing (both keys appear only
 on that path). That check is per vehicle: a new record whose `invoice_ref` a service of
 another vehicle holds is written, and its reply lists that service in `invoice_on_other_vehicles`
-(absent otherwise), as does a `correct_service` reply when the call sets an `invoice_ref`. `list_vehicles` carries each car's VIN and plate, and the prompt's opening
+(absent otherwise), as does a `correct_service` reply when the call sets an `invoice_ref`. A part write that stores an `order_ref` other parts hold, on any vehicle and compared without ASCII case or surrounding spaces, tabs and line breaks, lists them in `same_order_parts` (`part::SameOrderPart`; `record_part`, `correct_part` when it sets the reference, `mark_need_ordered` and the inline parts of `record_service`, which leave out the parts the call created): it is not an error and the client asks the owner whether the new part is one of them
+(`docs/adr/0038-a-document-is-matched-to-its-car.md`). `list_vehicles` carries each car's VIN and plate, and the prompt's opening
 step and the `filing_an_invoice` guide tell the client to match a document to a car by them
 (`docs/adr/0038-a-document-is-matched-to-its-car.md`). Completing planned work happens by naming
 `work_item_ids` in `record_service`, or in `correct_service` for a service already recorded.
@@ -484,7 +485,10 @@ edits them by item (`add_contents` appends, `remove_contents` names ids; an id n
 `NotFound` and writes nothing). Every reply that returns a part returns a `part::PartView`, the
 part with its contents (`part::views` loads them for many parts in one query), and the job and
 appointment pages list a kit's items in the need's row.
-`docs/adr/0014-a-kit-lists-its-contents.md` records why.
+`docs/adr/0014-a-kit-lists-its-contents.md` records why. `part::record` and `part::correct` return a
+`part::WrittenPart`, a `PartView` plus `same_order_parts`; the key never sits on `PartView`, which
+other replies flatten. A part's `part_number` holds the number only, and the field docs send a
+seller's SKU or a size to the notes.
 A warranty ends at whichever bound comes first (`warranty::read` judges an expiry date and an
 expiry odometer reading against `today` and `reminders::estimate_mileage`; the date and the
 reading themselves are still inside it). `list_parts` goes through `part::list_on`, which takes

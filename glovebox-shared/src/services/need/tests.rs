@@ -2453,3 +2453,35 @@ async fn racing_choices_on_one_need_all_succeed() {
     .await;
     assert!(results.iter().all(Result::is_ok), "{results:?}");
 }
+
+#[tokio::test]
+async fn mark_ordered_lists_the_parts_already_on_its_order() {
+    let db = test_db().await;
+    let (vehicle_id, job_id) = seed_job(&db).await;
+    let earlier = crate::services::part::record(
+        &db,
+        vehicle_id,
+        crate::inputs::part::NewPart {
+            name: "Front rotors".into(),
+            order_ref: Some("ORD-4".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (n, _) = chosen_need(&db, vehicle_id, job_id, "Rear rotors", None, Some(9_000)).await;
+
+    let bought = mark_ordered(
+        &db,
+        vehicle_id,
+        n.id,
+        OrderDetails {
+            order_ref: Some(" ord-4".into()),
+            ..OrderDetails::default()
+        },
+    )
+    .await
+    .unwrap();
+    let ids: Vec<i32> = bought.same_order_parts.iter().map(|p| p.part_id).collect();
+    assert_eq!(ids, [earlier.view.part.id]);
+}

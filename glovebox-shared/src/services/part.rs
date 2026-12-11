@@ -8,7 +8,7 @@ use crate::{
     entities::{
         job_need,
         part::{self, PartStatus, Supplier},
-        part_content, service_record,
+        part_content, service_record, vehicle,
     },
     error::{DomainError, DomainResult},
     inputs::{
@@ -561,30 +561,139 @@ pub(crate) async fn contents_by_part(
     Ok(out)
 }
 
+/// A part another write found on the same order, on any vehicle.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct SameOrderPart {
+    pub part_id: i32,
+    pub vehicle_id: i32,
+    pub vehicle_name: String,
+    pub name: String,
+    pub part_number: Option<String>,
+    pub status: PartStatus,
+}
+
+/// A part a write stored, with its kit contents and the other parts that
+/// carry its order reference.
+#[derive(Debug, Serialize)]
+pub struct WrittenPart {
+    #[serde(flatten)]
+    pub view: PartView,
+    /// The parts already recorded under the same `order_ref`, as the owner
+    /// may be recording one of them again. Left out of the JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub same_order_parts: Vec<SameOrderPart>,
+}
+
+// The characters an order reference is stripped of at both ends before it is
+// compared: a space, a tab, a line feed and a carriage return. The SQL below
+// strips the same set, because SQLite's `trim` takes spaces only by default
+// and Rust's `trim` takes every Unicode whitespace character.
+const ORDER_REF_PADDING: [char; 4] = [' ', '\t', '\n', '\r'];
+
+// The one statement of how order references compare: ASCII case and
+// surrounding spaces, tabs and line breaks do not count, and a blank or
+// missing reference matches nothing. The condition holds a part whose stored
+// reference equals any of `order_refs`, or is `None` when none of them is
+// worth matching. SQLite's `lower` changes ASCII letters only, as
+// `to_ascii_lowercase` does.
+fn order_ref_condition<'a>(
+    order_refs: impl IntoIterator<Item = Option<&'a str>>,
+) -> Option<sea_query::SimpleExpr> {
+    let mut keys: Vec<String> = order_refs
+        .into_iter()
+        .flatten()
+        .map(|key| key.trim_matches(ORDER_REF_PADDING))
+        .filter(|key| !key.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    if keys.is_empty() {
+        return None;
+    }
+    let marks = vec!["?"; keys.len()].join(", ");
+    Some(Expr::cust_with_values(
+        format!("lower(trim(\"parts\".\"order_ref\", char(32, 9, 10, 13))) IN ({marks})"),
+        keys,
+    ))
+}
+
+/// The parts of any vehicle, except those in `leave_out`, whose `order_ref`
+/// equals one of `order_refs` ignoring ASCII case and surrounding spaces,
+/// tabs and line breaks,
+/// ordered by id, from one query. Blank and missing references match nothing,
+/// and a call with none left runs no query.
+pub(crate) async fn on_same_orders<'a>(
+    db: &impl ConnectionTrait,
+    order_refs: impl IntoIterator<Item = Option<&'a str>>,
+    leave_out: &[i32],
+) -> DomainResult<Vec<SameOrderPart>> {
+    let Some(condition) = order_ref_condition(order_refs) else {
+        return Ok(Vec::new());
+    };
+    Ok(part::Entity::find()
+        .find_also_related(vehicle::Entity)
+        .filter(condition)
+        .filter(part::Column::Id.is_not_in(leave_out.iter().copied()))
+        .order_by_asc(part::Column::Id)
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|(p, owner)| {
+            owner.map(|owner| SameOrderPart {
+                part_id: p.id,
+                vehicle_id: owner.id,
+                vehicle_name: owner.name,
+                name: p.name,
+                part_number: p.part_number,
+                status: p.status,
+            })
+        })
+        .collect())
+}
+
 /// Records a part as [`create`] does and returns it with its kit contents.
+/// `same_order_parts` lists the other parts that carry its `order_ref`.
 pub async fn record<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     input: NewPart,
-) -> DomainResult<PartView> {
+) -> DomainResult<WrittenPart> {
     let txn = super::begin_write(db).await?;
     let (part, contents) = insert_part(&txn, vehicle_id, input).await?;
+    // Read before the commit: a call that fails after it is sent again, and
+    // the repeat would find the first copy as the part on the same order.
+    let same_order_parts = on_same_orders(&txn, [part.order_ref.as_deref()], &[part.id]).await?;
     txn.commit().await?;
-    Ok(PartView { part, contents })
+    Ok(WrittenPart {
+        view: PartView { part, contents },
+        same_order_parts,
+    })
 }
 
 /// Corrects a part as [`update`] does and returns it with its kit contents.
+/// A call that sets `order_ref` to a value fills `same_order_parts` with the
+/// other parts that carry it.
 pub async fn correct<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     id: i32,
     input: UpdatePart,
-) -> DomainResult<PartView> {
+) -> DomainResult<WrittenPart> {
+    let sets_order_ref = input.order_ref.as_ref().is_some_and(Option::is_some);
     let txn = super::begin_write(db).await?;
     let part = apply_update(&txn, vehicle_id, id, input).await?;
+    let same_order_parts = if sets_order_ref {
+        on_same_orders(&txn, [part.order_ref.as_deref()], &[id]).await?
+    } else {
+        Vec::new()
+    };
     let out = view(&txn, part).await?;
     txn.commit().await?;
-    Ok(out)
+    Ok(WrittenPart {
+        view: out,
+        same_order_parts,
+    })
 }
 
 // The messages count items from 1, as the owner would, and name no argument
@@ -698,7 +807,10 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
     vehicle_id: i32,
     input: NewPart,
 ) -> DomainResult<part::Model> {
-    Ok(record(db, vehicle_id, input).await?.part)
+    let txn = super::begin_write(db).await?;
+    let (part, _) = insert_part(&txn, vehicle_id, input).await?;
+    txn.commit().await?;
+    Ok(part)
 }
 
 // The tag's two columns are written only here, so they always hold a pair

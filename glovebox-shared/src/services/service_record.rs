@@ -129,6 +129,13 @@ pub struct ServiceRecordWithLinks {
     /// other path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invoice_on_other_vehicles: Vec<InvoiceOnOtherVehicle>,
+    /// Parts already recorded under the `order_ref` of a part this call
+    /// created, on any vehicle and leaving out the parts the call created, so
+    /// the caller can ask whether one is the same part. Filled only by
+    /// `create` when it writes a new record; empty (and omitted from JSON) on
+    /// every other path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same_order_parts: Vec<part_svc::SameOrderPart>,
     /// Needs on the jobs this service completed whose part is linked but
     /// neither installed nor replaced, so the caller can ask whether each was
     /// fitted. Filled only
@@ -470,6 +477,7 @@ impl ServiceRecordWithLinks {
             message: None,
             possible_duplicates: Vec::new(),
             invoice_on_other_vehicles: Vec::new(),
+            same_order_parts: Vec::new(),
             unfitted_needs: Vec::new(),
             reopened_appointment_ids: Vec::new(),
             unassigned_job_ids: Vec::new(),
@@ -870,13 +878,14 @@ async fn install_parts(
     record: &service_record::Model,
     existing_ids: Vec<i32>,
     new_parts: Vec<NewPart>,
-) -> DomainResult<()> {
+) -> DomainResult<Vec<crate::entities::part::Model>> {
     // A record with no odometer reading leaves each part's own reading.
     let odometer = record.mileage.map(Some);
     for part_id in existing_ids {
         part_svc::install(txn, vehicle_id, part_id, record, odometer).await?;
     }
 
+    let mut made = Vec::with_capacity(new_parts.len());
     for (n, mut new_part) in (1..).zip(new_parts) {
         // A kit item's error names its part, because an invoice can list
         // several kits and each counts its items from 1.
@@ -896,8 +905,19 @@ async fn install_parts(
         if let Some(need_id) = need_id {
             need::link_part(txn, vehicle_id, need_id, created.id, None).await?;
         }
+        made.push(created);
     }
-    Ok(())
+    Ok(made)
+}
+
+/// The parts of any vehicle that share an `order_ref` with one of `made`,
+/// leaving out every part in `made`, in id order.
+async fn same_order_as(
+    db: &impl ConnectionTrait,
+    made: &[crate::entities::part::Model],
+) -> DomainResult<Vec<part_svc::SameOrderPart>> {
+    let ids: Vec<i32> = made.iter().map(|p| p.id).collect();
+    part_svc::on_same_orders(db, made.iter().map(|p| p.order_ref.as_deref()), &ids).await
 }
 
 /// Other records on the vehicle dated the same day as `record`.
@@ -1041,7 +1061,7 @@ async fn link_new_record(
     vehicle_id: i32,
     record: &service_record::Model,
     links: NewRecordLinks,
-) -> DomainResult<()> {
+) -> DomainResult<Vec<crate::entities::part::Model>> {
     // Every link step below runs on `txn`, so a failure in any of them rolls
     // back the record and everything written before it.
     schedule::insert_service_links(txn, record.id, &links.schedule_item_ids, LinkMode::Add).await?;
@@ -1069,7 +1089,7 @@ async fn link_new_record(
     recall_ids.extend(recall::recall_ids_among(txn, &from_work).await?);
     recall::link_service(txn, vehicle_id, &recall_ids, record.id).await?;
 
-    install_parts(txn, vehicle_id, record, links.part_ids, links.parts).await?;
+    let made = install_parts(txn, vehicle_id, record, links.part_ids, links.parts).await?;
 
     insert_line_items(txn, record.id, links.line_items).await?;
 
@@ -1080,7 +1100,7 @@ async fn link_new_record(
     if let Some(miles) = record.mileage {
         insert_auto_mileage_log(txn, vehicle_id, record, miles).await?;
     }
-    Ok(())
+    Ok(made)
 }
 
 /// Creates a service record with its line items, installed parts, schedule
@@ -1164,7 +1184,7 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         line_items: input.line_items.unwrap_or_default(),
         wear_readings: input.wear_readings.unwrap_or_default(),
     };
-    link_new_record(&txn, vehicle_id, &record, links).await?;
+    let made = link_new_record(&txn, vehicle_id, &record, links).await?;
 
     let mut created = load_service_links(&txn, record).await?;
     created.unfitted_needs = unfitted_needs(&txn, &created.completed_work_items).await?;
@@ -1178,6 +1198,9 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         created.invoice_on_other_vehicles =
             same_invoice_elsewhere(&txn, vehicle_id, invoice_ref).await?;
     }
+
+    // Read before the commit, for the same reason.
+    created.same_order_parts = same_order_as(&txn, &made).await?;
 
     txn.commit().await?;
 

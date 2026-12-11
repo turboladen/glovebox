@@ -21,7 +21,7 @@ pub struct RecordPartInput {
     pub name: String,
     /// Manufacturer/brand, e.g. "Sachs".
     pub manufacturer: Option<String>,
-    /// Manufacturer part number.
+    /// Manufacturer part number. It holds the number only: a seller's SKU or a size belongs in the notes.
     pub part_number: Option<String>,
     /// Where it was bought, e.g. "FCP Euro".
     pub seller: Option<String>,
@@ -148,7 +148,7 @@ pub struct CorrectPartInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<String>")]
     pub manufacturer: Option<Option<String>>,
-    /// Manufacturer part number.
+    /// Manufacturer part number. It holds the number only: a seller's SKU or a size belongs in the notes.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
     #[serde(default, deserialize_with = "nullable")]

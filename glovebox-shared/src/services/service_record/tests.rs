@@ -5614,3 +5614,95 @@ async fn list_filtered_refuses_a_limit_of_zero() {
     let err = list_filtered(&db, v, filter).await.err().unwrap();
     assert_eq!(err.to_string(), "limit: must be at least 1");
 }
+
+#[tokio::test]
+async fn inline_parts_list_the_parts_already_on_their_order_and_not_each_other() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let earlier = seed_part(&db, v, "Rotor").await;
+    part_svc::update(
+        &db,
+        v,
+        earlier,
+        crate::inputs::part::UpdatePart {
+            order_ref: Some(Some("ORD-9".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let inline = |name: &str, order_ref: &str| NewPart {
+        name: name.into(),
+        order_ref: Some(order_ref.into()),
+        ..Default::default()
+    };
+    let svc = create(
+        &db,
+        v,
+        NewServiceRecord {
+            service_date: date("2024-06-01"),
+            parts: Some(vec![inline("Pads", "ord-9"), inline("Sensor", "ORD-9 ")]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let ids: Vec<i32> = svc.same_order_parts.iter().map(|p| p.part_id).collect();
+    assert_eq!(ids, [earlier]);
+
+    let alone = create(
+        &db,
+        v,
+        NewServiceRecord {
+            service_date: date("2024-07-01"),
+            parts: Some(vec![inline("Wipers", "ORD-NEW")]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    crate::test_support::assert_empty(&alone.same_order_parts);
+}
+
+#[tokio::test]
+async fn two_inline_parts_on_an_order_list_another_cars_part_once() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let other = seed_vehicle(&db).await;
+    let elsewhere = seed_part(&db, other, "Rotor").await;
+    part_svc::update(
+        &db,
+        other,
+        elsewhere,
+        crate::inputs::part::UpdatePart {
+            order_ref: Some(Some("ORD-3".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let inline = |name: &str| NewPart {
+        name: name.into(),
+        order_ref: Some("ORD-3".into()),
+        ..Default::default()
+    };
+    let svc = create(
+        &db,
+        v,
+        NewServiceRecord {
+            service_date: date("2024-06-01"),
+            parts: Some(vec![inline("Pads"), inline("Sensor")]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let listed: Vec<(i32, i32)> = svc
+        .same_order_parts
+        .iter()
+        .map(|p| (p.part_id, p.vehicle_id))
+        .collect();
+    assert_eq!(listed, [(elsewhere, other)]);
+}

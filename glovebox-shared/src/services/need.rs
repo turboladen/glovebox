@@ -844,6 +844,10 @@ pub struct NeedPurchase {
     /// The linked part, with its kit contents.
     pub part: super::part::PartView,
     pub stage: Stage,
+    /// Parts already recorded under the order reference an order just stored.
+    /// Filled only by `mark_ordered`, and left out of the JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub same_order_parts: Vec<super::part::SameOrderPart>,
 }
 
 /// What returning a part leaves behind: the need (unlinked, possibly with its
@@ -905,9 +909,18 @@ async fn set_need_part(
     Ok(active.update(db).await?)
 }
 
-fn purchase(need: job_need::Model, part: super::part::PartView) -> NeedPurchase {
+fn purchase(
+    need: job_need::Model,
+    part: super::part::PartView,
+    same_order_parts: Vec<super::part::SameOrderPart>,
+) -> NeedPurchase {
     let stage = stage(&need, Some(&part.part));
-    NeedPurchase { need, part, stage }
+    NeedPurchase {
+        need,
+        part,
+        stage,
+        same_order_parts,
+    }
 }
 
 /// The price of buying `quantity` of the option for `need`: the option's
@@ -988,9 +1001,15 @@ pub async fn mark_ordered<C: ConnectionTrait + TransactionTrait>(
         },
     )
     .await?;
-    let need = set_need_part(&txn, need, Some(created.part.id), Some(Supplier::Owner)).await?;
+    let need = set_need_part(
+        &txn,
+        need,
+        Some(created.view.part.id),
+        Some(Supplier::Owner),
+    )
+    .await?;
     txn.commit().await?;
-    Ok(purchase(need, created))
+    Ok(purchase(need, created.view, created.same_order_parts))
 }
 
 /// Links a part that is already recorded to a need, optionally stamping the
@@ -1049,7 +1068,7 @@ pub async fn link_part<C: ConnectionTrait + TransactionTrait>(
     let need = set_need_part(&txn, need, Some(part_id), supplier).await?;
     let found = super::part::view(&txn, found).await?;
     txn.commit().await?;
-    Ok(purchase(need, found))
+    Ok(purchase(need, found, Vec::new()))
 }
 
 /// What [`set_part`] did: the need with its newly linked part, or the need
@@ -1176,7 +1195,7 @@ async fn set_received<C: ConnectionTrait + TransactionTrait>(
     active.updated_at = Set(super::now());
     let found = super::part::view(&txn, active.update(&txn).await?).await?;
     txn.commit().await?;
-    Ok(purchase(need, found))
+    Ok(purchase(need, found, Vec::new()))
 }
 
 /// Records the day a need's part arrived, today when `on` is `None`. A part

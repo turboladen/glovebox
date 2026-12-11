@@ -25,7 +25,9 @@ impl GloveboxMcp {
                        or `replaced`; a return is made with `return_part`. For a kit, list each \
                        item inside it in `contents` with the number on its own packaging, because \
                        the work sheet prints those for the owner to check against what they \
-                       gather."
+                       gather. If the reply has `same_order_parts`, it lists parts already \
+                       recorded from the same order, on this car or another; it is not an error, \
+                       so ask Steve whether the new part is one of them."
     )]
     async fn record_part(
         &self,
@@ -83,7 +85,11 @@ impl GloveboxMcp {
                        the order number and arrival date. For a kit, `add_contents` adds items \
                        after the ones it holds and `remove_contents` removes items by the `id` \
                        every part reply shows in `contents`; items not named stay. To remove a \
-                       part that should never have been recorded, use `delete_part`."
+                       part that should never have been recorded, use `delete_part`. When the \
+                       call sets `order_ref` to an order other parts carry, the reply has \
+                       `same_order_parts`, which lists parts already recorded from the same \
+                       order, on this car or another; it is not an error, so ask Steve whether \
+                       the new part is one of them."
     )]
     async fn correct_part(
         &self,

@@ -296,7 +296,7 @@ pub struct AddNeedOptionInput {
     /// Brand. Always fill it when known: the owner reads an option by
     /// manufacturer and part number.
     pub manufacturer: Option<String>,
-    /// Manufacturer part number. Always fill it when known.
+    /// Manufacturer part number. Always fill it when known. It holds the number only: a seller's SKU or a size belongs in the notes.
     pub part_number: Option<String>,
     /// Where it can be bought, e.g. "FCP Euro".
     pub seller: Option<String>,
@@ -350,7 +350,7 @@ pub struct UpdateNeedOptionInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<String>")]
     pub manufacturer: Option<Option<String>>,
-    /// Manufacturer part number.
+    /// Manufacturer part number. It holds the number only: a seller's SKU or a size belongs in the notes.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
     #[serde(default, deserialize_with = "nullable")]

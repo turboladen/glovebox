@@ -109,7 +109,7 @@ pub struct PartContentInput {
     pub name: String,
     /// Manufacturer/brand, e.g. "Mann".
     pub manufacturer: Option<String>,
-    /// The number printed on the item's own box or label, e.g. "HU 7020 z".
+    /// The number printed on the item's own box or label, e.g. "HU 7020 z". It holds the number only: a seller's SKU or a size belongs in the notes.
     pub part_number: Option<String>,
     /// How many of it one kit holds, whatever the need's quantity. Defaults
     /// to 1.
