@@ -157,6 +157,7 @@ pub async fn read_with_every_follow_up() -> ServiceRecordWithLinks {
             payer_note: None,
             schedule_item_ids: None,
             part_ids: None,
+            fitted_parts_basis: None,
             line_items: None,
             invoice_ref: Some("INV-1".into()),
             end_date: None,

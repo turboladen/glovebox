@@ -116,6 +116,8 @@ fn part_model(status: PartStatus, received_on: Option<&str>) -> part::Model {
         warranty_expires_miles: None,
         supplied_by: Supplier::Owner,
         received: received_on.is_some(),
+        install_basis: None,
+        install_verified_on: None,
         received_on: received_on.map(date),
         returned_on: None,
         return_reason: None,

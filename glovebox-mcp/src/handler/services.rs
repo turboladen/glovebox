@@ -67,13 +67,19 @@ impl GloveboxMcp {
                        otherwise): either record may be the one on the wrong car, so check the \
                        VIN or plate on the paperwork against `list_vehicles` for both, and when \
                        one is on a car the paperwork does not match, tell the owner and follow \
-                       the wrong-car steps in `guide` with `topic: \"fixing_mistakes\"`. When a \
-                       part listed in `parts` carries an `order_ref` that other parts already \
-                       carry, the result lists them in `same_order_parts` (the key is absent \
-                       otherwise); it is not an error, so ask Steve whether the new part is one \
-                       of them. If the work completes to-do items from `list_planned_work`, pass \
-                       their ids in `work_item_ids`; each is marked done and its schedule item's \
-                       reminder clears. If the work satisfies due/overdue schedule items from \
+                       the wrong-car steps in `guide` with `topic: \"fixing_mistakes\"`. When the \
+                       invoice backs the fitted parts, `fitted_parts_basis` (for every id in \
+                       `part_ids`) and an inline part's `install_basis` take `invoice_lists_part` \
+                       (the invoice names the part) or `invoice_mentions_customer_parts` (the \
+                       invoice says the shop fitted the customer's parts and names none); \
+                       `owner_verified` is refused there, and a basis left out stays unset, \
+                       because no tool chooses it for the owner. When a part listed in `parts` \
+                       carries an `order_ref` that other parts already carry, the result lists \
+                       them in `same_order_parts` (the key is absent otherwise); it is not an \
+                       error, so ask Steve whether the new part is one of them. If the work \
+                       completes to-do items from `list_planned_work`, pass their ids in \
+                       `work_item_ids`; each is marked done and its schedule item's reminder \
+                       clears. If the work satisfies due/overdue schedule items from \
                        `whats_coming`, pass the ids of every item it satisfies, not only the one \
                        the owner mentioned, in `schedule_item_ids` so the reminders clear; for \
                        records that already exist, reconcile with `link_service_to_maintenance`. \
@@ -192,7 +198,10 @@ impl GloveboxMcp {
                        (`appointment_id`). Before the first correction or deletion of a \
                        conversation, read `guide` with `topic: \"fixing_mistakes\"`. Send only \
                        the fields to change; null clears a field, and a field left out is \
-                       untouched. `line_items`, `schedule_item_ids`, `part_ids`, \
+                       untouched. `fitted_parts_basis` says how the invoice backs each part this \
+                       call adds through `part_ids` (`invoice_lists_part` or \
+                       `invoice_mentions_customer_parts`, never `owner_verified`); leave it out \
+                       when nobody has said. `line_items`, `schedule_item_ids`, `part_ids`, \
                        `recall_finding_ids`, `resolved_incident_ids` and `work_item_ids` REPLACE \
                        the existing lists with exactly what is sent. `owner_paid_cents` states or \
                        changes the owner's share of the total, and null clears it, which returns \

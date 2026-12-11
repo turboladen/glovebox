@@ -2,10 +2,11 @@
 
 use glovebox_shared::{
     dates,
-    entities::part::{PartStatus, Supplier},
+    entities::part::{InstallBasis, PartStatus, Supplier},
     error::DomainResult,
     inputs::part::{
-        Arrival, Fitting, Install, InstallPatch, NewFitting, NewPart, ReplacePatch, UpdatePart,
+        Arrival, Fitting, HowKnown, Install, InstallPatch, NewFitting, NewPart, ReplacePatch,
+        UpdatePart,
     },
     services::detail::Detail,
 };
@@ -48,6 +49,17 @@ pub struct RecordPartInput {
     pub installed_odometer: Option<i32>,
     /// Link to the service record that installed it.
     pub installed_service_id: Option<i32>,
+    /// For a part recorded as `installed` or `replaced`: how the owner knows it
+    /// is on the car. `invoice_lists_part` (the invoice names this part),
+    /// `invoice_mentions_customer_parts` (the invoice says the shop fitted the
+    /// customer's parts and names none) or `owner_verified` (the owner looked at
+    /// the car and the part is on it). Leave it out when nobody has said; a
+    /// purchased part takes none.
+    pub install_basis: Option<InstallBasis>,
+    /// The day the owner looked at the car, `YYYY-MM-DD`; only with a basis of
+    /// `owner_verified`, and never after today. Leave it out when the day is
+    /// not known.
+    pub install_verified_on: Option<String>,
     /// Product/listing URL for the part.
     pub retailer_url: Option<String>,
     /// Free-form notes. Printed on the appointment's work sheet for the shop, so keep it to what the shop may read.
@@ -86,6 +98,13 @@ impl RecordPartInput {
                         service_id: self.installed_service_id,
                         date: dates::parse_optional_date("installed_date", self.installed_date)?,
                         odometer: self.installed_odometer,
+                        how_known: HowKnown::from_fields(
+                            self.install_basis,
+                            dates::parse_optional_date(
+                                "install_verified_on",
+                                self.install_verified_on,
+                            )?,
+                        )?,
                     },
                 )?,
                 notes: self.notes,
@@ -98,6 +117,7 @@ impl RecordPartInput {
                 supplied_by: self.supplied_by,
                 order_ref: self.order_ref,
                 need_id: None,
+                install_basis: None,
                 contents: kit_contents(self.contents),
                 wears_as: self.wears_as.map(WearTagInput::into_domain).transpose()?,
             },
@@ -131,6 +151,9 @@ pub struct ListPartsInput {
     /// Capital letters and surrounding spaces, tabs and line breaks do not
     /// matter.
     pub order_ref: Option<String>,
+    /// Only the parts recorded with this install basis: `invoice_lists_part`,
+    /// `invoice_mentions_customer_parts` or `owner_verified`.
+    pub install_basis: Option<InstallBasis>,
     /// `short` (the default) answers one small row per part: `id`, `name`,
     /// `part_number`, `status`, `status_on`, `order_ref` and `warranty`, each
     /// left out when the part has no value. `full` answers every field of
@@ -223,6 +246,23 @@ pub struct CorrectPartInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<i32>")]
     pub installed_service_id: Option<Option<i32>>,
+    /// How the owner knows the part is on the car: `invoice_lists_part`,
+    /// `invoice_mentions_customer_parts` or `owner_verified`. Only an installed
+    /// or replaced part takes one, and a part that comes off the car loses it.
+    /// Clearing it clears `install_verified_on`.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<InstallBasis>")]
+    pub install_basis: Option<Option<InstallBasis>>,
+    /// The day the owner looked at the car, `YYYY-MM-DD`; only with a basis of
+    /// `owner_verified`, and never after today. `owner_verified` with no day
+    /// stores no day.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<String>")]
+    pub install_verified_on: Option<Option<String>>,
     /// Date it was replaced, `YYYY-MM-DD`.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
@@ -303,6 +343,11 @@ impl CorrectPartInput {
                         service_id: self.installed_service_id,
                         date: dates::parse_date_change("installed_date", self.installed_date)?,
                         odometer: self.installed_odometer,
+                        basis: self.install_basis,
+                        verified_on: dates::parse_date_change(
+                            "install_verified_on",
+                            self.install_verified_on,
+                        )?,
                     },
                     ReplacePatch {
                         date: dates::parse_date_change("replaced_date", self.replaced_date)?,

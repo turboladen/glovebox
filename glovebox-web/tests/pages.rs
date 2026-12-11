@@ -4006,6 +4006,7 @@ async fn parts_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
             service_id: Some(service),
             date: Some(date("2024-01-01")),
             odometer: Some(30_000),
+            ..Install::default()
         }),
         contents: vec![NewPartContent {
             name: "Front rotor".into(),
@@ -4023,6 +4024,7 @@ async fn parts_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
             service_id: None,
             date: Some(date("2020-05-01")),
             odometer: Some(10_000),
+            ..Install::default()
         }),
         ..Default::default()
     })
@@ -4159,6 +4161,7 @@ async fn a_part_installed_at_a_service_shows_the_services_day() {
             service_id: Some(service),
             date: None,
             odometer: None,
+            ..Install::default()
         }),
         ..Default::default()
     };
@@ -4845,4 +4848,62 @@ async fn a_shop_page_links_the_shop_before_it_and_the_shops_after_it() {
         !bare.contains("Before it") && !bare.contains("After it"),
         "{bare}"
     );
+}
+
+#[tokio::test]
+async fn a_fitted_part_prints_how_its_install_is_known_only_when_someone_said() {
+    use glovebox_shared::{
+        inputs::part::{HowKnown, Install, NewFitting, NewPart},
+        services::part,
+    };
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    let service = glovebox_shared::test_support::seed_service(&db, v).await;
+    let fitted = |name: &str, how_known| NewPart {
+        name: name.into(),
+        fitting: NewFitting::Installed(Install {
+            service_id: Some(service),
+            how_known,
+            ..Install::default()
+        }),
+        ..Default::default()
+    };
+    for (name, how_known) in [
+        ("Plain", HowKnown::NotRecorded),
+        ("Listed", HowKnown::InvoiceListsPart),
+        ("Customer", HowKnown::InvoiceMentionsCustomerParts),
+        ("Looked", HowKnown::OwnerVerified(Some(date("2026-11-10")))),
+        ("Looked no day", HowKnown::OwnerVerified(None)),
+    ] {
+        part::create(&db, v, fitted(name, how_known)).await.unwrap();
+    }
+
+    let (_, body) = page(app(db, "test"), get(&format!("/vehicles/{v}/parts"))).await;
+
+    let rows = section_rows(&body, "Installed");
+    let row = |name: &str| {
+        rows.iter()
+            .find(|r| r.starts_with(&format!("{name} Installed")))
+            .unwrap_or_else(|| panic!("{name}: {rows:?}"))
+            .clone()
+    };
+    assert_eq!(row("Plain"), "Plain Installed 2024-01-01");
+    assert!(
+        row("Listed").ends_with("The invoice lists this part."),
+        "{rows:?}"
+    );
+    assert!(
+        row("Customer")
+            .ends_with("The invoice says the shop fitted the customer&#39;s parts and names none."),
+        "{rows:?}"
+    );
+    assert!(
+        row("Looked").ends_with("The owner checked it on the car on 2026-11-10."),
+        "{rows:?}"
+    );
+    assert!(
+        row("Looked no day").ends_with("The owner checked it on the car."),
+        "{rows:?}"
+    );
+    assert_eq!(body.matches("The invoice lists this part.").count(), 1);
 }

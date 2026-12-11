@@ -79,6 +79,12 @@
      contents are needed.
    - When the invoice says the shop used the customer's parts without naming them, ask Steve
      which of the recorded parts went on before you send `part_ids`.
+     Send those ids with `fitted_parts_basis: "invoice_mentions_customer_parts"`, so the record says
+     how Steve knows each part is on the car. A part the invoice does name takes
+     `fitted_parts_basis: "invoice_lists_part"`, and an inline part in `parts` takes `install_basis` of
+     `invoice_lists_part` (or `invoice_mentions_customer_parts` when the invoice only says the
+     shop fitted the customer's parts). An invoice cannot verify a part: `owner_verified` is refused
+     here, and a basis you leave out stays unset, so never pick one Steve has not said.
    - A part in `parts` or recorded with `record_part` that carries an `order_ref` another part
      already has makes the reply list those parts in `same_order_parts`. That is not an error:
      ask Steve whether the new part is one of them, and when it is, correct or delete the

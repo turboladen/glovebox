@@ -40,6 +40,10 @@ pub struct NewServiceRecord {
     pub payer_note: Option<String>,
     pub schedule_item_ids: Option<Vec<i32>>,
     pub part_ids: Option<Vec<i32>>,
+    /// How the invoice backs the parts named in `part_ids`, each one that the
+    /// record does not install yet and that the owner has not checked. Needs
+    /// `part_ids`; never `owner_verified`.
+    pub fitted_parts_basis: Option<crate::entities::part::InstallBasis>,
     /// Parts created and installed by this record.
     pub parts: Option<Vec<NewPart>>,
     pub line_items: Option<Vec<NewLineItem>>,
@@ -89,6 +93,9 @@ pub struct UpdateServiceRecord {
     pub payer_note: Option<Option<String>>,
     pub schedule_item_ids: Option<Vec<i32>>,
     pub part_ids: Option<Vec<i32>>,
+    /// How the invoice backs each part this update adds through `part_ids`.
+    /// Needs `part_ids`; never `owner_verified`.
+    pub fitted_parts_basis: Option<crate::entities::part::InstallBasis>,
     pub line_items: Option<Vec<NewLineItem>>,
     /// Set, change or clear the invoice number. A blank value clears it.
     pub invoice_ref: Option<Option<String>>,

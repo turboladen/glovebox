@@ -28,9 +28,14 @@ impl GloveboxMcp {
                        or `replaced`; a return is made with `return_part`. For a kit, list each \
                        item inside it in `contents` with the number on its own packaging, because \
                        the work sheet prints those for the owner to check against what they \
-                       gather. If the reply has `same_order_parts`, it lists parts already \
-                       recorded from the same order, on this car or another; it is not an error, \
-                       so ask Steve whether the new part is one of them."
+                       gather. A part recorded as `installed` or `replaced` may say how the owner \
+                       knows it is on the car: `install_basis` is `invoice_lists_part`, \
+                       `invoice_mentions_customer_parts` or `owner_verified` (with \
+                       `install_verified_on`, the day the owner looked, when known). Leave it out \
+                       when nobody has said; never pick one for the owner. If the reply has \
+                       `same_order_parts`, it lists parts already recorded from the same order, \
+                       on this car or another; it is not an error, so ask Steve whether the new \
+                       part is one of them."
     )]
     async fn record_part(
         &self,
@@ -53,20 +58,23 @@ impl GloveboxMcp {
                        seller or order number; to list some, filter with `status` (`purchased`, \
                        `installed`, `replaced`, `returned`), `order_ref` (the order number, \
                        ignoring capitals and surrounding spaces, tabs and line breaks) or \
-                       `installed_service_id` (the parts one service installed). A part with a \
-                       warranty expiry date or expiry odometer reading also carries `warranty`: \
-                       `in_force` (true while none of its bounds has passed, because a warranty \
-                       ends at whichever comes first), `date_passed` and `days_left`, \
-                       `mileage_passed` and `miles_left` (each null when the part has no such \
-                       bound; the mileage is compared with the vehicle's estimated mileage today, \
-                       or for a sold car, an archived vehicle that records a sale, with the \
-                       highest of its sale reading, its newest logged reading and its purchase \
-                       mileage; `judged_at_miles` names the mileage used). `warranty` reads the \
-                       bounds alone, whatever the part's status. Pass `under_warranty: true` for \
-                       the parts a warranty claim could still cover, which are the purchased and \
-                       installed ones whose warranty is in force. `limit` keeps that many from \
-                       the top of the list, after the other filters, and must be at least 1. Use \
-                       this to find the `part_id` for `correct_part` or `delete_part`."
+                       `installed_service_id` (the parts one service installed) or \
+                       `install_basis` (how the owner knows the part is on the car; the full row \
+                       shows `install_basis` and `install_verified_on` when set, and the short \
+                       row leaves them out). A part with a warranty expiry date or expiry \
+                       odometer reading also carries `warranty`: `in_force` (true while none of \
+                       its bounds has passed, because a warranty ends at whichever comes first), \
+                       `date_passed` and `days_left`, `mileage_passed` and `miles_left` (each \
+                       null when the part has no such bound; the mileage is compared with the \
+                       vehicle's estimated mileage today, or for a sold car, an archived vehicle \
+                       that records a sale, with the highest of its sale reading, its newest \
+                       logged reading and its purchase mileage; `judged_at_miles` names the \
+                       mileage used). `warranty` reads the bounds alone, whatever the part's \
+                       status. Pass `under_warranty: true` for the parts a warranty claim could \
+                       still cover, which are the purchased and installed ones whose warranty is \
+                       in force. `limit` keeps that many from the top of the list, after the \
+                       other filters, and must be at least 1. Use this to find the `part_id` for \
+                       `correct_part` or `delete_part`."
     )]
     async fn list_parts(
         &self,
@@ -78,6 +86,7 @@ impl GloveboxMcp {
             under_warranty: p.under_warranty,
             installed_service_id: p.installed_service_id,
             order_ref: p.order_ref,
+            install_basis: p.install_basis,
             limit: p.limit,
         };
         let detail = p.detail.unwrap_or_default();
@@ -99,11 +108,17 @@ impl GloveboxMcp {
                        holds when nobody knows the day, or null for a part that has not arrived. \
                        For a kit, `add_contents` adds items after the ones it holds and \
                        `remove_contents` removes items by the `id` every part reply shows in \
-                       `contents`; items not named stay. To remove a part that should never have \
-                       been recorded, use `delete_part`. When the call sets `order_ref` to an \
-                       order other parts carry, the reply has `same_order_parts`, which lists \
-                       parts already recorded from the same order, on this car or another; it is \
-                       not an error, so ask Steve whether the new part is one of them."
+                       `contents`; items not named stay. `install_basis` records how the owner \
+                       knows an installed or replaced part is on the car (`invoice_lists_part`, \
+                       `invoice_mentions_customer_parts` or `owner_verified`), and \
+                       `install_verified_on` is the day the owner looked, with `owner_verified` \
+                       only; `owner_verified` with no day stores no day, and null clears the \
+                       basis and its day. A part that comes off the car loses its basis. To \
+                       remove a part that should never have been recorded, use `delete_part`. \
+                       When the call sets `order_ref` to an order other parts carry, the reply \
+                       has `same_order_parts`, which lists parts already recorded from the same \
+                       order, on this car or another; it is not an error, so ask Steve whether \
+                       the new part is one of them."
     )]
     async fn correct_part(
         &self,

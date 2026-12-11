@@ -162,6 +162,8 @@ fn part_with(
         warranty_expires_miles: None,
         supplied_by: Supplier::Owner,
         received: false,
+        install_basis: None,
+        install_verified_on: None,
         received_on: None,
         returned_on: None,
         return_reason: None,

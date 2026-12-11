@@ -77,6 +77,11 @@ second service to patch the first.
   The owner reopens one with `update_incident` and `resolved: false`.
 - An incident another service also resolves is never named in the refusal either, and stays
   resolved when one of its services is corrected or deleted.
+- When Steve says he looked at the car and a part is on it, record that with `correct_part`:
+  `install_basis: "owner_verified"` and, when he gives the day he looked, `install_verified_on`. Only
+  an installed or replaced part takes a basis, and a part that comes off the car loses it. Send
+  `install_basis: null` to clear a basis, which clears its day too. Never choose a basis for him: a
+  part with none recorded means nobody has said how it is known to be on the car.
 - A part marked received with a day that was a guess is corrected with `correct_part` and
   `received_on`: the real day, `unknown` when nobody knows it, or null when the part has not
   arrived. Never mark a part Steve already holds as received today.
