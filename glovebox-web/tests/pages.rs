@@ -2201,8 +2201,9 @@ async fn log_reading(db: &DatabaseConnection, vehicle: i32, miles: i32, days_ago
 
 // A 2017 Golf with every fact its page prints, bought 800 days ago. It has a
 // reading 100 days ago and one 10 days ago, a $500.00 service at "Smith Auto"
-// 50 days ago with a $200.00 line insurance paid, and an incident 20 days
-// ago. Returns (Smith Auto, the Golf, the service).
+// 50 days ago with a $200.00 line insurance paid, an incident 20 days ago, its
+// own warranty that ended 900 days ago and a water pump's coverage in force
+// to 61,500 mi. Returns (Smith Auto, the Golf, the service).
 async fn vehicle_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
     use glovebox_shared::{
         entities::{service_record::Payer, service_record_line_item::WorkKind},
@@ -2210,8 +2211,9 @@ async fn vehicle_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
             service_record::{NewLineItem, NewServiceRecord},
             shop::ShopChoice,
             vehicle::NewVehicle,
+            warranty::NewWarranty,
         },
-        services::{service_record, vehicle},
+        services::{service_record, vehicle, warranty},
         test_support::add_shop,
     };
     let smith = add_shop(db, "Smith Auto").await;
@@ -2228,14 +2230,27 @@ async fn vehicle_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
             color: Some("White".into()),
             purchase_date: Some(days_before_today(800)),
             purchase_mileage: Some(40_000),
-            warranty_expires_on: Some(days_before_today(900)),
-            warranty_expires_miles: Some(72_000),
             ..Default::default()
         },
     )
     .await
     .unwrap()
     .id;
+    let car = NewWarranty {
+        covers: "Vehicle".into(),
+        granted_by: Some("Volkswagen".into()),
+        expires_on: Some(days_before_today(900)),
+        expires_miles: Some(72_000),
+        ..Default::default()
+    };
+    warranty::create(db, golf, car).await.unwrap();
+    let pump = NewWarranty {
+        covers: "Water pump".into(),
+        expires_miles: Some(61_500),
+        conditions: Some("Repair at a dealer".into()),
+        ..Default::default()
+    };
+    warranty::create(db, golf, pump).await.unwrap();
     log_reading(db, golf, 60_000, 100).await;
     log_reading(db, golf, 61_000, 10).await;
     let service = service_record::create(
@@ -2299,14 +2314,23 @@ async fn a_cars_history_and_costs_show_its_facts_costs_and_recent_activity() {
         // The readings climb 1,000 miles in 90 days, and the last is ten
         // days old.
         r#"<span class="l">Estimated today </span>about 61,111 mi"#.to_owned(),
-        format!(
-            r#"<span class="l">Warranty ends</span>72,000 mi or {}"#,
-            day_label(900)
-        ),
         format!(r#"<a href="/vehicles/{golf}/services/{service}">Brakes &#38; glass</a>"#),
     ] {
         assert!(body.contains(&detail), "missing {detail}: {body}");
     }
+    // The coverage in force comes first, and the one that ended names the
+    // bound it passed.
+    assert_eq!(
+        section_rows(&body, "Warranties"),
+        [
+            "Water pump 61,500 mi In force until 61,500 mi Repair at a dealer".to_owned(),
+            format!(
+                "Vehicle 72,000 mi or {} Ended at {} Volkswagen",
+                day_label(900),
+                day_label(900)
+            ),
+        ]
+    );
     assert!(
         costs.contains("<h1>Steve&#39;s Golf: Costs</h1>"),
         "{costs}"
@@ -2428,7 +2452,7 @@ async fn a_car_with_no_records_has_a_bare_strip_and_no_panel_on_three_tabs() {
             ">Color<",
             ">Purchased<",
             ">Purchased at<",
-            ">Warranty ends<",
+            "Warranties",
             ">Sold<",
         ] {
             assert!(!body.contains(absent), "{path}: {absent} is shown: {body}");
@@ -2464,6 +2488,12 @@ async fn an_archived_cars_history_says_so_with_its_sale() {
     // A sold car's mileage is not projected.
     assert!(!body.contains("Estimated today"), "{body}");
     assert_eq!(section_rows(&body, "Recent activity").len(), 4);
+    // A sold car's warranties are judged at its sale reading.
+    assert_eq!(
+        section_rows(&body, "Warranties")[0],
+        "Water pump 61,500 mi In force until 61,500 mi Repair at a dealer"
+    );
+    assert_eq!(section_rows(&body, "Warranties").len(), 2);
     // Nothing is judged for a sold car, so its strip links only the tabs
     // that read its records back, and the site header leaves it out.
     assert_eq!(

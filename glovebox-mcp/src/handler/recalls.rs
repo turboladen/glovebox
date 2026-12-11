@@ -103,7 +103,8 @@ impl GloveboxMcp {
                        research questions so the knowledge isn't lost when the conversation ends. \
                        Returns the finding with its `id` and its status, `open`. A recall is \
                        never filed here: the category `recall` is refused, because recalls come \
-                       only from `check_recalls`."
+                       only from `check_recalls`. A warranty, a manufacturer's coverage extension \
+                       included, is not a finding either: record it with `add_warranty`."
     )]
     async fn file_research_finding(
         &self,

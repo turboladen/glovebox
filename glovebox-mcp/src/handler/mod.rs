@@ -128,7 +128,7 @@ impl ServerHandler for GloveboxMcp {
                  it with `update_incident`, `add_incident_followup` and `update_planned_work`. \
                  (3) ANSWER \"WHAT'S COMING?\": call `whats_coming` before recommending any work; \
                  it covers the schedule, brake and tire wear, planned work, open recalls, \
-                 unresolved incidents, the 12-month forecast and warranty status. Tune the \
+                 unresolved incidents, the 12-month forecast and the warranties. Tune the \
                  schedule with `list_schedule`, `update_schedule_item` (any item, inherited ones \
                  included; history carries over), `add_schedule_item` for a job the schedule \
                  lacks, and `dismiss_schedule_item` / `restore_schedule_item`. (4) PLAN A JOB: \
@@ -228,7 +228,9 @@ impl ServerHandler for GloveboxMcp {
                 resource_json(&briefs)?
             }
             ResourceRef::Vehicle(id) => {
-                let v = vehicle::get(&*self.db, id).await.map_err(resource_error)?;
+                let v = vehicle::get_on(&*self.db, id, glovebox_shared::services::today())
+                    .await
+                    .map_err(resource_error)?;
                 resource_json(&v)?
             }
             ResourceRef::Activity(id) => {

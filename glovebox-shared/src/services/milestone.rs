@@ -305,7 +305,6 @@ mod tests {
             mileage_is_estimate: true,
             mileage_as_of: today(),
             avg_daily_miles: avg_daily,
-            warranty: None,
             reminders: items.into_iter().map(Item::reminder).collect(),
             bundle_suggestions: Vec::new(),
         }

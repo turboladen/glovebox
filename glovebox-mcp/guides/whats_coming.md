@@ -2,18 +2,22 @@
 
 1. Call `whats_coming`. It returns the scheduled maintenance with each item's status, the planned
    work sorted by urgency with `revisit_status`, open recalls, the research findings still waiting
-   (`open_findings`), unresolved incidents, the cost forecast and the warranty status. The forecast covers 12
+   (`open_findings`), unresolved incidents, the cost forecast and the car's `warranties`. The forecast covers 12
    months unless Steve asks what the work ahead costs over another span ("if I keep it four
    months"): then call again with `horizon_months` (1 to 60). A planned job's day is the date of
    the appointment it is on, else its revisit date, unless the car reaches its revisit mileage
    inside the horizon, which counts it inside; a job with no day counts. The jobs whose
    day falls after the horizon are in `planned_after_horizon`, not in any total, so name those
-   jobs and say they are not counted. A warranty ends at whichever bound comes first, so read
-   `warranty.in_force`, which is true only while neither the date nor the mileage bound has
-   passed. When it is true, say what is left (`days_left`, `miles_left`) and remind Steve to check
-   coverage before he pays. When it is false, say the warranty has ended and which bound passed
-   (`date_passed`, `mileage_passed`), and do not tell him to check coverage. Never report
-   `possibly_covered` as coverage: it stays true while either bound still holds.
+   jobs and say they are not counted. `warranties` lists every warranty the car holds, its own
+   (`covers: "Vehicle"`) and each component's coverage, in force first and the one ending soonest
+   first; it is `[]` when none is on record. A warranty ends at whichever bound comes first, so
+   read each one's `warranty.in_force`, which is true only while neither the date nor the mileage
+   bound has passed and the warranty has started. A warranty whose `starts_on` is after today
+   carries `not_started: true` and reads `in_force: false`; say when it starts, and list it after
+   the ones in force. When work touches what an in-force warranty `covers`, say what is left
+   (`days_left`, `miles_left`) and remind Steve to check coverage before he pays, and mention
+   `conditions` when it is set. When `in_force` is false, say the warranty has ended and which
+   bound passed (`date_passed`, `mileage_passed`), and do not tell him to check coverage.
    `warranty.judged_at_miles` is the mileage the bound was compared with. For a sold car it is
    the highest mileage on record at the sale and not `estimated_mileage`, so when the two differ,
    say which mileage the warranty was judged at.
@@ -64,5 +68,6 @@
    see what is already saved. Save what should last: `file_research_finding` for a fact about
    the car worth acting on (a fix the community recommends before a part fails, a known failure, a
    technical service bulletin, an upgrade worth considering), with a `category` and a `severity`,
-   and `update_schedule_item` with `est_cost_cents` so the forecast improves.
+   and `update_schedule_item` with `est_cost_cents` so the forecast improves. A coverage
+   extension or any other warranty is not a finding: record it with `add_warranty`.
 5. Offer to `plan_work` the items worth doing, linked through `schedule_item_id`.

@@ -38,7 +38,7 @@ community-recommended preemptive fixes that fit the same shop trip.
 - **Tracks recalls** with a visible status (open, planned, done, not applicable), linked to the work
   that addresses them.
 - **Answers "what's coming" in one call** (`whats_coming`): schedule status, planned work, open
-  recalls, unresolved incidents, a 12-month cost forecast and warranty status.
+  recalls, unresolved incidents, a 12-month cost forecast and every warranty the car holds.
 - **Lets every mistake be fixed in the conversation** with correct, update and delete tools.
 - **Tracks what each job needs.** An appointment groups jobs and to-dos for one shop trip, and each
   job lists its needs with the options researched for them, so the owner can see whether every

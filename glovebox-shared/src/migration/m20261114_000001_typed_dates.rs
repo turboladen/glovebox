@@ -61,6 +61,11 @@ impl MigrationTrait for Migration {
         // they take hour 24 and refuse a leap second.
         let mut unreadable = Vec::new();
         for (table, column) in DATES {
+            // `m20261211_000003_vehicle_warranties` drops the vehicle's
+            // warranty date, so a rerun over the finished schema skips it.
+            if !super::schema::has_column(db, table, column).await? {
+                continue;
+            }
             let readable = |text: &str| dates::parse_date(column, text).is_ok();
             unreadable.extend(count_unreadable(db, table, column, readable).await?);
         }

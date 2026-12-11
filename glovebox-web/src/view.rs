@@ -44,6 +44,7 @@ use glovebox_shared::{
         trim_to_none, vehicle as vehicle_svc,
         vehicle_detail::{VehicleHead, VehicleRecords},
         waiting::{Waiting, booked_note},
+        warranty::ListedWarranty,
         wear::{self, WearOutlook, WearReading},
         work_item::WorkItemRef,
         work_sheet::{SheetLine, WorkSheet},
@@ -1907,6 +1908,29 @@ impl From<&WearReading> for WearReadingRow {
     }
 }
 
+/// One of a car's warranties on its History page.
+pub struct WarrantyRow {
+    pub covers: String,
+    pub granted_by: Option<String>,
+    /// The bounds it ends at, such as `61,000 mi or 2030-12-01`.
+    pub ends: String,
+    /// How it reads on the page's day, such as `Ended at 50,000 mi`.
+    pub reading: String,
+    pub conditions: Option<String>,
+}
+
+impl From<&ListedWarranty> for WarrantyRow {
+    fn from(w: &ListedWarranty) -> Self {
+        Self {
+            covers: w.row.covers.clone(),
+            granted_by: w.row.granted_by.clone(),
+            ends: w.bounds_text(),
+            reading: w.reading_text(),
+            conditions: w.row.conditions.clone(),
+        }
+    }
+}
+
 /// One change to a schedule item's interval on a car's History page.
 pub struct IntervalChangeRow {
     pub name: String,
@@ -2146,9 +2170,10 @@ impl CarStrip {
 /// The head and the rows of a car's History page.
 pub struct CarHistoryView {
     /// What the head states about the car, as a label and its value: that it
-    /// is archived, its sale, its color, its purchase and the date, the
-    /// mileage or both at which its warranty ends.
+    /// is archived, its sale, its color and its purchase.
     pub facts: Vec<(&'static str, String)>,
+    /// Every warranty the car holds, in the order the shared list gives.
+    pub warranties: Vec<WarrantyRow>,
     /// The path of the vehicle's printable service history.
     pub print_href: String,
     /// The path of the vehicle's printable disclosures.
@@ -2170,7 +2195,6 @@ impl CarHistoryView {
     pub fn new(head: &VehicleHead, r: &VehicleRecords) -> Self {
         let v = &head.vehicle;
         let miles = |value: Option<i32>| value.map(|m| reminders::judged_at(m, false));
-        let warranty = reminders::due_at(v.warranty_expires_miles, v.warranty_expires_on);
         let facts = [
             ("Garage", v.archived_at.map(|_| "Archived".to_owned())),
             ("Sold", v.sold_date.map(date_label)),
@@ -2178,13 +2202,13 @@ impl CarHistoryView {
             ("Color", v.color.as_deref().and_then(trim_to_none)),
             ("Purchased", v.purchase_date.map(date_label)),
             ("Purchased at", miles(v.purchase_mileage)),
-            ("Warranty ends", (!warranty.is_empty()).then_some(warranty)),
         ];
         Self {
             facts: facts
                 .into_iter()
                 .filter_map(|(label, value)| Some((label, value?)))
                 .collect(),
+            warranties: r.warranties.iter().map(Into::into).collect(),
             print_href: crate::pages::history_print_path(v.id),
             disclosures_href: crate::pages::disclosures_print_path(v.id),
             activity: r.recent_activity.iter().map(Into::into).collect(),

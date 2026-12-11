@@ -97,22 +97,24 @@ impl GloveboxMcp {
                        revisit date, unless its revisit mileage is reached inside the horizon; \
                        one with no day counts), with `planned_after_horizon` listing the jobs \
                        whose day falls after it, open and planned recalls only (`list_recalls` \
-                       shows done ones too), unresolved incidents, the estimated mileage and the \
-                       warranty status. A warranty ends at whichever bound comes first, so report \
-                       `warranty.in_force`: true only while neither the date nor the mileage \
-                       bound has passed. `date_passed` and `days_left`, `mileage_passed` and \
-                       `miles_left` give each bound, and each is null when the vehicle has no \
-                       such bound. When `in_force` is true, remind the user to check coverage \
-                       before paying. When it is false, say the warranty has ended and which \
-                       bound passed, and do not suggest checking coverage. `possibly_covered` is \
-                       true while either bound still holds, so do not report it as coverage. \
-                       `warranty.judged_at_miles` is the odometer the mileage bound is compared \
-                       with, null without one: `estimated_mileage`, or for a sold car, an \
-                       archived vehicle that records a sale, the highest of its sale reading, its \
-                       newest logged reading and its purchase mileage, because the estimate keeps \
-                       projecting past the sale. When the two differ, say which mileage the \
-                       warranty was judged at. `warranty` is null when the vehicle has no \
-                       warranty bound on record. An item whose `status` is `overdue` and whose \
+                       shows done ones too), unresolved incidents, the estimated mileage and \
+                       `warranties`, every warranty the car holds as `list_warranties` gives them \
+                       (`[]` when none is on record): what each `covers`, its bounds and its \
+                       `warranty` reading. A warranty ends at whichever bound comes first, so \
+                       report each one's `warranty.in_force`: true only while neither the date \
+                       nor the mileage bound has passed and the warranty has started; one whose \
+                       `starts_on` is after today carries `not_started: true` (absent otherwise), \
+                       so say when it starts. `date_passed` and `days_left`, `mileage_passed` and \
+                       `miles_left` give each bound, and each is null when the warranty has no \
+                       such bound. When `in_force` is true and the work touches what it covers, \
+                       remind the user to check coverage before paying. When it is false, say the \
+                       warranty has ended and which bound passed, and do not suggest checking \
+                       coverage. `warranty.judged_at_miles` is the odometer the mileage bound is \
+                       compared with, null without one: `estimated_mileage`, or for a sold car, \
+                       an archived vehicle that records a sale, the highest of its sale reading, \
+                       its newest logged reading and its purchase mileage, because the estimate \
+                       keeps projecting past the sale. When the two differ, say which mileage the \
+                       warranty was judged at. An item whose `status` is `overdue` and whose \
                        `baseline` is `purchase` has no service on record, so say it has no \
                        recorded history, not that the work is known to be late; `none` means the \
                        purchase record lacks the date or the mileage the item counts from, so a \

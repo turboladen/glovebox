@@ -165,8 +165,6 @@ pub struct VehicleFixture {
     model_template_id: Option<i32>,
     purchase_date: Option<chrono::NaiveDate>,
     purchase_mileage: Option<i32>,
-    warranty_expires_on: Option<chrono::NaiveDate>,
-    warranty_expires_miles: Option<i32>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -206,18 +204,6 @@ impl VehicleFixture {
         self
     }
 
-    #[must_use]
-    pub fn warranty_expires_on(mut self, v: &(impl ToString + ?Sized)) -> Self {
-        self.warranty_expires_on = Some(date(&v.to_string()));
-        self
-    }
-
-    #[must_use]
-    pub fn warranty_expires_miles(mut self, v: i32) -> Self {
-        self.warranty_expires_miles = Some(v);
-        self
-    }
-
     /// Insert the vehicle and return the full row.
     pub async fn insert(self, db: &impl ConnectionTrait) -> vehicle::Model {
         let mut m = vehicle::ActiveModel {
@@ -235,12 +221,6 @@ impl VehicleFixture {
         }
         if let Some(v) = self.purchase_mileage {
             m.purchase_mileage = Set(Some(v));
-        }
-        if let Some(v) = self.warranty_expires_on {
-            m.warranty_expires_on = Set(Some(v));
-        }
-        if let Some(v) = self.warranty_expires_miles {
-            m.warranty_expires_miles = Set(Some(v));
         }
         m.insert(db).await.expect("insert test vehicle")
     }

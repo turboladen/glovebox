@@ -35,12 +35,13 @@ use crate::{
         shop::{NewShop, ShopChoice},
         todo::NewTodo,
         vehicle::NewVehicle,
+        warranty::NewWarranty,
         wear::NewWearReading,
         work_item::{NewWorkItem, UpdateWorkItem},
     },
     services::{
         appointment, incident, mileage, model_template, need, nhtsa::RecallInfo, part, research,
-        schedule, service_record, shop, todo, vehicle, wear, work_item,
+        schedule, service_record, shop, todo, vehicle, warranty, wear, work_item,
     },
     units::Measure,
 };
@@ -318,6 +319,7 @@ async fn first_car(
     price_schedule(db, v).await?;
     shorten_wiper_interval(db, &at).await?;
     registration(db, &at).await?;
+    warranties(db, &at).await?;
     readings(db, &at, &GTI_READINGS).await?;
     gauged_by_hand(db, &at).await?;
     shop_service(db, &at, shop).await?;
@@ -432,6 +434,42 @@ async fn registration(
         at.today,
     )
     .await?;
+    Ok(())
+}
+
+// The car's own warranty, ended at its mileage bound although its date is
+// ahead, and a component's extended coverage about 950 miles short of its
+// mileage bound on the demo's day.
+async fn warranties(
+    db: &(impl ConnectionTrait + TransactionTrait),
+    at: &Visit,
+) -> DomainResult<()> {
+    let car = NewWarranty {
+        covers: "Vehicle".into(),
+        granted_by: Some("Volkswagen".into()),
+        starts_on: Some(at.days_ago(1_100)),
+        expires_on: Some(at.today + chrono::Duration::days(360)),
+        expires_miles: Some(50_000),
+        conditions: Some(
+            "Four years or 50,000 miles from the in-service date, whichever comes first.".into(),
+        ),
+        ..Default::default()
+    };
+    warranty::create(db, at.vehicle, car).await?;
+    let pump = NewWarranty {
+        covers: "Water pump".into(),
+        granted_by: Some("Volkswagen".into()),
+        starts_on: Some(at.days_ago(1_100)),
+        expires_on: Some(at.today + chrono::Duration::days(1_455)),
+        expires_miles: Some(61_000),
+        conditions: Some(
+            "Coverage extension: seven years or 61,000 miles from the in-service date. Repair at \
+             a dealer."
+                .into(),
+        ),
+        notes: Some("Letter received with the demo records.".into()),
+    };
+    warranty::create(db, at.vehicle, pump).await?;
     Ok(())
 }
 
@@ -1640,6 +1678,28 @@ mod tests {
         assert_eq!(r.due_at_date, Some(due));
         assert!(r.item.is_renewal);
         assert_eq!(r.status, DueStatus::NotDue);
+    }
+
+    // The car's own warranty has passed its mileage bound, and the water
+    // pump's coverage is in force a little short of its bound, so the pages
+    // show both readings.
+    #[tokio::test]
+    async fn demo_seed_holds_an_ended_warranty_and_one_near_its_bound() {
+        let db = test_db().await;
+        let v = seeded_vehicle(&db).await;
+        let listed = warranty::list_on(&db, v, day()).await.unwrap();
+        let read: Vec<(&str, bool)> = listed
+            .iter()
+            .map(|w| (w.row.covers.as_str(), w.warranty.in_force))
+            .collect();
+        assert_eq!(read, [("Water pump", true), ("Vehicle", false)]);
+        let pump = &listed[0].warranty;
+        assert!(
+            pump.miles_left
+                .is_some_and(|left| (0..1_500).contains(&left)),
+            "{pump:?}"
+        );
+        assert_eq!(listed[1].warranty.mileage_passed, Some(true));
     }
 
     #[tokio::test]

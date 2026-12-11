@@ -3,11 +3,12 @@
 use rmcp::{ErrorData as McpError, model::CallToolResult, tool, tool_router};
 
 use super::{GloveboxMcp, Parameters, deleted_result, deleted_with_undo, domain_result};
-use glovebox_shared::services::{mileage, model_template, vehicle, vin_decode};
+use glovebox_shared::services::{self, mileage, model_template, vehicle, vin_decode, warranty};
 
 use crate::schemas::{
-    AddVehicleInput, ArchiveVehicleInput, DeleteMileageInput, EmptyParams, ListVehiclesInput,
-    LogMileageInput, UpdateVehicleInput, VehicleBrief, VehicleParams,
+    AddVehicleInput, AddWarrantyInput, ArchiveVehicleInput, DeleteMileageInput,
+    DeleteWarrantyInput, EmptyParams, ListVehiclesInput, LogMileageInput, UpdateVehicleInput,
+    UpdateWarrantyInput, VehicleBrief, VehicleParams,
 };
 
 #[tool_router(router = vehicles_router, vis = "pub(super)")]
@@ -38,7 +39,8 @@ impl GloveboxMcp {
     #[tool(
         name = "get_vehicle",
         description = "Read one vehicle's full record: VIN, engine/transmission/drivetrain, \
-                       purchase info, plate, color, notes. Call after `list_vehicles` when the \
+                       purchase info, plate, color, notes, and `warranties`, every warranty it \
+                       holds as `list_warranties` gives them. Call after `list_vehicles` when the \
                        conversation needs specifics. The details NHTSA decoded from the VIN \
                        (plant, doors, airbags, displacement and the rest) are not in this record: \
                        `list_vehicle_attributes` reads them."
@@ -48,7 +50,7 @@ impl GloveboxMcp {
         params: Parameters<VehicleParams>,
     ) -> Result<CallToolResult, McpError> {
         let p = tool_input!(params, "get_vehicle");
-        domain_result(vehicle::get(&*self.db, p.vehicle_id).await)
+        domain_result(vehicle::get_on(&*self.db, p.vehicle_id, services::today()).await)
     }
 
     #[tool(
@@ -106,9 +108,10 @@ impl GloveboxMcp {
         name = "delete_vehicle",
         description = "Delete a vehicle that has no history, to undo a mistaken or duplicate \
                        `add_vehicle`. It is refused when the vehicle has any service record, \
-                       part, incident, planned work, appointment, to-do or research finding; its \
-                       odometer readings and car-specific schedule items go with it. There is no \
-                       way to delete a car with history through this tool."
+                       part, incident, planned work, appointment, to-do, research finding or \
+                       warranty (a warranty recorded by mistake goes first with \
+                       `delete_warranty`); its odometer readings and car-specific schedule items \
+                       go with it. There is no way to delete a car with history through this tool."
     )]
     async fn delete_vehicle(
         &self,
@@ -218,13 +221,14 @@ impl GloveboxMcp {
     #[tool(
         name = "update_vehicle",
         description = "Change details of an existing vehicle: name, plate, color, VIN, purchase \
-                       or sale details, warranty expiry, notes, model template. Setting a VIN \
-                       decodes nothing; call `decode_vin` afterwards. Setting a model template \
-                       fills the year, make, model, trim, body style, engine, transmission and \
-                       drivetrain that are empty on the car and leaves the ones it has. Send only \
-                       the fields to change; a field sent as null is cleared, and a field left \
-                       out is untouched. Use `add_vehicle` for a car that is not in the garage \
-                       yet."
+                       or sale details, notes, model template. Setting a VIN decodes nothing; \
+                       call `decode_vin` afterwards. Setting a model template fills the year, \
+                       make, model, trim, body style, engine, transmission and drivetrain that \
+                       are empty on the car and leaves the ones it has. Send only the fields to \
+                       change; a field sent as null is cleared, and a field left out is \
+                       untouched. Use `add_vehicle` for a car that is not in the garage yet. A \
+                       warranty is not a vehicle field: `add_warranty` and `update_warranty` \
+                       record it."
     )]
     async fn update_vehicle(
         &self,
@@ -248,5 +252,88 @@ impl GloveboxMcp {
     ) -> Result<CallToolResult, McpError> {
         tool_input!(params, "list_model_templates");
         domain_result(model_template::list_with_platform(&*self.db).await)
+    }
+
+    #[tool(
+        name = "add_warranty",
+        description = "Record a warranty the car holds: its own factory coverage (`covers: \
+                       \"Vehicle\"`), a component's coverage or coverage extension from the \
+                       manufacturer, or an extended warranty. `covers` names what is covered. A \
+                       warranty needs `expires_on`, `expires_miles` or both, and ends at \
+                       whichever comes first. Both are the absolute end, a date and an odometer \
+                       reading, never a duration: for coverage counted from an in-service date, \
+                       such as '10 years or 100,000 miles', compute the end date from that date \
+                       and send it, and put the terms as written in `conditions`. No tool \
+                       computes an end from a start and a term. A coverage extension letter is a \
+                       warranty, not a research finding. Check `list_warranties` first, so the \
+                       same coverage is not recorded twice."
+    )]
+    async fn add_warranty(
+        &self,
+        params: Parameters<AddWarrantyInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let p = tool_input!(params, "add_warranty");
+        let (vehicle_id, input) = domain_input!(p.into_domain());
+        domain_result(warranty::create(&*self.db, vehicle_id, input).await)
+    }
+
+    #[tool(
+        name = "list_warranties",
+        description = "List every warranty the car holds, each with its `id`, `covers`, \
+                       `granted_by`, `starts_on`, `expires_on`, `expires_miles`, `conditions` and \
+                       `notes`, and `warranty`, how it reads today. A warranty ends at whichever \
+                       bound comes first, so report `warranty.in_force`: true only while neither \
+                       bound has passed. `date_passed` and `days_left`, `mileage_passed` and \
+                       `miles_left` give each bound, null for a bound the warranty lacks, and \
+                       `judged_at_miles` is the odometer the mileage bound is compared with: the \
+                       estimated mileage, or for a sold car the highest of its sale reading, its \
+                       newest logged reading and its purchase mileage. A warranty whose \
+                       `starts_on` is after today carries `not_started: true` (the key is left \
+                       out otherwise) and reads `in_force: false`: say when it starts, not that \
+                       it has ended. The warranties in force come first, the one expected to end \
+                       soonest first, then the ones not started by start day, then the ones that \
+                       have ended, the latest expiry date first."
+    )]
+    async fn list_warranties(
+        &self,
+        params: Parameters<VehicleParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let p = tool_input!(params, "list_warranties");
+        domain_result(warranty::list_on(&*self.db, p.vehicle_id, services::today()).await)
+    }
+
+    #[tool(
+        name = "update_warranty",
+        description = "Correct a warranty from `list_warranties`. Send only the fields to change; \
+                       a field sent as null is cleared, and a field left out is untouched. \
+                       `covers` cannot be cleared. The warranty keeps `expires_on`, \
+                       `expires_miles` or both, so clearing its only bound is refused; both are \
+                       the absolute end, a date and an odometer reading, never a duration."
+    )]
+    async fn update_warranty(
+        &self,
+        params: Parameters<UpdateWarrantyInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let p = tool_input!(params, "update_warranty");
+        let (vehicle_id, warranty_id, input) = domain_input!(p.into_domain());
+        domain_result(warranty::update(&*self.db, vehicle_id, warranty_id, input).await)
+    }
+
+    #[tool(
+        name = "delete_warranty",
+        description = "Delete a warranty recorded by mistake or twice, by its id from \
+                       `list_warranties`. It cannot be undone. A warranty that has ended stays on \
+                       record: its reading says so."
+    )]
+    async fn delete_warranty(
+        &self,
+        params: Parameters<DeleteWarrantyInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let p = tool_input!(params, "delete_warranty");
+        deleted_result(
+            "warranty",
+            p.warranty_id,
+            warranty::delete(&*self.db, p.vehicle_id, p.warranty_id).await,
+        )
     }
 }

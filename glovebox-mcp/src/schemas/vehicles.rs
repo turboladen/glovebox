@@ -8,6 +8,7 @@ use glovebox_shared::{
     inputs::{
         mileage::NewMileageEntry,
         vehicle::{NewVehicle, UpdateVehicle, VehicleSale},
+        warranty::{NewWarranty, UpdateWarranty},
     },
 };
 use schemars::JsonSchema;
@@ -152,10 +153,6 @@ pub struct AddVehicleInput {
     pub purchase_mileage: Option<i32>,
     /// Free-form notes.
     pub notes: Option<String>,
-    /// Warranty expiry date, `YYYY-MM-DD`.
-    pub warranty_expires_on: Option<String>,
-    /// Warranty expiry odometer reading.
-    pub warranty_expires_miles: Option<i32>,
 }
 
 impl AddVehicleInput {
@@ -178,11 +175,6 @@ impl AddVehicleInput {
             purchase_price_cents: self.purchase_price_cents,
             purchase_mileage: self.purchase_mileage,
             notes: self.notes,
-            warranty_expires_on: dates::parse_optional_date(
-                "warranty_expires_on",
-                self.warranty_expires_on,
-            )?,
-            warranty_expires_miles: self.warranty_expires_miles,
         })
     }
 }
@@ -308,18 +300,6 @@ pub struct UpdateVehicleInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<String>")]
     pub notes: Option<Option<String>>,
-    /// Warranty expiry date, `YYYY-MM-DD`.
-    ///
-    /// Send `null` to clear it; omit the key to leave it unchanged.
-    #[serde(default, deserialize_with = "nullable")]
-    #[schemars(with = "Option<String>")]
-    pub warranty_expires_on: Option<Option<String>>,
-    /// Warranty expiry odometer reading.
-    ///
-    /// Send `null` to clear it; omit the key to leave it unchanged.
-    #[serde(default, deserialize_with = "nullable")]
-    #[schemars(with = "Option<i32>")]
-    pub warranty_expires_miles: Option<Option<i32>>,
 }
 
 impl UpdateVehicleInput {
@@ -347,12 +327,119 @@ impl UpdateVehicleInput {
                 sold_price_cents: self.sold_price_cents,
                 sold_mileage: self.sold_mileage,
                 notes: self.notes,
-                warranty_expires_on: dates::parse_date_change(
-                    "warranty_expires_on",
-                    self.warranty_expires_on,
-                )?,
-                warranty_expires_miles: self.warranty_expires_miles,
             },
         ))
     }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddWarrantyInput {
+    /// Vehicle id, from `list_vehicles`.
+    pub vehicle_id: i32,
+    /// What the warranty covers: `Vehicle` for the car's own factory coverage, else the component or system a coverage names, such as 'Water pump' or 'Emissions components'. Must not be blank.
+    pub covers: String,
+    /// Who grants it, such as the manufacturer, a dealer or an extended-warranty company.
+    pub granted_by: Option<String>,
+    /// The day the coverage starts, `YYYY-MM-DD`, when the document gives one. It must not be after `expires_on`.
+    pub starts_on: Option<String>,
+    /// The day the coverage ends, `YYYY-MM-DD`: an absolute date, never a duration. For coverage counted from an in-service date, send the computed end and put the terms in `conditions`. Send it, `expires_miles` or both.
+    pub expires_on: Option<String>,
+    /// The odometer reading the coverage ends at, in whole miles above zero: an absolute reading, never a distance from today. Send it, `expires_on` or both.
+    pub expires_miles: Option<i32>,
+    /// The terms as the document states them, such as '7 years or 70,000 miles from the in-service date' or 'repair at a dealer only'.
+    pub conditions: Option<String>,
+    /// Free-form notes.
+    pub notes: Option<String>,
+}
+
+impl AddWarrantyInput {
+    pub fn into_domain(self) -> DomainResult<(i32, NewWarranty)> {
+        Ok((
+            self.vehicle_id,
+            NewWarranty {
+                covers: self.covers,
+                granted_by: self.granted_by,
+                starts_on: dates::parse_optional_date("starts_on", self.starts_on)?,
+                expires_on: dates::parse_optional_date("expires_on", self.expires_on)?,
+                expires_miles: self.expires_miles,
+                conditions: self.conditions,
+                notes: self.notes,
+            },
+        ))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateWarrantyInput {
+    /// Vehicle id, from `list_vehicles`.
+    pub vehicle_id: i32,
+    /// Warranty id, from `list_warranties`.
+    pub warranty_id: i32,
+    /// What the warranty covers. Omit to leave it unchanged; it cannot be cleared.
+    pub covers: Option<String>,
+    /// Who grants it.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<String>")]
+    pub granted_by: Option<Option<String>>,
+    /// The day the coverage starts, `YYYY-MM-DD`, not after `expires_on`.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<String>")]
+    pub starts_on: Option<Option<String>>,
+    /// The day the coverage ends, `YYYY-MM-DD`, an absolute date. The warranty keeps `expires_on`, `expires_miles` or both after the change.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<String>")]
+    pub expires_on: Option<Option<String>>,
+    /// The odometer reading the coverage ends at, in whole miles above zero. The warranty keeps `expires_on`, `expires_miles` or both after the change.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<i32>")]
+    pub expires_miles: Option<Option<i32>>,
+    /// The terms as the document states them.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<String>")]
+    pub conditions: Option<Option<String>>,
+    /// Free-form notes.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<String>")]
+    pub notes: Option<Option<String>>,
+}
+
+impl UpdateWarrantyInput {
+    pub fn into_domain(self) -> DomainResult<(i32, i32, UpdateWarranty)> {
+        Ok((
+            self.vehicle_id,
+            self.warranty_id,
+            UpdateWarranty {
+                covers: self.covers,
+                granted_by: self.granted_by,
+                starts_on: dates::parse_date_change("starts_on", self.starts_on)?,
+                expires_on: dates::parse_date_change("expires_on", self.expires_on)?,
+                expires_miles: self.expires_miles,
+                conditions: self.conditions,
+                notes: self.notes,
+            },
+        ))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteWarrantyInput {
+    /// Vehicle id, from `list_vehicles`.
+    pub vehicle_id: i32,
+    /// Warranty id, from `list_warranties`.
+    pub warranty_id: i32,
 }

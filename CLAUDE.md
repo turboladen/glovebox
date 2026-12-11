@@ -158,7 +158,7 @@ functions.
 **Services** (`services/`): One module per domain (`vehicle`, `service_record`, `part`, `incident`,
 `work_item`, `appointment`, `need`, `todo`, `undo`, `schedule`, `recall`, `research`, `finding`, `shop`, `wear`, ...) of free functions taking `db: &impl
 ConnectionTrait` first and returning `DomainResult<T>`. Composite reads: `upcoming` (the
-`whats_coming` answer: reminders, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
+`whats_coming` answer: reminders, warranties, budget, milestone, wear, planned work, recalls, open findings, open incidents), `reminders`,
 `budget`, `milestone` (the 10,000-mile service the car is due for and the items due by it, and `milestone::retrospect`, a passed mark read back from the services, for its page and, through `milestone::passed_milestones` and `milestone::list_passed`, for the `list_passed_milestones` tool, which loads the car's records once and judges each mark from them, over every mark `all_passed_marks` lists and not the newest `PASSED_MARKS_SHOWN` the History tab links), `costs`, `activity`, `search`, `work_sheet` (an appointment's sheet for the mechanic), `service_detail` (one service with its schedule items' names and the split of its total, for its page), `vehicle_detail` (`head`: one vehicle with its last odometer reading and the estimate for today, for the strip every page of a car shows; `history`: its recent activity, its wear readings, its schedule's interval changes, its passed milestones and every appointment in `appointment::history` order, for its History tab), `history` (every service of a vehicle oldest first and the parts installed on it, for the printable history), `disclosures` (a vehicle's accidents, open incidents and open recalls, with only the fields its page prints, for the printable disclosures), `parts_history` (every part of a vehicle grouped by status, each with the job it was bought for, for the parts page), and `checklist` (the checklist for an appointment, an
 unscheduled job or one job, the past decisions across vehicles, and a car's Open work and Coming
 up tabs, `open_work` and `coming_up`, which `home` returns together for every car that is not
@@ -170,7 +170,8 @@ exercises every need stage and every
 section of the pages: a purchase date and a year of odometer readings (so reminders are a mix and
 the mileage is an estimate), a shop invoice with a covered line, open and resolved incidents
 (one dated to a month and one with no date), a note, an open recall, a year of brake and tire wear readings, a hand-closed appointment with a
-done job, a cancelled one and a replaced battery. The second, `Demo Alltrack`, has a VIN, a
+done job, a cancelled one, a replaced battery, its own warranty ended at its mileage bound and a
+water pump's coverage in force about 950 miles short of its bound. The second, `Demo Alltrack`, has a VIN, a
 plate, odometer readings, a service at the same shop with a fitted part, an open appointment whose
 job has two needs, a planned job, a to-do and an open incident on no appointment, and two front
 pad readings. It is created after every record of the first, so the first car's ids do not depend
@@ -264,7 +265,11 @@ at or below it, and `m20261211_000001_part_received_flag`, which adds `parts.rec
 false), sets it where `received_on` is stored and adds a CHECK that a day sits only on a received
 part, and `m20261211_000002_job_incidents`, which adds `work_item_incidents` (the incidents a job
 addresses, cascading with either side), copies every `work_items.incident_id` into it and drops
-that column. They run on startup.
+that column, and `m20261211_000003_vehicle_warranties`, which adds `vehicle_warranties` (one row
+per warranty, cascading with the vehicle, with CHECK constraints that a row has a bound, a mileage above zero
+and a start not after its end), copies each vehicle's stored warranty into a row covering
+`Vehicle`, a stored mileage of zero or less copied as no bound, and drops `vehicles.warranty_expires_on`
+and `warranty_expires_miles`. They run on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -284,7 +289,8 @@ named as things a person would say:
 
 - `vehicles.rs`: `list_vehicles`, `get_vehicle`, `add_vehicle`, `update_vehicle`, `delete_vehicle`,
   `archive_vehicle`, `unarchive_vehicle`, `log_mileage`, `list_mileage`, `delete_mileage`,
-  `list_model_templates`, `list_vehicle_attributes`, `decode_vin`
+  `list_model_templates`, `list_vehicle_attributes`, `decode_vin`, `add_warranty`,
+  `list_warranties`, `update_warranty`, `delete_warranty`
 - `services.rs`: `record_service`, `link_service_to_maintenance`, `list_services`,
   `correct_service`, `delete_service`
 - `parts.rs`: `record_part`, `list_parts`, `correct_part`, `delete_part`
@@ -538,9 +544,22 @@ has a bound, judged at `warranty::odometer_on` (the estimate, or for a sold car,
 vehicle that records a sale, the highest of its sale reading, its newest logged reading and its
 purchase mileage; a reading with a mileage bound names that odometer in `judged_at_miles`). No other reply that returns a part carries it. `under_warranty: true` keeps the
 purchased and installed parts whose warranty is in force (`part::is_under_warranty`).
-The vehicle's `warranty` in `whats_coming` (`reminders::WarrantyStatus`) carries the same reading,
-judged at the same odometer, flat beside `possibly_covered`, which stays true while either bound holds; a client reports
-`in_force`. `docs/adr/0026-a-warranty-ends-at-its-first-bound.md` records why.
+`docs/adr/0026-a-warranty-ends-at-its-first-bound.md` records why.
+A vehicle holds every warranty, its own included (`covers: "Vehicle"`), as a row of
+`vehicle_warranties`; no vehicle column holds one. `warranty::create`, `update` and `delete` write
+them (a row keeps at least one bound, an expiry reading above zero and a start not after its end,
+an update judged on the merged fields; one of another vehicle is the same `NotFound` as a missing
+one), and `warranty::list_on` reads them as `warranty::ListedWarranty`, each row with its
+`warranty` reading at the same odometer. A row whose `starts_on` is after `today` carries
+`not_started` and reads not in force; the listing applies that rule, so `warranty::read`, which
+parts share, judges only the two bounds. The order is in force by expected end (unknown last),
+then not started by start day, then ended, latest expiry date first and no date last, with the id
+breaking a tie. `warranty::list_for` takes the vehicle and the mileage and daily rate a caller
+already holds, as `whats_coming`, the History tab and `vehicle::get_on` do. The bounds are the absolute end, a date and an
+odometer reading, and no tool computes one from a term. `whats_coming` carries the list as
+`warranties` (always present, `[]` for none), and so do `get_vehicle` and the vehicle resource
+(`vehicle::get_on`). Search does not cover warranties
+(`docs/adr/0048-a-vehicle-holds-its-warranties-as-rows.md`).
 
 **Undo** (`services::undo`, `docs/adr/0037-leaf-deletes-can-be-undone.md`): the deletes of a
 to-do, an odometer reading, a wear reading, an incident followup, a need option and a need keep
@@ -801,8 +820,10 @@ A page is a view of the shared library, and a future page follows the same rules
   page's service row links to it, as does the page of a job it completed
   (`JobView::completed_by`), and a service is corrected only through Claude Desktop.
 - **History is read-only** (`/vehicles/{vid}/history` from `vehicle_detail::history`). Its head
-  prints the purchase, the color and the warranty, says so when the car is archived and shows
-  its sale, and links the printable history and the printable disclosures. It lists the latest 20 records
+  prints the purchase and the color, says so when the car is archived and shows its sale, and
+  links the printable history and the printable disclosures. A Warranties section lists each warranty in `warranty::list_on`
+  order (what it covers, the bounds, the `warranty::text` reading, who grants it, and the
+  conditions beneath), on an archived car's page too. It then lists the latest 20 records
   (`activity::recent`), each service linking to its page; an odometer reading's row prints its
   notes (`ActivityItem::reading_notes`, which is not serialized) or a gray "No note". Then it lists every appointment whatever its status (`appointment::history`: undated ones that still take work first, whether or not their jobs are done, then newest first by `AppointmentSummary::history_day`, which for a put-away one is the earlier of its planned date and the day it was put away, and its Date cell prints `history_when`, such as `Cancelled 2026-11-05` when the put-away day is the one used) in the shop page's appointment ledger (`row--appts`) with the shop in place of the vehicle, so a closed or cancelled appointment is reachable from here. Then come the passed milestones, every wear reading, newest day first and a day's readings in the order recorded, and the "Schedule changes" of its own schedule items (`schedule::interval_changes_for_vehicle`, each interval written by `schedule::interval_label`), newest first. A section with nothing in it is left
   out. A car's name on a service, job, appointment, milestone or shop page links to its Open
@@ -1021,7 +1042,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261211_000002_job_incidents`; the
+- **Migrations**: new migrations go after `m20261211_000003_vehicle_warranties`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

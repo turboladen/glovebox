@@ -598,29 +598,47 @@ async fn update_planned_work_names_the_incident_its_service_stopped_resolving() 
     assert_eq!(back["released_from_service_id"], service);
 }
 
-// The old car is long past its warranty date and still under the mileage
-// limit, so the stricter reading says its warranty has ended.
+// The car's own warranty is long past its date and still under its mileage
+// limit, so it has ended, and a component's coverage is still in force.
 #[tokio::test]
-async fn whats_coming_reports_each_warranty_bound() {
+async fn whats_coming_lists_every_warranty_with_its_reading() {
     let t = connect().await;
-    let add = |name: &'static str, expires_on: serde_json::Value| {
-        t.call(
+    let car = t
+        .call(
             "add_vehicle",
+            json!({ "name": "Old", "purchase_mileage": 50_000 }),
+        )
+        .await["id"]
+        .clone();
+    let bare = common::add_vehicle(&t, "Bare").await;
+    for (covers, expires_on) in [("Vehicle", "2016-01-01"), ("Turbocharger", "2099-01-01")] {
+        t.call(
+            "add_warranty",
             json!({
-                "name": name,
-                "purchase_mileage": 50_000,
-                "warranty_expires_on": expires_on,
-                "warranty_expires_miles": 60_000
+                "vehicle_id": car,
+                "covers": covers,
+                "expires_on": expires_on,
+                "expires_miles": 60_000
             }),
         )
-    };
-    let old = add("Old", json!("2016-01-01")).await["id"].clone();
-    let new = add("New", json!("2099-01-01")).await["id"].clone();
-    let bare = common::add_vehicle(&t, "Bare").await;
+        .await;
+    }
 
-    let coming = t.call("whats_coming", json!({ "vehicle_id": old })).await;
-    let w = coming["warranty"].clone();
-    assert_eq!(w["possibly_covered"], true, "{w}");
+    let coming = t.call("whats_coming", json!({ "vehicle_id": car })).await;
+    assert!(coming.get("warranty").is_none(), "{coming}");
+    let listed = coming["warranties"].as_array().unwrap();
+    assert_eq!(listed.len(), 2, "{coming}");
+    let turbo = &listed[0];
+    assert_eq!(turbo["covers"], "Turbocharger", "{coming}");
+    assert_eq!(turbo["warranty"]["in_force"], true, "{turbo}");
+    assert_eq!(turbo["warranty"]["miles_left"], 10_000);
+    assert!(
+        turbo["warranty"].get("possibly_covered").is_none(),
+        "{turbo}"
+    );
+    let own = &listed[1];
+    assert_eq!(own["covers"], "Vehicle");
+    let w = &own["warranty"];
     assert_eq!(w["in_force"], false, "{w}");
     assert_eq!(w["judged_at_miles"], coming["estimated_mileage"], "{w}");
     assert_eq!(w["date_passed"], true);
@@ -628,14 +646,8 @@ async fn whats_coming_reports_each_warranty_bound() {
     assert_eq!(w["mileage_passed"], false);
     assert_eq!(w["miles_left"], 10_000);
 
-    let w = t.call("whats_coming", json!({ "vehicle_id": new })).await["warranty"].clone();
-    assert_eq!(w["possibly_covered"], true, "{w}");
-    assert_eq!(w["in_force"], true, "{w}");
-    assert_eq!(w["date_passed"], false);
-    assert_eq!(w["miles_left"], 10_000);
-
     let due = t.call("whats_coming", json!({ "vehicle_id": bare })).await;
-    assert!(due["warranty"].is_null(), "{due}");
+    assert_eq!(due["warranties"], json!([]), "{due}");
 }
 
 // A job lists every incident it addresses, `update_planned_work` replaces

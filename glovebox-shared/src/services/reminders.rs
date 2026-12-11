@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::{
     entities::{maintenance_schedule_item, mileage_log, service_record, vehicle},
-    error::{DomainError, DomainResult},
+    error::DomainResult,
     services::schedule::{DEFAULT_WARNING_DAYS, DEFAULT_WARNING_MILES},
 };
 
@@ -161,23 +161,6 @@ pub struct BundleItem {
     pub due_in_miles: Option<i32>,
 }
 
-/// The vehicle's warranty as of the day of the read and its estimated
-/// mileage, or for a sold car the highest of its sale reading, its newest
-/// logged reading and its purchase mileage, the odometer its parts'
-/// warranties are judged at too. `judged_at_miles` names that odometer, which
-/// for a sold car differs from the response's `estimated_mileage`. A warranty ends at whichever bound comes first, so `in_force`
-/// (flattened in from `bounds` with the per-bound facts) is the reading to
-/// report. `possibly_covered` is the looser one: true while either bound still
-/// holds, so a vehicle past one bound and inside the other reads `true`.
-#[derive(Debug, Serialize, Clone)]
-pub struct WarrantyStatus {
-    pub expires_on: Option<NaiveDate>,
-    pub expires_miles: Option<i32>,
-    pub possibly_covered: bool,
-    #[serde(flatten)]
-    pub bounds: super::warranty::WarrantyBounds,
-}
-
 #[derive(Debug, Serialize)]
 pub struct RemindersResponse {
     pub vehicle_id: i32,
@@ -188,27 +171,8 @@ pub struct RemindersResponse {
     /// with the purchase date and mileage when the readings span under 30 days.
     /// It is 0.0 when the vehicle has no readings.
     pub avg_daily_miles: f64,
-    /// `None` when the vehicle has no warranty fields set.
-    pub warranty: Option<WarrantyStatus>,
     pub reminders: Vec<ReminderStatus>,
     pub bundle_suggestions: Vec<BundleSuggestion>,
-}
-
-/// The vehicle's warranty as of `today` and `mileage`, the odometer
-/// `warranty::odometer_on` gives. `None` when neither expiry field is set.
-fn warranty_status(v: &vehicle::Model, mileage: i32, today: NaiveDate) -> Option<WarrantyStatus> {
-    let bounds = super::warranty::read(
-        v.warranty_expires_on,
-        v.warranty_expires_miles,
-        mileage,
-        today,
-    )?;
-    Some(WarrantyStatus {
-        expires_on: v.warranty_expires_on,
-        expires_miles: v.warranty_expires_miles,
-        possibly_covered: bounds.date_passed == Some(false) || bounds.mileage_passed == Some(false),
-        bounds,
-    })
 }
 
 /// Number of newest odometer readings the daily rate is measured over.
@@ -374,13 +338,19 @@ pub(crate) async fn calculate_reminders_on(
     vehicle_id: i32,
     today: NaiveDate,
 ) -> DomainResult<RemindersResponse> {
-    let v = vehicle::Entity::find_by_id(vehicle_id)
-        .one(db)
-        .await?
-        .ok_or_else(|| DomainError::NotFound(format!("Vehicle {vehicle_id} not found")))?;
+    let v = super::vehicle::require(db, vehicle_id).await?;
+    calculate_reminders_for(db, &v, today).await
+}
 
+/// [`calculate_reminders`] of vehicle `v` as of `today`.
+pub(crate) async fn calculate_reminders_for(
+    db: &impl ConnectionTrait,
+    v: &vehicle::Model,
+    today: NaiveDate,
+) -> DomainResult<RemindersResponse> {
+    let vehicle_id = v.id;
     let (estimated_mileage, mileage_as_of, avg_daily_miles, mileage_is_estimate) =
-        estimate_mileage(db, vehicle_id, &v, today).await?;
+        estimate_mileage(db, vehicle_id, v, today).await?;
 
     let effective_items: Vec<maintenance_schedule_item::Model> =
         super::schedule::resolve(db, vehicle_id)
@@ -411,13 +381,13 @@ pub(crate) async fn calculate_reminders_on(
     // A service filed without an odometer reading is placed by the readings
     // around its date, which are loaded only when there is such a service.
     let readings = if all_services.iter().any(|s| s.mileage.is_none()) {
-        dated_readings(db, &v, today).await?
+        dated_readings(db, v, today).await?
     } else {
         Vec::new()
     };
 
     let ctx = ReminderContext {
-        vehicle: &v,
+        vehicle: v,
         links: &all_links,
         services: &all_services,
         readings: &readings,
@@ -440,11 +410,6 @@ pub(crate) async fn calculate_reminders_on(
     });
 
     let bundle_suggestions = calculate_bundles(&reminders);
-    // A sold car's warranty is judged at the mileage its parts' warranties are
-    // judged at, which is not the projection.
-    let warranty_mileage = super::warranty::sold_odometer(db, &v, today)
-        .await?
-        .unwrap_or(estimated_mileage);
 
     Ok(RemindersResponse {
         vehicle_id,
@@ -452,7 +417,6 @@ pub(crate) async fn calculate_reminders_on(
         mileage_is_estimate,
         mileage_as_of,
         avg_daily_miles,
-        warranty: warranty_status(&v, warranty_mileage, today),
         reminders,
         bundle_suggestions,
     })
@@ -862,19 +826,8 @@ mod tests {
         }
     }
 
-    async fn seed_vehicle(
-        db: &impl ConnectionTrait,
-        warranty_expires_on: Option<&str>,
-        warranty_expires_miles: Option<i32>,
-    ) -> i32 {
-        let mut fixture = VehicleFixture::new();
-        if let Some(on) = warranty_expires_on {
-            fixture = fixture.warranty_expires_on(&on);
-        }
-        if let Some(miles) = warranty_expires_miles {
-            fixture = fixture.warranty_expires_miles(miles);
-        }
-        fixture.insert_id(db).await
+    async fn seed_vehicle(db: &impl ConnectionTrait) -> i32 {
+        VehicleFixture::new().insert_id(db).await
     }
 
     #[tokio::test]
@@ -882,166 +835,14 @@ mod tests {
         let db = test_db().await;
         assert!(matches!(
             calculate_reminders(&db, 999).await.unwrap_err(),
-            DomainError::NotFound(_)
+            crate::error::DomainError::NotFound(_)
         ));
-    }
-
-    #[tokio::test]
-    async fn warranty_flag_is_absent_without_fields_and_reflects_date_bound() {
-        let db = test_db().await;
-
-        // No warranty fields → no flag.
-        let plain = seed_vehicle(&db, None, None).await;
-        assert!(
-            calculate_reminders(&db, plain)
-                .await
-                .unwrap()
-                .warranty
-                .is_none()
-        );
-
-        // Date bound still in the future → possibly covered.
-        let covered = seed_vehicle(&db, Some("2099-01-01"), None).await;
-        let w = calculate_reminders(&db, covered)
-            .await
-            .unwrap()
-            .warranty
-            .unwrap();
-        assert!(w.possibly_covered);
-        assert_eq!(w.expires_on, Some(date("2099-01-01")));
-
-        // Date bound in the past, no mileage bound → not covered.
-        let expired = seed_vehicle(&db, Some("2020-01-01"), None).await;
-        let w = calculate_reminders(&db, expired)
-            .await
-            .unwrap()
-            .warranty
-            .unwrap();
-        assert!(!w.possibly_covered);
-    }
-
-    #[tokio::test]
-    async fn warranty_mileage_bound_covers_until_estimate_passes_it() {
-        let db = test_db().await;
-        // Expired date but a live mileage bound: EITHER bound suffices.
-        let vid = seed_vehicle(&db, Some("2020-01-01"), Some(60_000)).await;
-        let now = days_ago(0);
-        mileage_log::ActiveModel {
-            vehicle_id: Set(vid),
-            mileage: Set(50_000),
-            recorded_at: Set(now.into()),
-            ..Default::default()
-        }
-        .insert(&db)
-        .await
-        .unwrap();
-
-        let resp = calculate_reminders(&db, vid).await.unwrap();
-        assert_eq!(resp.estimated_mileage, 50_000);
-        assert!(resp.warranty.unwrap().possibly_covered);
-
-        // Same bounds but the odometer is already past → not covered.
-        let past = seed_vehicle(&db, Some("2020-01-01"), Some(40_000)).await;
-        let now = days_ago(0);
-        mileage_log::ActiveModel {
-            vehicle_id: Set(past),
-            mileage: Set(50_000),
-            recorded_at: Set(now.into()),
-            ..Default::default()
-        }
-        .insert(&db)
-        .await
-        .unwrap();
-        assert!(
-            !calculate_reminders(&db, past)
-                .await
-                .unwrap()
-                .warranty
-                .unwrap()
-                .possibly_covered
-        );
-    }
-
-    // The first car is past its warranty date and under its mileage limit, so
-    // its warranty is over although the looser flag still reads true.
-    #[tokio::test]
-    async fn warranty_reports_each_bound_and_ends_at_the_first_one_passed() {
-        let db = test_db().await;
-        let today = date("2026-11-24");
-        let reading = |vehicle_id: i32, mileage: i32| mileage_log::ActiveModel {
-            vehicle_id: Set(vehicle_id),
-            mileage: Set(mileage),
-            recorded_at: Set(date("2026-11-24")),
-            ..Default::default()
-        };
-
-        let old = seed_vehicle(&db, Some("2020-06-30"), Some(60_000)).await;
-        reading(old, 48_500).insert(&db).await.unwrap();
-        let w = calculate_reminders_on(&db, old, today)
-            .await
-            .unwrap()
-            .warranty
-            .unwrap();
-        assert!(w.possibly_covered);
-        assert!(!w.bounds.in_force);
-        assert_eq!(w.bounds.date_passed, Some(true));
-        assert_eq!(w.bounds.days_left, Some(0));
-        assert_eq!(w.bounds.mileage_passed, Some(false));
-        assert_eq!(w.bounds.miles_left, Some(11_500));
-
-        let young = seed_vehicle(&db, Some("2026-12-24"), Some(60_000)).await;
-        reading(young, 48_500).insert(&db).await.unwrap();
-        let w = calculate_reminders_on(&db, young, today)
-            .await
-            .unwrap()
-            .warranty
-            .unwrap();
-        assert!(w.possibly_covered);
-        assert!(w.bounds.in_force);
-        assert_eq!(w.bounds.days_left, Some(30));
-        assert_eq!(w.bounds.miles_left, Some(11_500));
-
-        let driven = seed_vehicle(&db, Some("2026-12-24"), Some(40_000)).await;
-        reading(driven, 48_500).insert(&db).await.unwrap();
-        let w = calculate_reminders_on(&db, driven, today)
-            .await
-            .unwrap()
-            .warranty
-            .unwrap();
-        assert!(w.possibly_covered);
-        assert!(!w.bounds.in_force);
-        assert_eq!(w.bounds.mileage_passed, Some(true));
-        assert_eq!(w.bounds.date_passed, Some(false));
-    }
-
-    #[tokio::test]
-    async fn warranty_serializes_flat_with_null_for_a_bound_the_vehicle_lacks() {
-        let db = test_db().await;
-        let vid = seed_vehicle(&db, Some("2026-12-24"), None).await;
-        let w = calculate_reminders_on(&db, vid, date("2026-11-24"))
-            .await
-            .unwrap()
-            .warranty;
-        assert_eq!(
-            serde_json::to_value(&w).unwrap(),
-            serde_json::json!({
-                "expires_on": "2026-12-24",
-                "expires_miles": null,
-                "possibly_covered": true,
-                "in_force": true,
-                "date_passed": false,
-                "mileage_passed": null,
-                "days_left": 30,
-                "miles_left": null,
-                "judged_at_miles": null
-            })
-        );
     }
 
     #[tokio::test]
     async fn an_item_inside_its_warning_window_is_due_soon() {
         let db = test_db().await;
-        let vid = seed_vehicle(&db, None, None).await;
+        let vid = seed_vehicle(&db).await;
         let today = crate::services::today();
         let item = maintenance_schedule_item::ActiveModel {
             vehicle_id: Set(Some(vid)),
