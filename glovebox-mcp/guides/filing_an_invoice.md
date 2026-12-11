@@ -51,9 +51,13 @@
      `topic: "fixing_mistakes"` for that record. Two shops can print the same number, so when
      the two are different invoices, say so and leave both.
    - `line_items` has one entry per job on the paperwork, each with a `work_kind` of
-     `maintenance`, `mod`, `repair`, `inspection`, `recall` or `fee`. One invoice can mix kinds. A
+     `maintenance`, `mod`, `repair`, `inspection`, `recall`, `fee` or `discount`. One invoice can mix kinds. A
      recall line uses `work_kind: "recall"`. File tax, shop supplies and disposal charges as `fee`
-     lines so the lines add up to the total. Put inspection results, such as pass or fail and the
+     lines so the lines add up to the total. File a coupon, a dealer discount or a labor credit
+     as one line of kind `discount` with the negative amount the invoice shows (`cost_cents:
+     -2500` for $25 off), never as a negative `fee` and never by lowering another line. The
+     service's total stays the invoice's own total, so the lines still add up to it. A `discount`
+     line is refused when its amount is above zero. Put inspection results, such as pass or fail and the
      certificate number, in `notes`. The service's `paid_by` is who paid the invoice overall. Work the
      manufacturer paid for, such as a recall or warranty repair, uses `paid_by: "manufacturer"`
      on the service; the default `self` records it as owner-paid. A line's own `paid_by` overrides

@@ -132,9 +132,11 @@ pub struct LineItemInput {
     /// Line description, e.g. "5W-30 synthetic oil, 5qt".
     pub description: String,
     /// What kind of work this line is: `maintenance`, `mod`, `repair`,
-    /// `inspection`, `recall` (work done under a recall campaign), or `fee`
+    /// `inspection`, `recall` (work done under a recall campaign), `fee`
     /// (tax, shop supplies, disposal and similar charges on the invoice that
-    /// are not work).
+    /// are not work), or `discount` (a coupon, a dealer discount or a labor
+    /// credit, filed with the negative amount the invoice shows; a discount
+    /// line's `cost_cents` and `unit_cost_cents` are never above zero).
     pub work_kind: WorkKind,
     /// Who paid this line. Leave it out unless this line was paid by someone
     /// other than whoever paid the service. Mark a warranty or recall line on

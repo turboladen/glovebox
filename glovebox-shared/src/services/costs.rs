@@ -325,10 +325,13 @@ fn out_of_pocket_per_service(
                 .map(|l| i64::from(l.cost_cents.unwrap_or(0)))
                 .sum()
         };
+        // A negative line (a discount) can push either figure outside the
+        // total, so both branches stay between zero and the total.
+        let within_total = |cents: i64| Ord::min(Ord::max(cents, 0), Ord::max(total, 0));
         let out_of_pocket = if svc.paid_by.is_covered() {
-            Ord::min(line_cents(false), total)
+            within_total(line_cents(false))
         } else {
-            Ord::max(total - line_cents(true), 0)
+            within_total(total - line_cents(true))
         };
         out_of_pocket_by_service.insert(svc.id, out_of_pocket);
     }
@@ -2041,5 +2044,90 @@ mod tests {
         assert_empty(&s.services_with_owner_share);
         assert_eq!(s.covered_work[0].owner_paid_cents, None);
         assert!(s.by_work_kind.iter().all(|k| k.unsplit_cents == 0));
+    }
+
+    // A discount line marked for another payer must not push the owner's
+    // share outside the total.
+    #[tokio::test]
+    async fn a_discount_line_never_pushes_the_owners_share_outside_the_total() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        // The owner paid 5,400: a 6,000 repair less an 800 discount the
+        // manufacturer paid. The share is the whole total, and nothing else is
+        // covered, though the discount line is still the covered one.
+        let owner_paid = file_service(
+            &db,
+            vid,
+            Payer::Owner,
+            5_400,
+            None,
+            vec![
+                line_of("Brake job", WorkKind::Repair, 6_000),
+                NewLineItem {
+                    paid_by: Some(Payer::Manufacturer),
+                    ..line_of("Coupon", WorkKind::Discount, -800)
+                },
+            ],
+        )
+        .await;
+        let s = summary(&db, vid).await.unwrap();
+        assert_eq!((s.out_of_pocket_cents, s.covered_cents), (5_400, 0));
+        let work = &s.covered_work[0];
+        assert_eq!(work.service_id, owner_paid);
+        assert_eq!(
+            (work.out_of_pocket_cents, work.covered_by_others_cents),
+            (5_400, 0)
+        );
+        assert_eq!(work.lines.len(), 1);
+        assert_eq!(work.lines[0].cost_cents, Some(-800));
+
+        // The insurer paid 20,000: a 25,000 repair less a 5,000 discount marked
+        // for the owner. The owner paid nothing.
+        let other = seed_vehicle(&db, None).await;
+        file_service(
+            &db,
+            other,
+            Payer::Insurance,
+            20_000,
+            None,
+            vec![
+                line_of("Door skin", WorkKind::Repair, 25_000),
+                NewLineItem {
+                    paid_by: Some(Payer::Owner),
+                    ..line_of("Coupon", WorkKind::Discount, -5_000)
+                },
+            ],
+        )
+        .await;
+        let s = summary(&db, other).await.unwrap();
+        assert_eq!((s.out_of_pocket_cents, s.covered_cents), (0, 20_000));
+        assert_eq!(s.covered_work[0].covered_by_others_cents, 20_000);
+    }
+
+    #[tokio::test]
+    async fn by_work_kind_reports_discounts_on_their_own_and_leaves_fees_alone() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        let id = insert_service(&db, vid, "2026-11-03", Some(5_400), Payer::Owner).await;
+        insert_line(&db, id, "Brake job", WorkKind::Repair, Some(6_000), None).await;
+        insert_line(&db, id, "Coupon", WorkKind::Discount, Some(-800), None).await;
+        insert_line(&db, id, "Shop supplies", WorkKind::Fee, Some(200), None).await;
+
+        let kinds = summary(&db, vid).await.unwrap().by_work_kind;
+        let figures: Vec<(WorkKind, usize, i64)> = kinds
+            .iter()
+            .map(|k| (k.work_kind, k.line_count, k.cost_cents))
+            .collect();
+        assert_eq!(
+            figures,
+            [
+                (WorkKind::Repair, 1, 6_000),
+                (WorkKind::Fee, 1, 200),
+                (WorkKind::Discount, 1, -800),
+            ]
+        );
+        let discount = kinds.last().unwrap();
+        assert_eq!(discount.out_of_pocket_cents, -800);
+        assert_eq!(discount.covered_cents, 0);
     }
 }

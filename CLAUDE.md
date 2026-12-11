@@ -373,8 +373,10 @@ leaves it resolved and the refusal never names it (`incident::set_resolution` is
 The refusal also leaves out an incident another service still resolves, since neither answer
 changes it (`incident::resolved_by_service` drops both kinds).
 Every service read carries `lines_total_cents`, and a `note` when the total differs from it (the
-kinds are `maintenance`, `mod`, `repair`, `inspection`, `recall` and `fee`; payers are `self`,
-`insurance`, `third_party` and `manufacturer`). A line may carry its own `paid_by`
+kinds are `maintenance`, `mod`, `repair`, `inspection`, `recall`, `fee` and `discount`; payers
+are `self`, `insurance`, `third_party` and `manufacturer`). A `discount` line (a coupon, a dealer
+discount or a labor credit) never has an amount above zero, and no other kind is checked for sign
+(`docs/adr/0043-a-discount-is-its-own-line-kind.md`). A line may carry its own `paid_by`
 (`service_record::effective_payer` gives the line's own value, else the service's), and
 `cost_summary` judges out-of-pocket and covered amounts per line. Every line in a service read also
 carries `effective_paid_by` (its own `paid_by`, else the service's; the stored `paid_by` stays

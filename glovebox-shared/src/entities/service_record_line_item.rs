@@ -15,6 +15,9 @@ crate::vocab::vocabulary! {
         // A fee is a charge on the invoice that is not work, such as tax,
         // shop supplies or disposal.
         Fee => "fee",
+        // A discount is a credit on the invoice, such as a coupon, a dealer
+        // discount or a labor credit. Its amount is zero or less.
+        Discount => "discount",
     }
 }
 

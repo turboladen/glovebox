@@ -4406,3 +4406,24 @@ async fn a_stated_owner_share_is_what_the_service_page_and_costs_tab_say_was_pai
         assert!(rows.contains(&row.to_owned()), "missing {row}: {rows:?}");
     }
 }
+
+// A coupon is one line of kind `discount` with a negative amount, and its
+// kind prints as the label the other kinds use.
+#[tokio::test]
+async fn a_service_page_prints_a_discount_line_with_its_kind_and_negative_amount() {
+    use glovebox_shared::inputs::service_record::NewServiceRecord;
+    let input = NewServiceRecord {
+        service_date: date("2026-11-03"),
+        total_cost_cents: Some(47_500),
+        line_items: Some(vec![
+            priced_line("Oil change", WorkKind::Maintenance, 50_000),
+            priced_line("Coupon", WorkKind::Discount, -2_500),
+        ]),
+        ..Default::default()
+    };
+    let (_, _, body) = service_page_of(db().await, input).await;
+    assert_eq!(
+        section_rows(&body, "Lines"),
+        ["Oil change Maintenance $500.00", "Coupon Discount -$25.00"]
+    );
+}

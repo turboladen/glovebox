@@ -40,16 +40,19 @@ impl GloveboxMcp {
                        `recall` line normally is), and a line the owner paid on a covered invoice \
                        is marked `self`. Put each job on the paperwork in `line_items` with a \
                        `work_kind` (`maintenance`, `mod`, `repair`, `inspection`, `recall` for \
-                       work done under a recall campaign, or `fee` for tax, shop supplies and \
-                       disposal charges, so the lines add up to the total). Each line in a read \
-                       carries `effective_paid_by`, its own `paid_by` or else the service's. The \
-                       result carries `lines_total_cents` (the sum of all lines) and, when it \
-                       differs from `total_cost_cents`, a `note` stating both amounts; that is \
-                       information, never an error, and a `fee` line records the difference. \
-                       `message` is a different key: it appears only when the call hit an \
-                       already-recorded invoice number. List anything installed in `parts` so \
-                       each part is created and installed by this service. A part already \
-                       recorded with `record_part` (e.g. bought before the visit) goes in \
+                       work done under a recall campaign, `fee` for tax, shop supplies and \
+                       disposal charges, or `discount` for a coupon, a dealer discount or a labor \
+                       credit, filed with the negative amount the invoice shows and never above \
+                       zero, so the lines add up to the total). Each line in a read carries \
+                       `effective_paid_by`, its own `paid_by` or else the service's. The result \
+                       carries `lines_total_cents` (the sum of all lines) and, when it differs \
+                       from `total_cost_cents`, a `note` stating both amounts; that is \
+                       information, never an error: when the lines add up to less than the total, \
+                       a `fee` line records the difference, and when they add up to more, a \
+                       `discount` line does. `message` is a different key: it appears only when \
+                       the call hit an already-recorded invoice number. List anything installed \
+                       in `parts` so each part is created and installed by this service. A part \
+                       already recorded with `record_part` (e.g. bought before the visit) goes in \
                        `part_ids` instead, by its id from `list_parts`, and is marked installed \
                        by this service; do not list it again under `parts`. A part with \
                        `supplied_by: \"self\"` was paid for elsewhere, so its `cost_cents` is not \

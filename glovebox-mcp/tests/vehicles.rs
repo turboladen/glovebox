@@ -517,7 +517,8 @@ async fn a_vocabulary_argument_lists_its_values_in_the_schema() {
         "repair",
         "inspection",
         "recall",
-        "fee"
+        "fee",
+        "discount"
     ]);
     let suppliers = json!(["self", "shop"]);
     let part_statuses = json!(["purchased", "installed", "replaced", "returned"]);

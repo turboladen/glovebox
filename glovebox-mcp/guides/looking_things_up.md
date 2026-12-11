@@ -42,7 +42,7 @@ entries, call the total a floor and name those services (date and description). 
 services a shop or someone else performed; a service Steve did himself has no invoice, so it is
 never listed. `history_starts_on` dates the starting reading: when it is after `from`, no reading was that
 early, the miles before it are missing and the rate reads high, so say so. `by_work_kind` splits the lines into maintenance, repairs, mods
-and the rest, each with what Steve paid and what someone else covered. That split is by line, so do not compare
+and the rest (coupons and credits are their own kind, `discount`, with negative amounts), each with what Steve paid and what someone else covered. That split is by line, so do not compare
 it with the summary's own `out_of_pocket_cents` and `covered_cents` or present it as a share of
 them. A service that states `owner_paid_cents` is out of pocket by exactly that figure, so
 its lines are in no payer split: their amounts are in `unsplit_cents`, which makes a kind's
