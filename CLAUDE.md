@@ -270,8 +270,11 @@ per warranty, cascading with the vehicle, with CHECK constraints that a row has 
 and a start not after its end), copies each vehicle's stored warranty into a row covering
 `Vehicle`, a stored mileage of zero or less copied as no bound, and drops `vehicles.warranty_expires_on`
 and `warranty_expires_miles`, and `m20261211_000004_shop_predecessor`, which adds `shops.predecessor_shop_id`
-(`ON DELETE SET NULL`, with an index and a CHECK that a shop is not its own predecessor). They run
-on startup.
+(`ON DELETE SET NULL`, with an index and a CHECK that a shop is not its own predecessor).
+`m20261211_000005_part_install_basis` adds `parts.install_basis` and `parts.install_verified_on`
+with CHECK constraints that the basis is one of three values, sits only on an installed or replaced part, and
+that a verified day goes only with `owner_verified`, and sets nothing on stored parts. They run on
+startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -479,7 +482,16 @@ install, replacement and return columns are written only through `part::PartStat
 `part::Fitting` (a correction) and `part::NewFitting` (a new part) move: install details need
 `installed` or `replaced`, replacement details need `replaced`, a replaced part goes back to
 `installed` only when the same call clears its replacement date and odometer, and a service that
-installs a replaced part clears them. Whether a part has arrived is one fact, `part::Receipt`
+installs a replaced part clears them. How the owner knows an installed or replaced part is on the car is one fact, `part::HowKnown`
+(`NotRecorded`, `InvoiceListsPart`, `InvoiceMentionsCustomerParts` or `OwnerVerified` on an optional
+day), a field of `Install` that `PartState::write` stores as `parts.install_basis` and
+`install_verified_on`, so a part that comes off the car loses it and a replaced part keeps it. A basis
+on a part that is not on the car is `Invalid` on `install_basis`, and a verified day with another
+basis is `Invalid` on `install_verified_on`. `correct_part` and `record_part` take both keys;
+`record_service` takes `install_basis` on each inline part and `fitted_parts_basis` for `part_ids`,
+and `correct_service` takes `fitted_parts_basis`, never `owner_verified`, which only `correct_part`
+stores. No tool chooses a basis for the owner (`docs/adr/0050-a-part-records-how-its-install-is-known.md`).
+Whether a part has arrived is one fact, `part::Receipt`
 (`NotReceived`, or `Received` on a day or on `Arrival::UnknownDay`), which only `Receipt::write`
 stores, as `parts.received` beside `received_on`: a part the owner holds with no known arrival day is
 received with no day, and `need::stage` and every other reader of the fact go through
@@ -891,7 +903,7 @@ A page is a view of the shared library, and a future page follows the same rules
   seller, the cost, the days the part records (the install entry links to its service, and reads
   `at a service` only when the service's date cannot be read), the `warranty::text` reading on a
   purchased or installed part only, and beneath it the return reason, the job it was bought for
-  (unlinked on a returned part, since the job page lists only the parts its needs hold), a kit's items and its notes. Its head counts the parts and sums the ones bought outside an invoice
+  (unlinked on a returned part, since the job page lists only the parts its needs hold), how the install is known (`HowKnown::text`, one sentence, only for a part with a basis), a kit's items and its notes. Its head counts the parts and sums the ones bought outside an invoice
   by `costs::is_spend_beyond_invoices`, the rule the cost summary counts them by. Its rows use the one parts grid (`row--parts`), and a vehicle with no part
   gets a sentence. `docs/adr/0033-the-web-page-shows-past-appointments-and-parts.md` records why.
 - **A closed or cancelled appointment's page keeps its forms.** No need write looks at the
@@ -1044,8 +1056,8 @@ role per control style, and `YYYY-MM-DD` dates.
   macro refuses a doc comment on a variant, because one turns the schema's `enum` list into
   `oneOf`. A query filter takes a variant (`Column::Status.eq(JobStatus::Planned)`), never a
   string literal. Adding a value is one line in the macro call (and, for
-  `research_finding::FindingStatus`, `FindingCategory` and `FindingSeverity` and
-  `research_report::ReportType`, a migration that rewrites its CHECK), and every program must be
+  `research_finding::FindingStatus`, `FindingCategory` and `FindingSeverity`,
+  `research_report::ReportType` and `part::InstallBasis`, a migration that rewrites its CHECK), and every program must be
   rebuilt with it, because an older binary cannot read a row that holds the new value. Removing
   or renaming one needs a migration that rewrites the rows, placed after
   `m20261115_000001_vocabulary_values`, whose lists stay as written.
@@ -1058,7 +1070,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261211_000004_shop_predecessor`; the
+- **Migrations**: new migrations go after `m20261211_000005_part_install_basis`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

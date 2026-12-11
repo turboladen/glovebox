@@ -282,6 +282,7 @@ mod tests {
                 service_id: None,
                 date: Some(date(on)),
                 odometer: Some(odometer),
+                ..Install::default()
             }),
             ..bought(name, on)
         }
@@ -356,6 +357,7 @@ mod tests {
                 service_id: None,
                 date: Some(date("2024-05-01")),
                 odometer: Some(30_000),
+                ..Install::default()
             }),
             ..bought("Battery", "2024-05-01")
         };
@@ -515,6 +517,7 @@ mod tests {
                 service_id: None,
                 date: Some(date("2026-01-01")),
                 odometer: None,
+                ..Install::default()
             }),
             ..bought("Battery", "2026-01-01")
         };
@@ -556,6 +559,7 @@ mod tests {
                 service_id: None,
                 date: installed.map(date),
                 odometer: None,
+                ..Install::default()
             }),
             ..Default::default()
         };
@@ -591,6 +595,7 @@ mod tests {
                 service_id: Some(service),
                 date: None,
                 odometer: None,
+                ..Install::default()
             }),
             ..bought("Cabin filter", "2026-10-01")
         };

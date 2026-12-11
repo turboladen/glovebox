@@ -30,31 +30,199 @@ impl Arrival {
 
 use crate::{
     dates,
-    entities::part::{PartStatus, Supplier},
+    entities::part::{self, InstallBasis, PartStatus, Supplier},
     error::{DomainError, DomainResult},
 };
 
-/// The service, date and odometer reading a part was installed with. Each
-/// may be unknown.
+/// How the owner knows a part is on the car, with the day the owner looked
+/// when that is known.
+// `parts.install_basis` and `parts.install_verified_on` are written only
+// through this enum, so the pair always holds a state the CHECK constraints accept.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HowKnown {
+    /// Nobody has said.
+    #[default]
+    NotRecorded,
+    InvoiceListsPart,
+    InvoiceMentionsCustomerParts,
+    OwnerVerified(Option<NaiveDate>),
+}
+
+impl HowKnown {
+    /// What `p` records.
+    #[must_use]
+    pub fn of(p: &part::Model) -> Self {
+        Self::read(p.install_basis, p.install_verified_on)
+    }
+
+    // The one place a stored pair becomes a state, with `fields` the one place
+    // a state becomes the pair. A day that goes with no `owner_verified` is
+    // dropped here, and `from_fields` is where one is refused.
+    fn read(basis: Option<InstallBasis>, day: Option<NaiveDate>) -> Self {
+        match basis {
+            None => Self::NotRecorded,
+            Some(InstallBasis::InvoiceListsPart) => Self::InvoiceListsPart,
+            Some(InstallBasis::InvoiceMentionsCustomerParts) => Self::InvoiceMentionsCustomerParts,
+            Some(InstallBasis::OwnerVerified) => Self::OwnerVerified(day),
+        }
+    }
+
+    /// The basis and the day the state stores, `None` for what nobody said.
+    #[must_use]
+    pub fn fields(self) -> (Option<InstallBasis>, Option<NaiveDate>) {
+        match self {
+            Self::NotRecorded => (None, None),
+            Self::InvoiceListsPart => (Some(InstallBasis::InvoiceListsPart), None),
+            Self::InvoiceMentionsCustomerParts => {
+                (Some(InstallBasis::InvoiceMentionsCustomerParts), None)
+            }
+            Self::OwnerVerified(day) => (Some(InstallBasis::OwnerVerified), day),
+        }
+    }
+
+    /// The stored basis, `None` when nobody has said.
+    #[must_use]
+    pub fn basis(self) -> Option<InstallBasis> {
+        self.fields().0
+    }
+
+    /// The day the owner looked at the car, when it is known.
+    #[must_use]
+    pub fn verified_on(self) -> Option<NaiveDate> {
+        self.fields().1
+    }
+
+    /// The state a basis and a day describe.
+    ///
+    /// # Errors
+    /// `Invalid` on `install_verified_on` for a day sent with any basis but
+    /// `owner_verified`, or with none.
+    pub fn from_fields(basis: Option<InstallBasis>, day: Option<NaiveDate>) -> DomainResult<Self> {
+        if day.is_some() && basis != Some(InstallBasis::OwnerVerified) {
+            return Err(DomainError::invalid(
+                "install_verified_on",
+                "is the day the owner looked at the car, so it goes with a basis of owner_verified",
+            ));
+        }
+        Ok(Self::read(basis, day))
+    }
+
+    /// What is left of this state once the part leaves the service that
+    /// installed it: the owner's own check, and nothing an invoice said.
+    #[must_use]
+    pub fn without_invoice(self) -> Self {
+        match self {
+            checked @ Self::OwnerVerified(_) => checked,
+            _ => Self::NotRecorded,
+        }
+    }
+
+    /// This state with the fields a correction sends put in place: an absent
+    /// field keeps the stored value, and changing the basis drops the stored
+    /// day, so clearing the basis clears the day.
+    ///
+    /// # Errors
+    /// `Invalid` on `install_verified_on` when the correction sends a day
+    /// and the basis, once it is applied, is not `owner_verified`.
+    pub(crate) fn patched(
+        self,
+        basis: Option<Option<InstallBasis>>,
+        day: Option<Option<NaiveDate>>,
+    ) -> DomainResult<Self> {
+        let next = basis.unwrap_or(self.basis());
+        let kept = if next == self.basis() {
+            self.verified_on()
+        } else {
+            None
+        };
+        Self::from_fields(next, day.unwrap_or(kept))
+    }
+
+    /// Refuses a verified day after today.
+    pub(crate) fn refuse_future_day(self) -> DomainResult<()> {
+        self.verified_on().map_or(Ok(()), |day| {
+            crate::services::refuse_after_today("install_verified_on", day)
+        })
+    }
+
+    /// The line a page prints under a fitted part, or `None` when nobody has
+    /// said how the install is known.
+    #[must_use]
+    pub fn text(self) -> Option<String> {
+        match self {
+            Self::NotRecorded => None,
+            Self::InvoiceListsPart => Some("The invoice lists this part.".to_owned()),
+            Self::InvoiceMentionsCustomerParts => Some(
+                "The invoice says the shop fitted the customer's parts and names none.".to_owned(),
+            ),
+            Self::OwnerVerified(None) => Some("The owner checked it on the car.".to_owned()),
+            Self::OwnerVerified(Some(day)) => Some(format!(
+                "The owner checked it on the car on {}.",
+                crate::services::date_label(day)
+            )),
+        }
+    }
+}
+
+/// Refuses a basis on a part that is not on the car, which only an
+/// installed or replaced part takes.
+///
+/// # Errors
+/// `Invalid` on `install_basis` when `sets_basis` is true.
+pub(crate) fn refuse_basis_off_car(sets_basis: bool) -> DomainResult<()> {
+    if sets_basis {
+        return Err(DomainError::invalid(
+            "install_basis",
+            "can only be recorded for an installed or replaced part",
+        ));
+    }
+    Ok(())
+}
+
+/// The service, date and odometer reading a part was installed with, and
+/// how the owner knows it is on the car. Each may be unknown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Install {
     pub service_id: Option<i32>,
     pub date: Option<NaiveDate>,
     pub odometer: Option<i32>,
+    pub how_known: HowKnown,
 }
 
 impl Install {
-    pub(crate) fn is_empty(&self) -> bool {
-        *self == Self::default()
+    /// Whether the service, date and odometer are all unknown.
+    // The basis is not among them: a purchased part is judged on it apart, so
+    // that a basis on one is `Invalid` and not a `BadRequest` about details.
+    pub(crate) fn lacks_details(&self) -> bool {
+        self.service_id.is_none() && self.date.is_none() && self.odometer.is_none()
     }
 
-    /// These details with each field `patch` sends put in place.
-    pub(crate) fn patched(self, patch: InstallPatch) -> Self {
+    /// These details once the service that installed the part is dropped:
+    /// the service is cleared and an invoice basis goes with it.
+    pub(crate) fn leaving_service(self) -> Self {
         Self {
-            service_id: patch.service_id.unwrap_or(self.service_id),
+            service_id: None,
+            how_known: self.how_known.without_invoice(),
+            ..self
+        }
+    }
+
+    /// These details with each field `patch` sends put in place. A part moved
+    /// to another service, or off every service, keeps no invoice basis unless
+    /// the patch sends one.
+    pub(crate) fn patched(self, patch: InstallPatch) -> DomainResult<Self> {
+        let service_id = patch.service_id.unwrap_or(self.service_id);
+        let held = if service_id == self.service_id || patch.basis.is_some() {
+            self.how_known
+        } else {
+            self.how_known.without_invoice()
+        };
+        Ok(Self {
+            service_id,
             date: patch.date.unwrap_or(self.date),
             odometer: patch.odometer.unwrap_or(self.odometer),
-        }
+            how_known: held.patched(patch.basis, patch.verified_on)?,
+        })
     }
 }
 
@@ -65,6 +233,8 @@ pub struct InstallPatch {
     pub service_id: Option<Option<i32>>,
     pub date: Option<Option<NaiveDate>>,
     pub odometer: Option<Option<i32>>,
+    pub basis: Option<Option<InstallBasis>>,
+    pub verified_on: Option<Option<NaiveDate>>,
 }
 
 impl InstallPatch {
@@ -72,6 +242,11 @@ impl InstallPatch {
         matches!(self.service_id, Some(Some(_)))
             || matches!(self.date, Some(Some(_)))
             || matches!(self.odometer, Some(Some(_)))
+    }
+
+    /// Whether the patch sets a basis or a verified day.
+    pub(crate) fn sets_basis(&self) -> bool {
+        matches!(self.basis, Some(Some(_))) || matches!(self.verified_on, Some(Some(_)))
     }
 }
 
@@ -138,7 +313,10 @@ impl Fitting {
                         .into(),
                 ))
             }
-            Some(PartStatus::Purchased) => Ok(Self::Purchased),
+            Some(PartStatus::Purchased) => {
+                refuse_basis_off_car(install.sets_basis())?;
+                Ok(Self::Purchased)
+            }
             Some(PartStatus::Installed) if replace.sets_any() => Err(DomainError::BadRequest(
                 "An installed part takes no replacement details; set its status to replaced with \
                  them"
@@ -180,11 +358,14 @@ impl NewFitting {
     pub fn from_fields(status: Option<PartStatus>, install: Install) -> DomainResult<Self> {
         match status.unwrap_or(PartStatus::Purchased) {
             PartStatus::Returned => Err(returned_refused()),
-            PartStatus::Purchased if !install.is_empty() => Err(DomainError::BadRequest(
+            PartStatus::Purchased if !install.lacks_details() => Err(DomainError::BadRequest(
                 "A purchased part takes no install details; record it as installed with them"
                     .into(),
             )),
-            PartStatus::Purchased => Ok(Self::Purchased),
+            PartStatus::Purchased => {
+                refuse_basis_off_car(install.how_known != HowKnown::NotRecorded)?;
+                Ok(Self::Purchased)
+            }
             PartStatus::Installed => Ok(Self::Installed(install)),
             PartStatus::Replaced => Ok(Self::Replaced(install)),
         }
@@ -218,6 +399,10 @@ pub struct NewPart {
     /// need in the same transaction. The need must be on the same vehicle and
     /// have no part linked. Plain part creation ignores this field.
     pub need_id: Option<i32>,
+    /// How the invoice backs a part created inline on a service invoice,
+    /// honored there only; plain part creation ignores it. Never
+    /// `owner_verified`.
+    pub install_basis: Option<InstallBasis>,
     /// The items inside a part bought as a kit, in the order they print.
     pub contents: Vec<NewPartContent>,
     /// What the part replaces, so its install starts a new wear series.
@@ -280,6 +465,8 @@ pub struct PartFilter {
     /// case and surrounding spaces, tabs and line breaks. A blank reference
     /// matches nothing.
     pub order_ref: Option<String>,
+    /// Only the parts recorded with this install basis.
+    pub install_basis: Option<InstallBasis>,
     /// The most parts returned, counted from the newest.
     pub limit: Option<u32>,
 }

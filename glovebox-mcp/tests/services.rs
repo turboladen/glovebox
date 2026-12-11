@@ -2881,3 +2881,225 @@ async fn every_reply_key_a_guide_names_is_in_the_short_form() {
         );
     }
 }
+
+#[tokio::test]
+async fn an_invoice_records_how_each_fitted_part_is_known_and_refuses_the_owners_check() {
+    let c = connect().await;
+    let v = vehicle::create(&c.db, new_vehicle("Daily"))
+        .await
+        .unwrap()
+        .id;
+    let held = c
+        .call(
+            "record_part",
+            json!({ "vehicle_id": v, "name": "Bought pads", "seller": "FCP Euro" }),
+        )
+        .await;
+
+    let out = c
+        .call_full(
+            "record_service",
+            json!({
+                "vehicle_id": v, "service_date": "2026-11-10", "description": "Brakes",
+                "part_ids": [held["id"]],
+                "fitted_parts_basis": "invoice_mentions_customer_parts",
+                "parts": [
+                    {"name": "Listed rotor", "install_basis": "invoice_lists_part"},
+                    {"name": "Plain clip"}
+                ]
+            }),
+        )
+        .await;
+    let basis_of = |name: &str| {
+        out["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("{name}: {out}"))
+            .get("install_basis")
+            .cloned()
+    };
+    assert_eq!(
+        basis_of("Bought pads"),
+        Some(json!("invoice_mentions_customer_parts"))
+    );
+    assert_eq!(basis_of("Listed rotor"), Some(json!("invoice_lists_part")));
+    assert_eq!(
+        basis_of("Plain clip"),
+        None,
+        "no tool chooses a basis: {out}"
+    );
+
+    // An invoice cannot verify a part, on either path, and nothing is
+    // recorded when it tries.
+    let before = c.call("list_services", json!({ "vehicle_id": v })).await;
+    let err = c
+        .call_err(
+            "record_service",
+            json!({
+                "vehicle_id": v, "service_date": "2026-11-11", "description": "More",
+                "parts": [{"name": "Clip", "install_basis": "owner_verified"}]
+            }),
+        )
+        .await;
+    assert!(err.contains("owner_verified"), "got: {err}");
+    assert!(err.contains("part 1's"), "the part is named: {err}");
+    let err = c
+        .call_err(
+            "record_service",
+            json!({
+                "vehicle_id": v, "service_date": "2026-11-11", "description": "More",
+                "part_ids": [held["id"]], "fitted_parts_basis": "owner_verified"
+            }),
+        )
+        .await;
+    assert!(err.contains("fitted_parts_basis"), "got: {err}");
+    assert_eq!(
+        c.call("list_services", json!({ "vehicle_id": v })).await,
+        before
+    );
+}
+
+#[tokio::test]
+async fn correcting_a_service_can_record_the_basis_of_the_parts_it_adds() {
+    let c = connect().await;
+    let v = vehicle::create(&c.db, new_vehicle("Daily"))
+        .await
+        .unwrap()
+        .id;
+    let service = c
+        .call(
+            "record_service",
+            json!({ "vehicle_id": v, "service_date": "2026-11-10", "description": "Brakes" }),
+        )
+        .await;
+    let part = c
+        .call("record_part", json!({ "vehicle_id": v, "name": "Pads" }))
+        .await;
+
+    c.call(
+        "correct_service",
+        json!({
+            "vehicle_id": v, "service_id": service["id"], "part_ids": [part["id"]],
+            "fitted_parts_basis": "invoice_lists_part"
+        }),
+    )
+    .await;
+    let full = c
+        .call("list_parts", json!({ "vehicle_id": v, "detail": "full" }))
+        .await;
+    assert_eq!(full[0]["status"], "installed");
+    assert_eq!(full[0]["install_basis"], "invoice_lists_part");
+
+    // Sending the list again without a basis keeps the one the service gave.
+    c.call(
+        "correct_service",
+        json!({ "vehicle_id": v, "service_id": service["id"], "part_ids": [part["id"]] }),
+    )
+    .await;
+    let full = c
+        .call("list_parts", json!({ "vehicle_id": v, "detail": "full" }))
+        .await;
+    assert_eq!(full[0]["install_basis"], "invoice_lists_part");
+
+    common::assert_unknown_field_rejected(
+        &c,
+        "correct_service",
+        json!({ "vehicle_id": v, "service_id": service["id"], "parts_basis": "x" }),
+        "parts_basis",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_correction_gives_its_basis_to_the_added_parts_and_not_to_the_owners_check() {
+    let c = connect().await;
+    let v = vehicle::create(&c.db, new_vehicle("Daily"))
+        .await
+        .unwrap()
+        .id;
+    let a = c
+        .call("record_part", json!({ "vehicle_id": v, "name": "A" }))
+        .await;
+    let b = c
+        .call("record_part", json!({ "vehicle_id": v, "name": "B" }))
+        .await;
+    let service = c
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": v, "service_date": "2026-11-10", "description": "Brakes",
+                "part_ids": [a["id"]]
+            }),
+        )
+        .await;
+    c.call(
+        "correct_part",
+        json!({
+            "vehicle_id": v, "part_id": a["id"], "install_basis": "owner_verified",
+            "install_verified_on": "2026-12-01"
+        }),
+    )
+    .await;
+
+    c.call(
+        "correct_service",
+        json!({
+            "vehicle_id": v, "service_id": service["id"], "part_ids": [a["id"], b["id"]],
+            "fitted_parts_basis": "invoice_lists_part"
+        }),
+    )
+    .await;
+
+    let full = c
+        .call("list_parts", json!({ "vehicle_id": v, "detail": "full" }))
+        .await;
+    let part = |name: &str| {
+        full.as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(part("A")["install_basis"], "owner_verified");
+    assert_eq!(part("A")["install_verified_on"], "2026-12-01");
+    assert_eq!(part("B")["install_basis"], "invoice_lists_part");
+}
+
+#[tokio::test]
+async fn a_basis_sent_with_no_part_ids_is_refused() {
+    let c = connect().await;
+    let v = vehicle::create(&c.db, new_vehicle("Daily"))
+        .await
+        .unwrap()
+        .id;
+    let service = c
+        .call(
+            "record_service",
+            json!({ "vehicle_id": v, "service_date": "2026-11-10", "description": "Brakes" }),
+        )
+        .await;
+    for basis in ["invoice_lists_part", "owner_verified"] {
+        let err = c
+            .call_err(
+                "correct_service",
+                json!({
+                    "vehicle_id": v, "service_id": service["id"], "fitted_parts_basis": basis
+                }),
+            )
+            .await;
+        assert!(err.contains("fitted_parts_basis"), "got: {err}");
+        let err = c
+            .call_err(
+                "record_service",
+                json!({
+                    "vehicle_id": v, "service_date": "2026-11-11", "description": "More",
+                    "part_ids": [], "fitted_parts_basis": basis
+                }),
+            )
+            .await;
+        assert!(err.contains("fitted_parts_basis"), "got: {err}");
+    }
+}

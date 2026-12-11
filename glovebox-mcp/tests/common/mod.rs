@@ -192,6 +192,7 @@ pub fn minimal_service(date: &(impl ToString + ?Sized), description: &str) -> Ne
         payer_note: None,
         schedule_item_ids: None,
         part_ids: None,
+        fitted_parts_basis: None,
         line_items: None,
         invoice_ref: None,
         end_date: None,

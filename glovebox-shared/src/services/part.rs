@@ -7,14 +7,14 @@ use serde::Serialize;
 use crate::{
     entities::{
         job_need,
-        part::{self, PartStatus, Supplier},
+        part::{self, InstallBasis, PartStatus, Supplier},
         part_content, service_record, vehicle,
     },
     error::{DomainError, DomainResult},
     inputs::{
         part::{
-            Fitting, Install, InstallPatch, NewFitting, NewPart, NewPartContent, PartFilter,
-            UpdatePart,
+            Fitting, Install, NewFitting, NewPart, NewPartContent, PartFilter, UpdatePart,
+            refuse_basis_off_car,
         },
         wear::WearTag,
     },
@@ -124,7 +124,7 @@ pub(crate) async fn relink_returned(
         .collect())
 }
 
-pub use crate::inputs::part::Arrival;
+pub use crate::inputs::part::{Arrival, HowKnown};
 
 /// Whether a part has arrived, and the day when that is known.
 // Every write of `received` and `received_on` goes through `Receipt::write`,
@@ -206,9 +206,8 @@ impl Receipt {
 
 /// Where a part stands, with the details its status takes.
 // Every write of the status, install, replacement and return columns of
-// `parts` goes through `PartState::write`, except two bulk writes that patch
-// the install details of fitted parts (`follow_service` and the done-another-way
-// release) and the `ON DELETE SET NULL` keys, which the CHECK constraints keep
+// `parts` goes through `PartState::write`, except the bulk write that moves
+// the install date and odometer of fitted parts (`follow_service`) and the `ON DELETE SET NULL` keys, which the CHECK constraints keep
 // inside a state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PartState {
@@ -237,22 +236,22 @@ impl PartState {
             service_id: p.installed_service_id,
             date: p.installed_date,
             odometer: p.installed_odometer,
+            how_known: HowKnown::of(p),
         };
         let replaced = p.replaced_date.is_some() || p.replaced_odometer.is_some();
         let returned = p.returned_on.is_some()
             || p.return_reason.is_some()
             || p.returned_from_need_id.is_some();
+        let off_car = install.lacks_details() && install.how_known == HowKnown::NotRecorded;
         let state = match p.status {
-            PartStatus::Purchased if install.is_empty() && !replaced && !returned => {
-                Some(Self::Purchased)
-            }
+            PartStatus::Purchased if off_car && !replaced && !returned => Some(Self::Purchased),
             PartStatus::Installed if !replaced && !returned => Some(Self::Installed(install)),
             PartStatus::Replaced if !returned => Some(Self::Replaced {
                 install,
                 on: p.replaced_date,
                 odometer: p.replaced_odometer,
             }),
-            PartStatus::Returned if install.is_empty() && !replaced => {
+            PartStatus::Returned if off_car && !replaced => {
                 match (p.returned_on, &p.return_reason) {
                     (Some(on), Some(reason)) => Some(Self::Returned {
                         on,
@@ -294,6 +293,12 @@ impl PartState {
         }
     }
 
+    /// Refuses a verified day after today.
+    fn check_basis(&self) -> DomainResult<()> {
+        self.install()
+            .map_or(Ok(()), |install| install.how_known.refuse_future_day())
+    }
+
     fn status(&self) -> PartStatus {
         match self {
             Self::Purchased => PartStatus::Purchased,
@@ -329,6 +334,10 @@ impl PartState {
         active.installed_service_id = Set(install.service_id);
         active.installed_date = Set(install.date);
         active.installed_odometer = Set(install.odometer);
+        (active.install_basis, active.install_verified_on) = {
+            let (basis, day) = install.how_known.fields();
+            (Set(basis), Set(day))
+        };
         active.replaced_date = Set(replaced_on);
         active.replaced_odometer = Set(replaced_odometer);
         active.returned_on = Set(returned_on);
@@ -354,6 +363,12 @@ impl PartState {
         let refused = |message: String| Err(DomainError::BadRequest(message));
         // A fitted part's install details are the base a change patches.
         let base = self.install().unwrap_or_default();
+        // A part off the car takes no basis, whichever of the arms below it meets.
+        if let (Self::Purchased | Self::Returned { .. }, Fitting::Keep(install, _)) =
+            (&self, &change)
+        {
+            refuse_basis_off_car(install.sets_basis())?;
+        }
         let next = match (self, change) {
             (Self::Returned { .. } | Self::Purchased, Fitting::Purchased) => Self::Purchased,
             (Self::Returned { .. }, Fitting::Installed(..) | Fitting::Replaced(..)) => {
@@ -387,10 +402,10 @@ impl PartState {
             (
                 Self::Purchased | Self::Installed(_),
                 Fitting::Installed(install, _) | Fitting::Keep(install, _),
-            ) => Self::Installed(base.patched(install)),
+            ) => Self::Installed(base.patched(install)?),
             (Self::Purchased | Self::Installed(_), Fitting::Replaced(install, replace)) => {
                 Self::Replaced {
-                    install: base.patched(install),
+                    install: base.patched(install)?,
                     on: replace.date.flatten(),
                     odometer: replace.odometer.flatten(),
                 }
@@ -399,7 +414,7 @@ impl PartState {
                 Self::Replaced { on, odometer, .. },
                 Fitting::Keep(install, replace) | Fitting::Replaced(install, replace),
             ) => Self::Replaced {
-                install: base.patched(install),
+                install: base.patched(install)?,
                 on: replace.date.unwrap_or(on),
                 odometer: replace.odometer.unwrap_or(odometer),
             },
@@ -415,7 +430,7 @@ impl PartState {
                          same change to set it back to installed"
                     ));
                 }
-                Self::Installed(base.patched(install))
+                Self::Installed(base.patched(install)?)
             }
             (Self::Installed(_) | Self::Replaced { .. }, Fitting::Purchased) => {
                 let receipt = coming_off(existing, supplied_by, purchase_date, received)?;
@@ -689,6 +704,9 @@ async fn judged_parts(
 
     if let Some(status) = filter.status {
         query = query.filter(part::Column::Status.eq(status));
+    }
+    if let Some(basis) = filter.install_basis {
+        query = query.filter(part::Column::InstallBasis.eq(basis));
     }
     if let Some(service_id) = filter.installed_service_id {
         query = query.filter(part::Column::InstalledServiceId.eq(service_id));
@@ -1051,6 +1069,7 @@ async fn insert_part(
     super::vehicle::require(db, vehicle_id).await?;
     let supplied_by = input.supplied_by.unwrap_or(Supplier::Owner);
     let state = PartState::new(input.fitting);
+    state.check_basis()?;
     if let Some(Install {
         service_id: Some(service_id),
         ..
@@ -1154,6 +1173,7 @@ async fn apply_update(
     };
 
     let mut active: part::ActiveModel = existing.into();
+    state.check_basis()?;
     state.write(&mut active);
     set_receipt(&mut active, receipt, purchase_date)?;
 
@@ -1212,6 +1232,23 @@ async fn apply_update(
     Ok(updated)
 }
 
+/// The state a service's invoice records for a part it fitted.
+///
+/// # Errors
+/// `Invalid` on `field` for `owner_verified`.
+// Only the owner looking at the car records `owner_verified`, so an invoice
+// cannot name it. The message reads after "part N's" for an inline part.
+pub(crate) fn invoice_basis(field: &str, basis: InstallBasis) -> DomainResult<HowKnown> {
+    if basis == InstallBasis::OwnerVerified {
+        return Err(DomainError::invalid(
+            field,
+            "install basis cannot be owner_verified, because a service's invoice cannot verify \
+             that the part is on the car; correct the part itself once the owner has looked",
+        ));
+    }
+    HowKnown::from_fields(Some(basis), None)
+}
+
 /// Marks a vehicle's part as installed by `record` on the record's date.
 /// `odometer` patches `installed_odometer`, so `None` keeps the reading the
 /// part already has. A part another service installed and a later one
@@ -1224,6 +1261,7 @@ pub(crate) async fn install(
     part_id: i32,
     record: &service_record::Model,
     odometer: Option<Option<i32>>,
+    basis: Option<InstallBasis>,
 ) -> DomainResult<()> {
     let existing = get(db, vehicle_id, part_id).await?;
     let state = PartState::of(&existing)?;
@@ -1232,11 +1270,22 @@ pub(crate) async fn install(
             "Part {part_id} was returned and cannot be installed"
         )));
     }
-    let install = state.install().unwrap_or_default().patched(InstallPatch {
-        service_id: Some(Some(record.id)),
-        date: Some(Some(record.service_date)),
-        odometer,
-    });
+    let held = state.install().unwrap_or_default();
+    // A part this service already installs keeps what it has, and the owner's
+    // own check stands whichever service the part is filed under. Any other
+    // part takes the invoice's basis and drops an older invoice's.
+    let how_known = match (held.how_known, basis) {
+        (checked @ HowKnown::OwnerVerified(_), _) => checked,
+        (known, _) if held.service_id == Some(record.id) => known,
+        (_, Some(basis)) => invoice_basis("fitted_parts_basis", basis)?,
+        (known, None) => known.without_invoice(),
+    };
+    let install = Install {
+        service_id: Some(record.id),
+        date: Some(record.service_date),
+        odometer: odometer.unwrap_or(held.odometer),
+        how_known,
+    };
     let fitted = match state {
         // A later service took off a part this record put on, so the
         // replacement stands.
@@ -1298,13 +1347,28 @@ pub(crate) async fn release_from_service(
         return Ok(());
     }
     if completed == CompletedWork::DoneAnotherWay {
-        // Clearing one install detail keeps every part in its state.
-        part::Entity::update_many()
-            .col_expr(part::Column::InstalledServiceId, Expr::value(None::<i32>))
-            .col_expr(part::Column::UpdatedAt, Expr::value(super::now()))
-            .filter(part::Column::Id.is_in(parts.iter().map(|p| p.id)))
-            .exec(db)
-            .await?;
+        // Every part keeps its state. The invoice that named it is dropped, so
+        // it leaves the service and an invoice basis, and the owner's own check
+        // stays.
+        for p in parts {
+            let next = match PartState::of(&p)? {
+                PartState::Installed(install) => PartState::Installed(install.leaving_service()),
+                PartState::Replaced {
+                    install,
+                    on,
+                    odometer,
+                } => PartState::Replaced {
+                    install: install.leaving_service(),
+                    on,
+                    odometer,
+                },
+                other => other,
+            };
+            let mut active: part::ActiveModel = p.into();
+            next.write(&mut active);
+            active.updated_at = Set(super::now());
+            active.update(db).await?;
+        }
         return Ok(());
     }
     // Only an installed part goes back to purchased. A part a later service
@@ -1328,8 +1392,17 @@ pub(crate) async fn release_from_service(
     for p in parts {
         let next = match PartState::of(&p)? {
             PartState::Installed(_) => PartState::Purchased,
-            PartState::Replaced { on, odometer, .. } => PartState::Replaced {
-                install: Install::default(),
+            // The invoice that named the part is gone, and the owner's own look
+            // at the car still stands.
+            PartState::Replaced {
+                install,
+                on,
+                odometer,
+            } => PartState::Replaced {
+                install: Install {
+                    how_known: install.how_known.without_invoice(),
+                    ..Install::default()
+                },
                 on,
                 odometer,
             },

@@ -62,6 +62,7 @@ async fn create_wires_line_items_schedule_links_and_parts() {
             payer_note: None,
             schedule_item_ids: Some(vec![sched_id]),
             part_ids: Some(vec![part_id]),
+            fitted_parts_basis: None,
             line_items: Some(vec![NewLineItem {
                 paid_by: None,
                 description: "Synthetic oil".into(),
@@ -141,6 +142,7 @@ async fn update_replaces_line_items_and_relinks_parts() {
             payer_note: None,
             schedule_item_ids: None,
             part_ids: Some(vec![part_a]),
+            fitted_parts_basis: None,
             line_items: Some(vec![NewLineItem {
                 paid_by: None,
                 description: "old".into(),
@@ -170,6 +172,7 @@ async fn update_replaces_line_items_and_relinks_parts() {
         created.record.id,
         UpdateServiceRecord {
             part_ids: Some(vec![part_b]),
+            fitted_parts_basis: None,
             completed_work: Some(CompletedWork::DidNotHappen),
             line_items: Some(vec![NewLineItem {
                 paid_by: None,
@@ -230,6 +233,7 @@ async fn delete_unlinks_parts_and_removes_links() {
             payer_note: None,
             schedule_item_ids: Some(vec![sched_id]),
             part_ids: Some(vec![part_id]),
+            fitted_parts_basis: None,
             line_items: None,
             invoice_ref: None,
             end_date: None,
@@ -535,6 +539,7 @@ fn minimal_record(schedule_item_ids: Option<Vec<i32>>) -> NewServiceRecord {
         payer_note: None,
         schedule_item_ids,
         part_ids: None,
+        fitted_parts_basis: None,
         line_items: None,
         invoice_ref: None,
         end_date: None,
@@ -1467,6 +1472,7 @@ async fn installing_a_returned_part_through_a_service_is_refused() {
         NewServiceRecord {
             service_date: date("2026-11-10"),
             part_ids: Some(vec![returned.id]),
+            fitted_parts_basis: None,
             ..Default::default()
         },
     )
@@ -2446,6 +2452,7 @@ async fn correcting_the_date_or_mileage_moves_the_install_of_its_parts() {
         svc.record.id,
         UpdateServiceRecord {
             part_ids: Some(vec![part_id]),
+            fitted_parts_basis: None,
             ..Default::default()
         },
     )
@@ -2487,6 +2494,7 @@ async fn listing_a_part_a_later_service_replaced_keeps_its_replacement() {
         svc.record.id,
         UpdateServiceRecord {
             part_ids: Some(vec![part_id]),
+            fitted_parts_basis: None,
             ..Default::default()
         },
     )
@@ -2593,6 +2601,7 @@ async fn concurrent_deletes_of_one_service_delete_it_once() {
         NewServiceRecord {
             service_date: date("2024-06-01"),
             part_ids: Some(vec![part_id]),
+            fitted_parts_basis: None,
             ..Default::default()
         },
     )
@@ -2760,6 +2769,7 @@ mod appointments {
             f.vehicle,
             NewServiceRecord {
                 part_ids: Some(vec![part_id]),
+                fitted_parts_basis: None,
                 work_item_ids: Some(vec![job_id]),
                 ..invoice(&f)
             },
@@ -2826,6 +2836,7 @@ mod appointments {
             f.vehicle,
             NewServiceRecord {
                 part_ids: Some(vec![fitted_part]),
+                fitted_parts_basis: None,
                 work_item_ids: Some(vec![job_id]),
                 ..invoice(&f)
             },
@@ -2857,6 +2868,7 @@ mod appointments {
             created.record.id,
             UpdateServiceRecord {
                 part_ids: Some(vec![fitted_part, left_over_part]),
+                fitted_parts_basis: None,
                 ..Default::default()
             },
         )
@@ -2869,6 +2881,7 @@ mod appointments {
             created.record.id,
             UpdateServiceRecord {
                 part_ids: Some(vec![fitted_part]),
+                fitted_parts_basis: None,
                 completed_work: Some(CompletedWork::DidNotHappen),
                 ..Default::default()
             },
@@ -2924,6 +2937,7 @@ mod appointments {
             f.vehicle,
             NewServiceRecord {
                 part_ids: Some(vec![part_id]),
+                fitted_parts_basis: None,
                 work_item_ids: Some(vec![job_id]),
                 ..invoice(&f)
             },
@@ -2938,6 +2952,7 @@ mod appointments {
             created.record.id,
             UpdateServiceRecord {
                 part_ids: Some(vec![]),
+                fitted_parts_basis: None,
                 completed_work: Some(CompletedWork::DidNotHappen),
                 ..Default::default()
             },
@@ -3007,6 +3022,7 @@ mod appointments {
             f.vehicle,
             NewServiceRecord {
                 part_ids: Some(vec![part_id]),
+                fitted_parts_basis: None,
                 work_item_ids: Some(vec![job_id]),
                 ..invoice(&f)
             },
@@ -3042,6 +3058,7 @@ mod appointments {
         let part_id = link_new_part(&f, need_id, true).await;
         let filed = || NewServiceRecord {
             part_ids: Some(vec![part_id]),
+            fitted_parts_basis: None,
             work_item_ids: Some(vec![job_id]),
             ..invoice(&f)
         };
@@ -3160,6 +3177,7 @@ mod appointments {
             f.vehicle,
             NewServiceRecord {
                 part_ids: Some(vec![own_part]),
+                fitted_parts_basis: None,
                 parts: Some(vec![NewPart {
                     name: "DOT4 fluid".into(),
                     supplied_by: Some(Supplier::Shop),
@@ -3179,6 +3197,7 @@ mod appointments {
             created.record.id,
             UpdateServiceRecord {
                 part_ids: Some(Vec::new()),
+                fitted_parts_basis: None,
                 completed_work: Some(CompletedWork::DidNotHappen),
                 ..Default::default()
             },
@@ -3329,6 +3348,7 @@ mod appointments {
             service_id,
             UpdateServiceRecord {
                 part_ids: Some(Vec::new()),
+                fitted_parts_basis: None,
                 completed_work: Some(CompletedWork::DidNotHappen),
                 ..Default::default()
             },
@@ -3594,6 +3614,7 @@ mod appointments {
             f.vehicle,
             NewServiceRecord {
                 part_ids: Some(vec![part_id]),
+                fitted_parts_basis: None,
                 work_item_ids: Some(vec![job_id]),
                 ..invoice(&f)
             },
@@ -3827,6 +3848,7 @@ mod corrections {
             NewServiceRecord {
                 service_date: date("2026-11-01"),
                 part_ids: Some(vec![p]),
+                fitted_parts_basis: None,
                 recall_finding_ids: Some(vec![finding]),
                 ..Default::default()
             },
@@ -3838,6 +3860,7 @@ mod corrections {
 
         let drop_both = || UpdateServiceRecord {
             part_ids: Some(vec![]),
+            fitted_parts_basis: None,
             recall_finding_ids: Some(vec![]),
             ..Default::default()
         };
@@ -4162,6 +4185,7 @@ mod corrections {
                 service_date: date("2026-11-01"),
                 work_item_ids: Some(vec![j]),
                 part_ids: Some(vec![p]),
+                fitted_parts_basis: None,
                 ..Default::default()
             },
         )
@@ -6190,4 +6214,142 @@ fn the_lines_note_names_the_kind_that_closes_the_gap() {
         "{over}"
     );
     assert!(!over.contains("\"fee\""), "{over}");
+}
+
+// ---- the basis an invoice gives the parts it names ----
+
+fn with_basis(part_ids: Option<Vec<i32>>, basis: Option<InstallBasis>) -> UpdateServiceRecord {
+    UpdateServiceRecord {
+        part_ids,
+        fitted_parts_basis: basis,
+        ..Default::default()
+    }
+}
+
+async fn stored_how_known(db: &impl ConnectionTrait, id: i32) -> crate::inputs::part::HowKnown {
+    crate::inputs::part::HowKnown::of(&part::Entity::find_by_id(id).one(db).await.unwrap().unwrap())
+}
+
+#[tokio::test]
+async fn a_correction_gives_its_basis_only_to_the_parts_it_adds() {
+    use crate::inputs::part::HowKnown;
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let checked = seed_part(&db, vid, "Checked").await;
+    let listed = seed_part(&db, vid, "Listed").await;
+    let added = seed_part(&db, vid, "Added").await;
+    let record = create(&db, vid, minimal_record(None)).await.unwrap();
+    update(
+        &db,
+        vid,
+        record.record.id,
+        with_basis(
+            Some(vec![checked, listed]),
+            Some(InstallBasis::InvoiceListsPart),
+        ),
+    )
+    .await
+    .unwrap();
+    // The owner looks at the car and the invoice's basis for another part
+    // is changed by hand.
+    crate::services::part::update(
+        &db,
+        vid,
+        checked,
+        crate::inputs::part::UpdatePart {
+            fitting: crate::inputs::part::Fitting::Keep(
+                crate::inputs::part::InstallPatch {
+                    basis: Some(Some(InstallBasis::OwnerVerified)),
+                    verified_on: Some(Some(date("2024-03-02"))),
+                    ..Default::default()
+                },
+                crate::inputs::part::ReplacePatch::default(),
+            ),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    update(
+        &db,
+        vid,
+        record.record.id,
+        with_basis(
+            Some(vec![checked, listed, added]),
+            Some(InstallBasis::InvoiceMentionsCustomerParts),
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        stored_how_known(&db, checked).await,
+        HowKnown::OwnerVerified(Some(date("2024-03-02")))
+    );
+    assert_eq!(
+        stored_how_known(&db, listed).await,
+        HowKnown::InvoiceListsPart
+    );
+    assert_eq!(
+        stored_how_known(&db, added).await,
+        HowKnown::InvoiceMentionsCustomerParts
+    );
+}
+
+#[tokio::test]
+async fn a_basis_with_no_parts_to_describe_is_refused_and_so_is_the_owners_check() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let part_id = seed_part(&db, vid, "Part").await;
+    let record = create(&db, vid, minimal_record(None)).await.unwrap();
+    let needs_parts = |err: DomainError| match err {
+        DomainError::Invalid { field, message } => {
+            assert_eq!(field, "fitted_parts_basis");
+            assert!(message.contains("part_ids"), "{message}");
+        }
+        other => panic!("expected Invalid, got {other:?}"),
+    };
+
+    needs_parts(
+        update(
+            &db,
+            vid,
+            record.record.id,
+            with_basis(None, Some(InstallBasis::InvoiceListsPart)),
+        )
+        .await
+        .unwrap_err(),
+    );
+    needs_parts(
+        update(
+            &db,
+            vid,
+            record.record.id,
+            with_basis(Some(vec![]), Some(InstallBasis::InvoiceListsPart)),
+        )
+        .await
+        .unwrap_err(),
+    );
+    let mut new = minimal_record(None);
+    new.fitted_parts_basis = Some(InstallBasis::InvoiceListsPart);
+    needs_parts(create(&db, vid, new).await.unwrap_err());
+
+    // `owner_verified` is refused whether or not parts are named.
+    for ids in [None, Some(vec![part_id])] {
+        let err = update(
+            &db,
+            vid,
+            record.record.id,
+            with_basis(ids, Some(InstallBasis::OwnerVerified)),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("owner_verified"), "{err}");
+    }
+    let mut new = minimal_record(None);
+    new.part_ids = Some(vec![]);
+    new.fitted_parts_basis = Some(InstallBasis::OwnerVerified);
+    let err = create(&db, vid, new).await.unwrap_err();
+    assert!(err.to_string().contains("owner_verified"), "{err}");
 }

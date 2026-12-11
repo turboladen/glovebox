@@ -2525,6 +2525,9 @@ pub struct PartRow {
     pub return_reason: Option<String>,
     /// The job the part was bought for.
     pub job: Option<PartJob>,
+    /// How the owner knows an installed or replaced part is on the car, when
+    /// anyone has said.
+    pub how_known_sentence: Option<String>,
     pub kit: Vec<KitItemCard>,
     pub notes: Option<String>,
 }
@@ -2534,6 +2537,7 @@ impl PartRow {
     pub fn has_memo(&self) -> bool {
         self.return_reason.is_some()
             || self.job.is_some()
+            || self.how_known_sentence.is_some()
             || !self.kit.is_empty()
             || self.notes.is_some()
     }
@@ -2586,6 +2590,7 @@ impl PartRow {
                 // part has left its need, so its title is not linked there.
                 href: (p.status != PartStatus::Returned).then(|| crate::pages::job_path(vid, j.id)),
             }),
+            how_known_sentence: part_svc::HowKnown::of(p).text(),
             kit: kit_cards(&h.listed.view.contents),
             notes: p.notes.as_deref().and_then(trim_to_none),
         }

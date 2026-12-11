@@ -729,3 +729,165 @@ async fn list_parts_for_a_car_with_116_parts_stays_under_the_reply_limit() {
         reply.len()
     );
 }
+
+#[tokio::test]
+async fn a_part_records_how_its_install_is_known_and_the_keys_follow_the_value() {
+    let t = connect().await;
+    let v = common::add_vehicle(&t, "Daily").await;
+
+    let part = t
+        .call(
+            "record_part",
+            json!({
+                "vehicle_id": v, "name": "Pads", "status": "installed",
+                "install_basis": "invoice_mentions_customer_parts"
+            }),
+        )
+        .await;
+    assert_eq!(part["install_basis"], "invoice_mentions_customer_parts");
+    assert!(part.get("install_verified_on").is_none(), "got: {part}");
+    let pid = part["id"].clone();
+
+    // The short row leaves the keys out and the full row carries them.
+    let short = t.call("list_parts", json!({ "vehicle_id": v })).await;
+    assert!(short[0].get("install_basis").is_none(), "got: {short}");
+    let full = t
+        .call("list_parts", json!({ "vehicle_id": v, "detail": "full" }))
+        .await;
+    assert_eq!(full[0]["install_basis"], "invoice_mentions_customer_parts");
+    t.call("record_part", json!({ "vehicle_id": v, "name": "Wipers" }))
+        .await;
+    let filtered = t
+        .call(
+            "list_parts",
+            json!({ "vehicle_id": v, "install_basis": "invoice_mentions_customer_parts" }),
+        )
+        .await;
+    assert_eq!(filtered.as_array().map(Vec::len), Some(1));
+    assert_eq!(filtered[0]["name"], "Pads");
+
+    // The owner looked, with no day, then on a day.
+    let looked = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v, "part_id": pid, "install_basis": "owner_verified" }),
+        )
+        .await;
+    assert_eq!(looked["install_basis"], "owner_verified");
+    assert!(looked.get("install_verified_on").is_none(), "got: {looked}");
+    let dated = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v, "part_id": pid, "install_verified_on": "2026-12-01" }),
+        )
+        .await;
+    assert_eq!(dated["install_verified_on"], "2026-12-01");
+    // An omitted key leaves both alone.
+    let untouched = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v, "part_id": pid, "notes": "Checked" }),
+        )
+        .await;
+    assert_eq!(untouched["install_basis"], "owner_verified");
+    assert_eq!(untouched["install_verified_on"], "2026-12-01");
+    // Null clears the basis and its day.
+    let cleared = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v, "part_id": pid, "install_basis": null }),
+        )
+        .await;
+    assert!(cleared.get("install_basis").is_none(), "got: {cleared}");
+    assert!(
+        cleared.get("install_verified_on").is_none(),
+        "got: {cleared}"
+    );
+}
+
+#[tokio::test]
+async fn a_basis_the_part_cannot_hold_is_refused() {
+    let t = connect().await;
+    let v = common::add_vehicle(&t, "Daily").await;
+    let bought = t
+        .call("record_part", json!({ "vehicle_id": v, "name": "Wipers" }))
+        .await;
+    let err = t
+        .call_err(
+            "correct_part",
+            json!({
+                "vehicle_id": v, "part_id": bought["id"], "install_basis": "owner_verified"
+            }),
+        )
+        .await;
+    assert!(err.contains("install_basis"), "got: {err}");
+    let err = t
+        .call_err(
+            "record_part",
+            json!({ "vehicle_id": v, "name": "Pads", "install_basis": "invoice_lists_part" }),
+        )
+        .await;
+    assert!(err.contains("install_basis"), "got: {err}");
+
+    let fitted = t
+        .call(
+            "record_part",
+            json!({
+                "vehicle_id": v, "name": "Pads", "status": "installed",
+                "install_basis": "invoice_lists_part"
+            }),
+        )
+        .await;
+    let err = t
+        .call_err(
+            "correct_part",
+            json!({
+                "vehicle_id": v, "part_id": fitted["id"], "install_verified_on": "2026-12-01"
+            }),
+        )
+        .await;
+    assert!(err.contains("install_verified_on"), "got: {err}");
+    let err = t
+        .call_err(
+            "correct_part",
+            json!({
+                "vehicle_id": v, "part_id": fitted["id"], "install_basis": "owner_verified",
+                "install_verified_on": "2999-01-01"
+            }),
+        )
+        .await;
+    assert!(err.contains("must not be after today"), "got: {err}");
+    t.call_err(
+        "correct_part",
+        json!({ "vehicle_id": v, "part_id": fitted["id"], "install_basis": "guess" }),
+    )
+    .await;
+
+    // A part set back to purchased loses its basis.
+    let back = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v, "part_id": fitted["id"], "status": "purchased" }),
+        )
+        .await;
+    assert!(back.get("install_basis").is_none(), "got: {back}");
+}
+
+#[tokio::test]
+async fn the_basis_arguments_reject_unknown_names() {
+    let t = connect().await;
+    common::assert_unknown_field_rejected(
+        &t,
+        "record_part",
+        json!({ "vehicle_id": 1, "name": "Pads", "install_basis_note": "x" }),
+        "install_basis_note",
+    )
+    .await;
+    common::assert_unknown_field_rejected(
+        &t,
+        "list_parts",
+        json!({ "vehicle_id": 1, "basis": "owner_verified" }),
+        "basis",
+    )
+    .await;
+}

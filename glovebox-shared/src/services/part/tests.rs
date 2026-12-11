@@ -12,7 +12,7 @@ fn label_joins_manufacturer_and_number() {
 
 use super::*;
 use crate::{
-    inputs::part::ReplacePatch,
+    inputs::part::{InstallPatch, ReplacePatch},
     test_support::{arrived, assert_empty, date, row_count, test_db},
 };
 
@@ -57,6 +57,7 @@ fn minimal_part(name: &str, installed_service_id: Option<i32>) -> NewPart {
         supplied_by: None,
         order_ref: None,
         need_id: None,
+        install_basis: None,
         contents: Vec::new(),
         wears_as: None,
     }
@@ -588,7 +589,9 @@ async fn a_returned_part_cannot_be_installed() {
         .unwrap()
         .unwrap();
     let p = seed_returned(&db, vid).await;
-    let err = install(&db, vid, p.id, &record, None).await.unwrap_err();
+    let err = install(&db, vid, p.id, &record, None, None)
+        .await
+        .unwrap_err();
     assert!(matches!(err, DomainError::BadRequest(_)), "{err:?}");
     let after = get(&db, vid, p.id).await.unwrap();
     assert_eq!(after.status, PartStatus::Returned);
@@ -772,6 +775,7 @@ async fn seed_installed(db: &DatabaseConnection, vid: i32, sid: i32) -> part::Mo
                 service_id: Some(sid),
                 date: Some(date("2024-01-01")),
                 odometer: Some(40_000),
+                ..Install::default()
             }),
             ..minimal_part("Brake pads", None)
         },
@@ -1018,6 +1022,7 @@ async fn a_part_off_the_car_reads_received() {
                 service_id: Some(sid),
                 date: Some(date("2024-01-01")),
                 odometer: None,
+                ..Install::default()
             }),
             purchase_date: Some(date("2024-03-01")),
             ..minimal_part("Fuse", None)
@@ -1143,6 +1148,7 @@ async fn each_state_reads_back_as_written() {
         service_id: Some(sid),
         date: Some(date("2024-01-01")),
         odometer: Some(40_000),
+        ..Install::default()
     };
     let need_part = create(&db, vid, minimal_part("Pads", None)).await.unwrap();
     for state in [
@@ -1269,6 +1275,7 @@ async fn an_installed_part_takes_replacement_details_only_as_replaced() {
                 service_id: Some(sid),
                 date: Some(date("2024-01-01")),
                 odometer: Some(40_000),
+                ..Install::default()
             },
             on: Some(date("2025-01-01")),
             odometer: None,
@@ -1336,7 +1343,7 @@ async fn a_service_installing_a_replaced_part_clears_its_replacement() {
     let first = seed_service(&db, vid).await;
     let p = seed_replaced(&db, vid, first).await;
     let second = service_by_id(&db, seed_service(&db, vid).await).await;
-    install(&db, vid, p.id, &second, None).await.unwrap();
+    install(&db, vid, p.id, &second, None, None).await.unwrap();
     let after = get(&db, vid, p.id).await.unwrap();
     assert_eq!(
         PartState::of(&after).unwrap(),
@@ -1344,6 +1351,7 @@ async fn a_service_installing_a_replaced_part_clears_its_replacement() {
             service_id: Some(second.id),
             date: Some(date("2024-01-01")),
             odometer: Some(40_000),
+            ..Install::default()
         }),
         "the stored odometer is kept"
     );
@@ -1356,7 +1364,7 @@ async fn the_service_that_installed_a_replaced_part_leaves_it_replaced() {
     let sid = seed_service(&db, vid).await;
     let p = seed_replaced(&db, vid, sid).await;
     let record = service_by_id(&db, sid).await;
-    install(&db, vid, p.id, &record, None).await.unwrap();
+    install(&db, vid, p.id, &record, None, None).await.unwrap();
     let after = get(&db, vid, p.id).await.unwrap();
     assert_eq!(
         PartState::of(&after).unwrap(),
@@ -1365,6 +1373,7 @@ async fn the_service_that_installed_a_replaced_part_leaves_it_replaced() {
                 service_id: Some(sid),
                 date: Some(date("2024-01-01")),
                 odometer: Some(40_000),
+                ..Install::default()
             },
             on: Some(date("2025-01-01")),
             odometer: None,
@@ -1921,6 +1930,7 @@ async fn a_short_row_carries_the_day_its_status_records() {
                 service_id: Some(service),
                 date: day("2024-03-05"),
                 odometer: None,
+                ..Install::default()
             }),
         ),
     )
@@ -1936,6 +1946,7 @@ async fn a_short_row_carries_the_day_its_status_records() {
                 service_id: Some(service),
                 date: None,
                 odometer: None,
+                ..Install::default()
             }),
         ),
     )
@@ -2157,4 +2168,515 @@ async fn a_receipt_reads_from_its_columns_and_prints_its_day() {
     p.received = false;
     // A day with no arrival cannot be stored; it reads as received on the day.
     assert_eq!(Receipt::of(&p), on);
+}
+
+// ---- how an install is known ----
+
+async fn seed_fitted(
+    db: &DatabaseConnection,
+    vid: i32,
+    sid: i32,
+    how_known: HowKnown,
+) -> part::Model {
+    create(
+        db,
+        vid,
+        NewPart {
+            fitting: NewFitting::Installed(Install {
+                service_id: Some(sid),
+                date: Some(date("2024-01-01")),
+                odometer: Some(40_000),
+                how_known,
+            }),
+            ..minimal_part("Brake pads", None)
+        },
+    )
+    .await
+    .unwrap()
+}
+
+fn basis_patch(
+    basis: Option<Option<InstallBasis>>,
+    verified_on: Option<Option<chrono::NaiveDate>>,
+) -> Fitting {
+    install_patch(InstallPatch {
+        basis,
+        verified_on,
+        ..InstallPatch::default()
+    })
+}
+
+fn invalid_field(err: &DomainError) -> &str {
+    match err {
+        DomainError::Invalid { field, .. } => field,
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_new_part_stores_the_basis_it_is_given() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let p = seed_fitted(&db, vid, sid, HowKnown::InvoiceMentionsCustomerParts).await;
+    assert_eq!(
+        p.install_basis,
+        Some(InstallBasis::InvoiceMentionsCustomerParts)
+    );
+    assert_eq!(p.install_verified_on, None);
+    assert_eq!(
+        HowKnown::of(&get(&db, vid, p.id).await.unwrap()),
+        HowKnown::InvoiceMentionsCustomerParts
+    );
+}
+
+#[tokio::test]
+async fn a_part_records_that_the_owner_checked_it_with_or_without_a_day() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let p = seed_fitted(&db, vid, sid, HowKnown::NotRecorded).await;
+    let no_day = refit(
+        &db,
+        vid,
+        p.id,
+        basis_patch(Some(Some(InstallBasis::OwnerVerified)), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(HowKnown::of(&no_day), HowKnown::OwnerVerified(None));
+    let with_day = refit(
+        &db,
+        vid,
+        p.id,
+        basis_patch(None, Some(Some(date("2026-12-11")))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        HowKnown::of(&with_day),
+        HowKnown::OwnerVerified(Some(date("2026-12-11")))
+    );
+    // Sending the basis again keeps the day, and an unrelated edit does too.
+    let again = refit(
+        &db,
+        vid,
+        p.id,
+        basis_patch(Some(Some(InstallBasis::OwnerVerified)), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.install_verified_on, Some(date("2026-12-11")));
+    let unrelated = refit(&db, vid, p.id, install_patch(InstallPatch::default()))
+        .await
+        .unwrap();
+    assert_eq!(unrelated.install_verified_on, Some(date("2026-12-11")));
+}
+
+#[tokio::test]
+async fn clearing_the_basis_clears_the_day_and_changing_it_drops_the_day() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let p = seed_fitted(
+        &db,
+        vid,
+        sid,
+        HowKnown::OwnerVerified(Some(date("2026-12-01"))),
+    )
+    .await;
+    let changed = refit(
+        &db,
+        vid,
+        p.id,
+        basis_patch(Some(Some(InstallBasis::InvoiceListsPart)), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (changed.install_basis, changed.install_verified_on),
+        (Some(InstallBasis::InvoiceListsPart), None)
+    );
+    let verified = refit(
+        &db,
+        vid,
+        p.id,
+        basis_patch(
+            Some(Some(InstallBasis::OwnerVerified)),
+            Some(Some(date("2026-12-02"))),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(verified.install_verified_on, Some(date("2026-12-02")));
+    let cleared = refit(&db, vid, p.id, basis_patch(Some(None), None))
+        .await
+        .unwrap();
+    assert_eq!(
+        (cleared.install_basis, cleared.install_verified_on),
+        (None, None)
+    );
+}
+
+#[tokio::test]
+async fn a_verified_day_needs_the_owner_basis_and_cannot_be_after_today() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let p = seed_fitted(&db, vid, sid, HowKnown::InvoiceListsPart).await;
+    let err = refit(
+        &db,
+        vid,
+        p.id,
+        basis_patch(None, Some(Some(date("2026-12-01")))),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(invalid_field(&err), "install_verified_on");
+    let err = refit(
+        &db,
+        vid,
+        p.id,
+        basis_patch(
+            Some(Some(InstallBasis::OwnerVerified)),
+            Some(Some(date("2999-01-01"))),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "install_verified_on: must not be after today"
+    );
+    let err = create(
+        &db,
+        vid,
+        NewPart {
+            fitting: NewFitting::Installed(Install {
+                how_known: HowKnown::OwnerVerified(Some(date("2999-01-01"))),
+                ..Install::default()
+            }),
+            ..minimal_part("Future", None)
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(invalid_field(&err), "install_verified_on");
+    let unchanged = get(&db, vid, p.id).await.unwrap();
+    assert_eq!(HowKnown::of(&unchanged), HowKnown::InvoiceListsPart);
+}
+
+#[tokio::test]
+async fn only_an_installed_or_replaced_part_takes_a_basis() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let bought = create(&db, vid, minimal_part("Bought", None))
+        .await
+        .unwrap();
+    let err = refit(
+        &db,
+        vid,
+        bought.id,
+        basis_patch(Some(Some(InstallBasis::OwnerVerified)), None),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(invalid_field(&err), "install_basis");
+    let err = Fitting::from_fields(
+        Some(PartStatus::Purchased),
+        InstallPatch {
+            basis: Some(Some(InstallBasis::InvoiceListsPart)),
+            ..InstallPatch::default()
+        },
+        ReplacePatch::default(),
+    )
+    .unwrap_err();
+    assert_eq!(invalid_field(&err), "install_basis");
+    let err = NewFitting::from_fields(
+        Some(PartStatus::Purchased),
+        Install {
+            how_known: HowKnown::InvoiceListsPart,
+            ..Install::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(invalid_field(&err), "install_basis");
+    // Clearing a basis the part does not have is harmless.
+    refit(&db, vid, bought.id, basis_patch(Some(None), None))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_part_that_comes_off_the_car_loses_its_basis_and_a_replaced_part_keeps_it() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let p = seed_fitted(&db, vid, sid, HowKnown::InvoiceMentionsCustomerParts).await;
+    let replaced = refit(
+        &db,
+        vid,
+        p.id,
+        Fitting::Replaced(
+            InstallPatch::default(),
+            replace(Some(Some(date("2025-01-01"))), None),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        replaced.install_basis,
+        Some(InstallBasis::InvoiceMentionsCustomerParts)
+    );
+    let back = refit(&db, vid, p.id, fitting(PartStatus::Purchased))
+        .await
+        .unwrap();
+    assert_eq!(back.status, PartStatus::Purchased);
+    assert_eq!((back.install_basis, back.install_verified_on), (None, None));
+}
+
+#[tokio::test]
+async fn a_row_that_breaks_a_basis_rule_is_refused_by_the_database() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let fitted = seed_fitted(&db, vid, sid, HowKnown::NotRecorded).await;
+    let bought = create(&db, vid, minimal_part("Bought", None))
+        .await
+        .unwrap();
+    for sql in [
+        format!(
+            "UPDATE parts SET install_basis = 'guess' WHERE id = {}",
+            fitted.id
+        ),
+        format!(
+            "UPDATE parts SET install_basis = 'owner_verified' WHERE id = {}",
+            bought.id
+        ),
+        format!(
+            "UPDATE parts SET install_verified_on = '2026-12-01' WHERE id = {}",
+            fitted.id
+        ),
+    ] {
+        assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
+    }
+}
+
+#[tokio::test]
+async fn a_service_installing_a_part_records_the_basis_it_is_given() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let record = service_by_id(&db, sid).await;
+    let p = create(&db, vid, minimal_part("Pads", None)).await.unwrap();
+    install(
+        &db,
+        vid,
+        p.id,
+        &record,
+        None,
+        Some(InstallBasis::InvoiceMentionsCustomerParts),
+    )
+    .await
+    .unwrap();
+    let after = get(&db, vid, p.id).await.unwrap();
+    assert_eq!(
+        after.install_basis,
+        Some(InstallBasis::InvoiceMentionsCustomerParts)
+    );
+    // Installing again with no basis keeps it while the service is the same.
+    install(&db, vid, p.id, &record, None, None).await.unwrap();
+    assert_eq!(
+        get(&db, vid, p.id).await.unwrap().install_basis,
+        Some(InstallBasis::InvoiceMentionsCustomerParts)
+    );
+    // An invoice cannot verify a part it newly installs.
+    let fresh = create(&db, vid, minimal_part("Clip", None)).await.unwrap();
+    let err = install(
+        &db,
+        vid,
+        fresh.id,
+        &record,
+        None,
+        Some(InstallBasis::OwnerVerified),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(invalid_field(&err), "fitted_parts_basis");
+}
+
+#[tokio::test]
+async fn another_service_does_not_inherit_an_invoice_basis_but_keeps_the_owners_check() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let first = seed_service(&db, vid).await;
+    let second = service_by_id(&db, seed_service(&db, vid).await).await;
+    let by_invoice = seed_fitted(&db, vid, first, HowKnown::InvoiceListsPart).await;
+    let by_owner = seed_fitted(&db, vid, first, HowKnown::OwnerVerified(None)).await;
+    install(&db, vid, by_invoice.id, &second, None, None)
+        .await
+        .unwrap();
+    install(&db, vid, by_owner.id, &second, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        get(&db, vid, by_invoice.id).await.unwrap().install_basis,
+        None
+    );
+    assert_eq!(
+        get(&db, vid, by_owner.id).await.unwrap().install_basis,
+        Some(InstallBasis::OwnerVerified)
+    );
+}
+
+#[tokio::test]
+async fn releasing_a_part_from_its_service_drops_the_invoice_basis_only() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let listed = seed_fitted(&db, vid, sid, HowKnown::InvoiceListsPart).await;
+    let checked = seed_fitted(
+        &db,
+        vid,
+        sid,
+        HowKnown::OwnerVerified(Some(date("2026-12-01"))),
+    )
+    .await;
+    release_from_service(
+        &db,
+        vec![listed.clone(), checked.clone()],
+        CompletedWork::DoneAnotherWay,
+    )
+    .await
+    .unwrap();
+    assert_eq!(get(&db, vid, listed.id).await.unwrap().install_basis, None);
+    let kept = get(&db, vid, checked.id).await.unwrap();
+    assert_eq!(
+        HowKnown::of(&kept),
+        HowKnown::OwnerVerified(Some(date("2026-12-01")))
+    );
+    // Undoing the work takes an installed part off the car, basis included.
+    let listed = seed_fitted(&db, vid, sid, HowKnown::InvoiceListsPart).await;
+    release_from_service(&db, vec![listed.clone()], CompletedWork::DidNotHappen)
+        .await
+        .unwrap();
+    let after = get(&db, vid, listed.id).await.unwrap();
+    assert_eq!(
+        (after.status, after.install_basis),
+        (PartStatus::Purchased, None)
+    );
+}
+
+#[test]
+fn the_basis_reads_as_a_sentence_for_a_page() {
+    assert_eq!(HowKnown::NotRecorded.text(), None);
+    assert_eq!(
+        HowKnown::InvoiceListsPart.text().as_deref(),
+        Some("The invoice lists this part.")
+    );
+    assert_eq!(
+        HowKnown::InvoiceMentionsCustomerParts.text().as_deref(),
+        Some("The invoice says the shop fitted the customer's parts and names none.")
+    );
+    assert_eq!(
+        HowKnown::OwnerVerified(None).text().as_deref(),
+        Some("The owner checked it on the car.")
+    );
+    assert_eq!(
+        HowKnown::OwnerVerified(Some(date("2026-12-11")))
+            .text()
+            .as_deref(),
+        Some("The owner checked it on the car on 2026-12-11.")
+    );
+}
+
+#[tokio::test]
+async fn a_basis_sent_to_a_part_the_service_already_installs_changes_nothing() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let sid = seed_service(&db, vid).await;
+    let record = service_by_id(&db, sid).await;
+    let checked = seed_fitted(
+        &db,
+        vid,
+        sid,
+        HowKnown::OwnerVerified(Some(date("2026-12-01"))),
+    )
+    .await;
+    let listed = seed_fitted(&db, vid, sid, HowKnown::InvoiceListsPart).await;
+    for p in [&checked, &listed] {
+        install(
+            &db,
+            vid,
+            p.id,
+            &record,
+            None,
+            Some(InstallBasis::InvoiceMentionsCustomerParts),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        HowKnown::of(&get(&db, vid, checked.id).await.unwrap()),
+        HowKnown::OwnerVerified(Some(date("2026-12-01")))
+    );
+    assert_eq!(
+        HowKnown::of(&get(&db, vid, listed.id).await.unwrap()),
+        HowKnown::InvoiceListsPart
+    );
+}
+
+#[tokio::test]
+async fn moving_a_part_to_another_service_drops_an_invoice_basis_and_keeps_the_owners_check() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let first = seed_service(&db, vid).await;
+    let second = seed_service(&db, vid).await;
+    let listed = seed_fitted(&db, vid, first, HowKnown::InvoiceListsPart).await;
+    let checked = seed_fitted(&db, vid, first, HowKnown::OwnerVerified(None)).await;
+    let moved = |service: Option<i32>| {
+        install_patch(InstallPatch {
+            service_id: Some(service),
+            ..InstallPatch::default()
+        })
+    };
+    for service in [Some(second), None] {
+        refit(&db, vid, listed.id, moved(service)).await.unwrap();
+        refit(&db, vid, checked.id, moved(service)).await.unwrap();
+        assert_eq!(
+            get(&db, vid, listed.id).await.unwrap().install_basis,
+            None,
+            "{service:?}"
+        );
+        assert_eq!(
+            get(&db, vid, checked.id).await.unwrap().install_basis,
+            Some(InstallBasis::OwnerVerified)
+        );
+        // Put the invoice basis back for the next move.
+        refit(
+            &db,
+            vid,
+            listed.id,
+            basis_patch(Some(Some(InstallBasis::InvoiceListsPart)), None),
+        )
+        .await
+        .unwrap();
+    }
+    // A move that sends its own basis keeps that basis.
+    let both = refit(
+        &db,
+        vid,
+        listed.id,
+        install_patch(InstallPatch {
+            service_id: Some(Some(first)),
+            basis: Some(Some(InstallBasis::InvoiceMentionsCustomerParts)),
+            ..InstallPatch::default()
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        both.install_basis,
+        Some(InstallBasis::InvoiceMentionsCustomerParts)
+    );
 }

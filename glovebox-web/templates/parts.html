@@ -32,6 +32,7 @@
         <span class="memo">
           {% if let Some(r) = p.return_reason %}<span class="line"><span class="l">Returned because </span>{{ r }}</span>{% endif %}
           {% if let Some(j) = p.job %}<span class="line"><span class="l">Bought for </span>{% if let Some(href) = j.href %}<a href="{{ href }}">{{ j.title }}</a>{% else %}{{ j.title }}{% endif %}</span>{% endif %}
+          {% if let Some(b) = p.how_known_sentence %}<span class="line">{{ b }}</span>{% endif %}
           {% if !p.kit.is_empty() %}<span class="line kit"><span class="l">In the kit</span>{% for k in p.kit %}<span class="kit-item">{{ k.text }}{% if let Some(pn) = k.label %} <span class="pn">{{ pn }}</span>{% endif %}</span>{% endfor %}</span>{% endif %}
           {% if let Some(n) = p.notes %}<span class="line note">{{ n }}</span>{% endif %}
         </span>

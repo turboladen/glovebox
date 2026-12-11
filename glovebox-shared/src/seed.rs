@@ -1129,6 +1129,7 @@ async fn battery_visit(
         service_id: None,
         date: Some(Some(at.days_ago(100))),
         odometer: Some(Some(57_900)),
+        ..InstallPatch::default()
     };
     part::update(
         db,
@@ -1184,6 +1185,7 @@ async fn original_battery(
                 service_id: None,
                 date: Some(bought),
                 odometer: Some(52_000),
+                ..Install::default()
             }),
             ..Default::default()
         },

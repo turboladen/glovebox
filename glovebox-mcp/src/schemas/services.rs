@@ -3,7 +3,7 @@
 use glovebox_shared::{
     dates,
     entities::{
-        part::Supplier,
+        part::{InstallBasis, Supplier},
         service_record::{Payer, Performer},
         service_record_line_item::WorkKind,
         wear_reading::{Axle, WearComponent},
@@ -86,6 +86,13 @@ pub struct RecordServiceInput {
     /// under `parts`. The default short row of `list_parts` is enough to pick
     /// an id; ask for `detail: "full"` only with a filter.
     pub part_ids: Option<Vec<i32>>,
+    /// How the invoice backs each part in `part_ids` that this service does not install yet (a part it installs, or one the owner checked, keeps what it has), and needs `part_ids`: `invoice_lists_part`
+    /// (the invoice names this part) or `invoice_mentions_customer_parts` (the
+    /// invoice says the shop fitted the customer's parts and names none).
+    /// `owner_verified` is refused here, because an invoice cannot verify that a
+    /// part is on the car; record it with `correct_part`. Leave it out when
+    /// nobody has said: no tool chooses it for the owner.
+    pub fitted_parts_basis: Option<InstallBasis>,
     /// Ids of schedule items (from `whats_coming`) this work satisfies, every
     /// one of them and not only the one the owner mentioned. Linking clears
     /// the reminder and restarts its interval. A job in `work_item_ids`
@@ -205,6 +212,7 @@ impl RecordServiceInput {
                 payer_note: self.payer_note,
                 schedule_item_ids: self.schedule_item_ids,
                 part_ids: self.part_ids,
+                fitted_parts_basis: self.fitted_parts_basis,
                 work_item_ids: self.work_item_ids,
                 resolved_incident_ids: self.resolved_incident_ids,
                 noticed_incident_ids: self.noticed_incident_ids,
@@ -261,6 +269,12 @@ pub struct InlinePartInput {
     /// supplied that was not recorded beforehand. The part is linked to the
     /// need in the same write. The need must have no part yet.
     pub need_id: Option<i32>,
+    /// How the invoice backs this part: `invoice_lists_part` (the invoice names
+    /// it) or `invoice_mentions_customer_parts` (the invoice says the shop fitted
+    /// the customer's parts and names none). `owner_verified` is refused here,
+    /// because an invoice cannot verify that a part is on the car; record it with
+    /// `correct_part`. Leave it out when nobody has said.
+    pub install_basis: Option<InstallBasis>,
     /// For a kit: each item inside it, with the number printed on that item's
     /// own packaging, in the order the work sheet should list them. Omit for a
     /// part that is not a kit.
@@ -290,6 +304,7 @@ impl InlinePartInput {
             need_id: self.need_id,
             contents: kit_contents(self.contents),
             wears_as: self.wears_as.map(WearTagInput::into_domain).transpose()?,
+            install_basis: self.install_basis,
             ..Default::default()
         })
     }
@@ -362,6 +377,8 @@ pub struct CorrectServiceInput {
     pub schedule_item_ids: Option<Vec<i32>>,
     /// REPLACES the existing parts installed by this service with exactly this list (ids from `list_parts`, whose default short row is enough to pick one; ask for `detail: "full"` only with a filter). A fitted part taken off the list needs `completed_work`. Omit to leave them alone.
     pub part_ids: Option<Vec<i32>>,
+    /// How the invoice backs each part this call adds through `part_ids`, as `fitted_parts_basis` does on `record_service`: `invoice_lists_part` or `invoice_mentions_customer_parts`, never `owner_verified`. A part the service already installs keeps what it has, whatever is sent; a part another service installed loses its older invoice basis. Needs `part_ids`. Omit when nobody has said.
+    pub fitted_parts_basis: Option<InstallBasis>,
     /// REPLACES every line item with exactly this list. Omit to leave the lines alone.
     pub line_items: Option<Vec<LineItemInput>>,
     /// Last day of a multi-day job, `YYYY-MM-DD`.
@@ -479,6 +496,7 @@ impl CorrectServiceInput {
                 paid_by: self.paid_by,
                 schedule_item_ids: self.schedule_item_ids,
                 part_ids: self.part_ids,
+                fitted_parts_basis: self.fitted_parts_basis,
                 end_date: dates::parse_date_change("end_date", self.end_date)?,
                 mileage: self.mileage,
                 description: self.description,

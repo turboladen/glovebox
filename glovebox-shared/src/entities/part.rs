@@ -21,6 +21,18 @@ crate::vocab::vocabulary! {
     }
 }
 
+crate::vocab::vocabulary! {
+    /// How the owner knows a part is on the car.
+    pub enum InstallBasis {
+        // The invoice names this part.
+        InvoiceListsPart => "invoice_lists_part",
+        // The invoice says the shop fitted the customer's parts and names none.
+        InvoiceMentionsCustomerParts => "invoice_mentions_customer_parts",
+        // The owner looked at the car and the part is on it.
+        OwnerVerified => "owner_verified",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "parts")]
 pub struct Model {
@@ -59,6 +71,12 @@ pub struct Model {
     pub wears_axle: Option<super::wear_reading::Axle>,
     /// Whether the part has arrived. `received_on` is the day when it is known.
     pub received: bool,
+    /// How the owner knows the part is on the car; NULL when nobody has said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_basis: Option<InstallBasis>,
+    /// The day the owner looked at the car, with `owner_verified` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_verified_on: Option<chrono::NaiveDate>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

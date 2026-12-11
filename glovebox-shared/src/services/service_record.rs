@@ -10,7 +10,7 @@ use crate::{
         incident::{self, IncidentCategory},
         incident_service_link::{self, LinkRole},
         job_need, mileage_log,
-        part::{self, PartStatus},
+        part::{self, InstallBasis, PartStatus},
         service_record::{self, Payer, Performer},
         service_record_line_item, service_schedule_link, vehicle,
         work_item::{self as job, JobStatus},
@@ -939,13 +939,13 @@ async fn install_parts(
     txn: &(impl ConnectionTrait + TransactionTrait),
     vehicle_id: i32,
     record: &service_record::Model,
-    existing_ids: Vec<i32>,
+    fitted: FittedParts,
     new_parts: Vec<NewPart>,
 ) -> DomainResult<Vec<crate::entities::part::Model>> {
     // A record with no odometer reading leaves each part's own reading.
     let odometer = record.mileage.map(Some);
-    for part_id in existing_ids {
-        part_svc::install(txn, vehicle_id, part_id, record, odometer).await?;
+    for part_id in fitted.ids {
+        part_svc::install(txn, vehicle_id, part_id, record, odometer, fitted.basis).await?;
     }
 
     let mut made = Vec::with_capacity(new_parts.len());
@@ -958,10 +958,23 @@ async fn install_parts(
             }
             other => other,
         })?;
+        // Like a kit item's error, a refused basis names its part.
+        let how_known = new_part
+            .install_basis
+            .map(|basis| part_svc::invoice_basis("parts", basis))
+            .transpose()
+            .map_err(|e| match e {
+                DomainError::Invalid { field, message } => {
+                    DomainError::invalid(field, format!("part {n}'s {message}"))
+                }
+                other => other,
+            })?
+            .unwrap_or_default();
         new_part.fitting = NewFitting::Installed(Install {
             service_id: Some(record.id),
             date: Some(record.service_date),
             odometer: record.mileage,
+            how_known,
         });
         let need_id = new_part.need_id;
         let created = part_svc::create(txn, vehicle_id, new_part).await?;
@@ -1105,6 +1118,28 @@ async fn check_new(
     Ok((performed_by, shop_id))
 }
 
+/// The parts an invoice names by id, with the basis it gives each one it adds.
+struct FittedParts {
+    ids: Vec<i32>,
+    basis: Option<InstallBasis>,
+}
+
+/// Refuses a basis that has no part to describe, and `owner_verified`, which no
+/// invoice can give.
+fn check_fitted_basis(basis: Option<InstallBasis>, part_ids: Option<&[i32]>) -> DomainResult<()> {
+    let Some(basis) = basis else {
+        return Ok(());
+    };
+    part_svc::invoice_basis("fitted_parts_basis", basis)?;
+    if part_ids.is_none_or(<[i32]>::is_empty) {
+        return Err(DomainError::invalid(
+            "fitted_parts_basis",
+            "describes the parts named in part_ids, so it needs them",
+        ));
+    }
+    Ok(())
+}
+
 /// The work a new record names: what it links to and the rows it owns.
 struct NewRecordLinks {
     /// The schedule items, each as the id the vehicle tracks.
@@ -1113,7 +1148,7 @@ struct NewRecordLinks {
     resolved_incident_ids: Vec<i32>,
     noticed_incident_ids: Vec<i32>,
     recall_finding_ids: Vec<i32>,
-    part_ids: Vec<i32>,
+    fitted: FittedParts,
     parts: Vec<NewPart>,
     line_items: Vec<NewLineItem>,
     wear_readings: Vec<NewWearReading>,
@@ -1154,7 +1189,7 @@ async fn link_new_record(
     recall_ids.extend(recall::recall_ids_among(txn, &from_work).await?);
     recall::link_service(txn, vehicle_id, &recall_ids, record.id).await?;
 
-    let made = install_parts(txn, vehicle_id, record, links.part_ids, links.parts).await?;
+    let made = install_parts(txn, vehicle_id, record, links.fitted, links.parts).await?;
 
     insert_line_items(txn, record.id, links.line_items).await?;
 
@@ -1179,6 +1214,7 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
     vehicle_id: i32,
     input: NewServiceRecord,
 ) -> DomainResult<ServiceRecordWithLinks> {
+    check_fitted_basis(input.fitted_parts_basis, input.part_ids.as_deref())?;
     let pool = db;
     let txn = super::begin_write(pool).await?;
     let db = &txn;
@@ -1245,7 +1281,10 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         resolved_incident_ids: input.resolved_incident_ids.unwrap_or_default(),
         noticed_incident_ids: input.noticed_incident_ids.unwrap_or_default(),
         recall_finding_ids: input.recall_finding_ids.unwrap_or_default(),
-        part_ids: input.part_ids.unwrap_or_default(),
+        fitted: FittedParts {
+            ids: input.part_ids.unwrap_or_default(),
+            basis: input.fitted_parts_basis,
+        },
         parts: input.parts.unwrap_or_default(),
         line_items: input.line_items.unwrap_or_default(),
         wear_readings: input.wear_readings.unwrap_or_default(),
@@ -1531,22 +1570,31 @@ async fn relink_jobs(
 
 /// Releases the parts a correction takes off and installs the ones its list
 /// names. With no list, the installed parts follow a change to the service's
-/// date or mileage; `before` is that date and mileage before the call.
+/// date or mileage; `before` is that date and mileage before the call. `listed`
+/// holds the list and the basis the invoice gives each part it adds.
 async fn refit_parts(
     txn: &impl ConnectionTrait,
     vehicle_id: i32,
     record: &service_record::Model,
     removed: Vec<part::Model>,
-    part_ids: Option<Vec<i32>>,
+    listed: Option<FittedParts>,
     before: (chrono::NaiveDate, Option<i32>),
     choice: CompletedWork,
 ) -> DomainResult<()> {
     let (date_before, mileage_before) = before;
-    let parts_listed = part_ids.is_some();
+    let parts_listed = listed.is_some();
     part_svc::release_from_service(txn, removed, choice).await?;
-    if let Some(new_part_ids) = part_ids {
-        for &part_id in &new_part_ids {
-            part_svc::install(txn, vehicle_id, part_id, record, record.mileage.map(Some)).await?;
+    if let Some(fitted) = listed {
+        for &part_id in &fitted.ids {
+            part_svc::install(
+                txn,
+                vehicle_id,
+                part_id,
+                record,
+                record.mileage.map(Some),
+                fitted.basis,
+            )
+            .await?;
         }
     }
     if !parts_listed && (record.service_date != date_before || record.mileage != mileage_before) {
@@ -1602,6 +1650,7 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     id: i32,
     input: UpdateServiceRecord,
 ) -> DomainResult<ServiceRecordWithLinks> {
+    check_fitted_basis(input.fitted_parts_basis, input.part_ids.as_deref())?;
     let txn = super::begin_write(db).await?;
     let db = &txn;
     let existing = require(db, vehicle_id, id).await?;
@@ -1639,7 +1688,10 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         vehicle_id,
         &record,
         plan.removal.parts.clone(),
-        input.part_ids,
+        input.part_ids.map(|ids| FittedParts {
+            ids,
+            basis: input.fitted_parts_basis,
+        }),
         before,
         plan.choice,
     )
