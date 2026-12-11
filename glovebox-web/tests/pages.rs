@@ -1974,6 +1974,8 @@ async fn a_service_page_omits_its_empty_sections() {
         "<h2",
         ">Odometer<",
         ">Invoice<",
+        ">Document<",
+        ">Estimated total<",
         ">Lines<",
         ">You paid<",
         ">Paid by others<",
@@ -1982,6 +1984,46 @@ async fn a_service_page_omits_its_empty_sections() {
         "The lines add up to",
     ] {
         assert!(!body.contains(absent), "{absent} is shown: {body}");
+    }
+}
+
+// A work order prints an estimate and no final total: the page shows the
+// document kind and the estimate as entries of their own beside "Total".
+#[tokio::test]
+async fn a_service_page_shows_its_document_kind_and_estimated_total() {
+    let db = db().await;
+    let (_, golf, _) = shop_fixture(&db).await;
+    let services = glovebox_shared::services::service_record::list(&db, golf)
+        .await
+        .unwrap();
+    let inspection = services
+        .iter()
+        .find(|s| s.record.description.as_deref() == Some("Inspection"))
+        .unwrap()
+        .record
+        .id;
+    glovebox_shared::services::service_record::update(
+        &db,
+        golf,
+        inspection,
+        glovebox_shared::inputs::service_record::UpdateServiceRecord {
+            document_kind: Some(Some(
+                glovebox_shared::entities::service_record::DocumentKind::WorkOrder,
+            )),
+            estimated_total_cents: Some(Some(45_050)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (status, body) = page(app(db, "test"), get(&service_path(golf, inspection))).await;
+    assert_eq!(status, StatusCode::OK);
+    for detail in [
+        r#"<span class="l">Document</span>Work order"#,
+        r#"<span class="l">Total</span><span class="empty">No total</span>"#,
+        r#"<span class="l">Estimated total</span><span class="price">$450.50</span>"#,
+    ] {
+        assert!(body.contains(detail), "missing {detail}: {body}");
     }
 }
 

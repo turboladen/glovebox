@@ -29,6 +29,18 @@
      `cost_cents: 45000` with `paid_by: "manufacturer"`, the oil change at 12900 and the fee at 1100.
      `cost_summary` then reports $140 out of pocket and $450 covered. Fill `parts_cost_cents` and
      `labor_cost_cents` only when the invoice prints those subtotals.
+   - A work order or a receipt is filed as a service with its kind: send `document_kind` as
+     `invoice`, `work_order` or `receipt`, and leave it out when you cannot tell. A document that
+     prints an estimate and no final total goes in `estimated_total_cents`, never in
+     `total_cost_cents`: no sum counts an estimate, so the service reads as having no total until
+     the final one arrives, and `cost_summary` lists it in `services_without_total` with its
+     estimate. A service may hold both figures, and a final total never replaces the estimate. When
+     the final bill arrives for a work order already filed, do not file it again: the same number
+     answers `already_recorded` and drops the total, and a different number makes a second service
+     for one visit. Send the total to the stored service with `correct_service` and
+     `total_cost_cents` (and `document_kind: "invoice"` when the final document is an invoice),
+     and leave the estimate as the work order printed it. An
+     estimate for work that was not done is planned work, not a service (see the quote step below).
    - An insurer or a service contract that paid the bill less a flat deductible fits no line.
      File the invoice's real lines, set the service's `paid_by` (`insurance` for an insurer,
      `third_party` for a service contract), and state what Steve paid in `owner_paid_cents`: the
@@ -40,7 +52,9 @@
      incident with `log_incident` (category `accident`), put the claim details on it with
      `update_incident`, and name it in `resolved_incident_ids`. A service contract claim has no
      accident, so it needs no incident.
-   - `invoice_ref` is the number printed on the invoice. Always send it when there is one: filing
+   - `invoice_ref` is the number printed on the document, whatever its kind. It holds the number
+     only, never a word or prefix that names the kind (send `10442`, not `WO 10442`), because the
+     kind is `document_kind`. Always send it when there is one: filing
      the same number again returns the existing record with `already_recorded: true` and a `message`, and ignores
      everything else you sent, which makes a stack of scans safe to file twice. The check is per
      car. When another car already holds a service with this number, the record is still written

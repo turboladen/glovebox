@@ -91,6 +91,20 @@ pub(crate) fn validate_not_blank(field: &str, value: &str) -> crate::error::Doma
     Ok(())
 }
 
+/// Checks that `value`, when present, is not below zero.
+pub(crate) fn validate_not_negative(
+    field: &str,
+    value: Option<i32>,
+) -> crate::error::DomainResult<()> {
+    if value.is_some_and(|v| v < 0) {
+        return Err(crate::error::DomainError::invalid(
+            field,
+            "must not be negative",
+        ));
+    }
+    Ok(())
+}
+
 /// Refuses a day after [`today`] as the value of `field`.
 pub(crate) fn refuse_after_today(
     field: &str,

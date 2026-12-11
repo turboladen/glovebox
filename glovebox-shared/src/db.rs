@@ -408,6 +408,8 @@ mod tests {
                 labor_cost_cents: None,
                 total_cost_cents: None,
                 owner_paid_cents: None,
+                document_kind: None,
+                estimated_total_cents: None,
                 shop: None,
                 notes: None,
                 paid_by: None,

@@ -26,7 +26,8 @@ clears its `quote_service_id` in the same transaction (the `ON DELETE SET NULL` 
 for any other writer), and lists it in `quotes_unlinked`.
 
 **The `fixing_mistakes` workflow guide tells Claude Desktop** to file a quote this way and never
-as a zero-cost service line.
+as a zero-cost service line. A service records the kind of document it came from and the
+estimate that document prints, which is no quote (ADR-0052).
 
 ## Alternatives considered
 

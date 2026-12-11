@@ -1,11 +1,14 @@
 use super::*;
 use crate::{
-    entities::{part::Supplier, service_record_line_item::WorkKind, work_item::JobStatus},
+    entities::{
+        part::Supplier, service_record::DocumentKind, service_record_line_item::WorkKind,
+        work_item::JobStatus,
+    },
     inputs::{
         incident::{NewIncident, When},
         part::NewPart,
     },
-    services::incident,
+    services::{detail::Detail, incident},
     test_support::{VehicleFixture, arrived, assert_empty, date, row_count, test_db},
 };
 
@@ -56,6 +59,8 @@ async fn create_wires_line_items_schedule_links_and_parts() {
             labor_cost_cents: None,
             total_cost_cents: Some(6_000),
             owner_paid_cents: None,
+            document_kind: None,
+            estimated_total_cents: None,
             shop: None,
             notes: None,
             paid_by: None,
@@ -136,6 +141,8 @@ async fn update_replaces_line_items_and_relinks_parts() {
             labor_cost_cents: None,
             total_cost_cents: None,
             owner_paid_cents: None,
+            document_kind: None,
+            estimated_total_cents: None,
             shop: None,
             notes: None,
             paid_by: None,
@@ -227,6 +234,8 @@ async fn delete_unlinks_parts_and_removes_links() {
             labor_cost_cents: None,
             total_cost_cents: None,
             owner_paid_cents: None,
+            document_kind: None,
+            estimated_total_cents: None,
             shop: None,
             notes: None,
             paid_by: None,
@@ -533,6 +542,8 @@ fn minimal_record(schedule_item_ids: Option<Vec<i32>>) -> NewServiceRecord {
         labor_cost_cents: None,
         total_cost_cents: None,
         owner_paid_cents: None,
+        document_kind: None,
+        estimated_total_cents: None,
         shop: None,
         notes: None,
         paid_by: None,
@@ -6043,6 +6054,231 @@ async fn a_correction_refuses_a_share_the_final_state_cannot_hold() {
     )
     .await
     .unwrap();
+}
+
+// ─── the document's kind and estimated total ───
+
+fn estimate_is_refused(err: &DomainError) -> bool {
+    matches!(err, DomainError::Invalid { field, .. } if field == "estimated_total_cents")
+}
+
+#[tokio::test]
+async fn a_new_service_stores_its_kind_and_estimate_and_reads_them_back() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let made = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            document_kind: Some(DocumentKind::WorkOrder),
+            estimated_total_cents: Some(45_000),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap();
+    let id = made.record.id;
+    for read in [made, get(&db, vid, id).await.unwrap()] {
+        assert_eq!(read.record.document_kind, Some(DocumentKind::WorkOrder));
+        assert_eq!(read.record.estimated_total_cents, Some(45_000));
+        // The estimate is no total and no line.
+        assert_eq!(read.record.total_cost_cents, None);
+        assert_eq!(read.lines_total_cents, None);
+        assert_eq!(read.note, None);
+    }
+}
+
+#[tokio::test]
+async fn a_negative_estimate_is_refused_and_zero_is_stored() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let err = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            estimated_total_cents: Some(-1),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(estimate_is_refused(&err), "{err}");
+    assert_eq!(row_count::<service_record::Entity>(&db).await, 0);
+    let made = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            estimated_total_cents: Some(0),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(made.record.estimated_total_cents, Some(0));
+    let err = update(
+        &db,
+        vid,
+        made.record.id,
+        UpdateServiceRecord {
+            estimated_total_cents: Some(Some(-5)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(estimate_is_refused(&err), "{err}");
+}
+
+#[tokio::test]
+async fn a_correction_sets_changes_and_clears_the_kind_and_estimate() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let id = create(&db, vid, minimal_record(None))
+        .await
+        .unwrap()
+        .record
+        .id;
+    let set = update(
+        &db,
+        vid,
+        id,
+        UpdateServiceRecord {
+            document_kind: Some(Some(DocumentKind::Receipt)),
+            estimated_total_cents: Some(Some(900)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(set.record.document_kind, Some(DocumentKind::Receipt));
+    assert_eq!(set.record.estimated_total_cents, Some(900));
+    // A correction that leaves both keys out keeps them.
+    let kept = update(
+        &db,
+        vid,
+        id,
+        UpdateServiceRecord {
+            notes: Some(Some("Paid at the desk".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept.record.document_kind, Some(DocumentKind::Receipt));
+    assert_eq!(kept.record.estimated_total_cents, Some(900));
+    let cleared = update(
+        &db,
+        vid,
+        id,
+        UpdateServiceRecord {
+            document_kind: Some(None),
+            estimated_total_cents: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(cleared.record.document_kind, None);
+    assert_eq!(cleared.record.estimated_total_cents, None);
+}
+
+#[tokio::test]
+async fn an_estimate_and_a_total_are_independent() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let id = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            document_kind: Some(DocumentKind::WorkOrder),
+            estimated_total_cents: Some(45_000),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap()
+    .record
+    .id;
+    // The final total arrives above the estimate, then below it, then goes
+    // away, and the estimate stays what the work order said.
+    for total in [Some(52_000), Some(30_000), None] {
+        let read = update(
+            &db,
+            vid,
+            id,
+            UpdateServiceRecord {
+                total_cost_cents: Some(total),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(read.record.total_cost_cents, total);
+        assert_eq!(read.record.estimated_total_cents, Some(45_000));
+        assert_eq!(read.record.document_kind, Some(DocumentKind::WorkOrder));
+    }
+    // Clearing the estimate leaves a total alone.
+    update(
+        &db,
+        vid,
+        id,
+        UpdateServiceRecord {
+            total_cost_cents: Some(Some(52_000)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let read = update(
+        &db,
+        vid,
+        id,
+        UpdateServiceRecord {
+            estimated_total_cents: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(read.record.total_cost_cents, Some(52_000));
+    // A new service holds both at once.
+    let both = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            total_cost_cents: Some(10_000),
+            estimated_total_cents: Some(12_000),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(both.record.total_cost_cents, Some(10_000));
+    assert_eq!(both.record.estimated_total_cents, Some(12_000));
+}
+
+#[tokio::test]
+async fn the_short_reply_carries_the_kind_and_estimate_only_when_set() {
+    let db = test_db().await;
+    let vid = seed_vehicle(&db).await;
+    let plain = create(&db, vid, minimal_record(None)).await.unwrap();
+    let json = serde_json::to_value(plain.into_reply(Detail::Short)).unwrap();
+    assert!(json.get("document_kind").is_none(), "{json}");
+    assert!(json.get("estimated_total_cents").is_none(), "{json}");
+    let order = create(
+        &db,
+        vid,
+        NewServiceRecord {
+            document_kind: Some(DocumentKind::WorkOrder),
+            estimated_total_cents: Some(45_000),
+            ..minimal_record(None)
+        },
+    )
+    .await
+    .unwrap();
+    let json = serde_json::to_value(order.into_reply(Detail::Short)).unwrap();
+    assert_eq!(json["document_kind"], "work_order");
+    assert_eq!(json["estimated_total_cents"], 45_000);
 }
 
 // ─── discount lines ───

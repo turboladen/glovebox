@@ -30,7 +30,21 @@ impl GloveboxMcp {
                        and state what the owner paid in `owner_paid_cents` (never negative, never \
                        above the total, and it needs a total); never invent a line for the \
                        deductible or the payer's portion. The owner's share is then exactly that \
-                       figure and the rest of the total is covered. `parts_cost_cents` and \
+                       figure and the rest of the total is covered. `document_kind` (`invoice`, \
+                       `work_order` or `receipt`) says what kind of document the service is \
+                       recorded from; a work order or receipt is filed as a service with its \
+                       kind, and an estimate for work that was not done is planned work \
+                       (`plan_work`), never a service. A document that prints an estimate and no \
+                       final total goes in `estimated_total_cents` (zero or more), never in \
+                       `total_cost_cents`: no sum counts an estimate, it is stored and shown \
+                       beside the service, and a service may hold both an estimate and a total. \
+                       The final total of a work order already filed goes on the stored service \
+                       with `correct_service` and `total_cost_cents` (and `document_kind: \
+                       \"invoice\"` when the final document is an invoice), and the estimate \
+                       stays as the work order printed it: filing the final document here under \
+                       the same number answers `already_recorded` and drops the total. \
+                       `invoice_ref` holds the document's own number whatever its kind, and never \
+                       a word or prefix that names the kind. `parts_cost_cents` and \
                        `labor_cost_cents` are optional subtotals to fill only when the invoice \
                        prints them. Work the manufacturer or dealer paid for, as with a recall or \
                        warranty repair, takes `paid_by: \"manufacturer\"`; the default `self` \
@@ -206,24 +220,28 @@ impl GloveboxMcp {
                        the existing lists with exactly what is sent. `owner_paid_cents` states or \
                        changes the owner's share of the total, and null clears it, which returns \
                        the service to the line-by-line reading; a total that would fall under a \
-                       stored share is refused. A job taken off takes its incidents, its recall, \
-                       the parts fitted to its needs and the reminder baseline of its schedule \
-                       item with it, and a job added resolves its incidents and performs its \
-                       recall, as `record_service` does. `resolved_incident_ids` holds the \
-                       incidents the invoice itself names as fixed (`named_by_invoice` in a \
-                       service read): one named there stays resolved by this service when its job \
-                       is taken off, and the reply lists it in `incidents_kept_resolved`. When \
-                       the call takes recorded work off the service (a job, a fitted part, a \
-                       recall, or an incident no other service also fixed), it refuses and names \
-                       each item until you pass `completed_work`. Ask the owner and never choose \
-                       on your own: `did_not_happen` when the work was not done (jobs go back to \
-                       planned, parts read `purchased` and a shop-supplied one leaves its need, \
-                       recalls read open unless the owner marked one not applicable, which reads \
-                       so again and is listed in `recalls_kept_not_applicable`, and a recall that \
-                       still reads done is listed in `recalls_still_done_elsewhere` when a \
-                       service performs it or `recalls_done_by_a_job` when a job filed from it is \
-                       done, incidents are unresolved unless the owner marked them resolved by \
-                       hand), or `done_another_way` when it was done but not on this invoice (an \
+                       stored share is refused. `document_kind` and `estimated_total_cents` set, \
+                       change or clear the kind of document and the total it prints as an \
+                       estimate; null clears each, and neither touches `total_cost_cents`, so \
+                       send a final total there and leave the estimate as the document printed \
+                       it. A job taken off takes its incidents, its recall, the parts fitted to \
+                       its needs and the reminder baseline of its schedule item with it, and a \
+                       job added resolves its incidents and performs its recall, as \
+                       `record_service` does. `resolved_incident_ids` holds the incidents the \
+                       invoice itself names as fixed (`named_by_invoice` in a service read): one \
+                       named there stays resolved by this service when its job is taken off, and \
+                       the reply lists it in `incidents_kept_resolved`. When the call takes \
+                       recorded work off the service (a job, a fitted part, a recall, or an \
+                       incident no other service also fixed), it refuses and names each item \
+                       until you pass `completed_work`. Ask the owner and never choose on your \
+                       own: `did_not_happen` when the work was not done (jobs go back to planned, \
+                       parts read `purchased` and a shop-supplied one leaves its need, recalls \
+                       read open unless the owner marked one not applicable, which reads so again \
+                       and is listed in `recalls_kept_not_applicable`, and a recall that still \
+                       reads done is listed in `recalls_still_done_elsewhere` when a service \
+                       performs it or `recalls_done_by_a_job` when a job filed from it is done, \
+                       incidents are unresolved unless the owner marked them resolved by hand), \
+                       or `done_another_way` when it was done but not on this invoice (an \
                        incident then stays resolved on the owner's word, `resolved_by_hand`). The \
                        reply names any appointment that reopened (`reopened_appointment_ids`) and \
                        any job that left a cancelled one (`unassigned_job_ids`). The schedule \

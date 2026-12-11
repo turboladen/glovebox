@@ -24,6 +24,16 @@ second service to patch the first.
   `total_cost_cents` and is never above it, so a correction that lowers or clears the total sends
   the share with it. Send `owner_paid_cents` as `null` to return the service to the line-by-line
   reading.
+- A work order's estimate filed as the service's total, or a kind written into `invoice_ref`
+  (`WO 10442`), is corrected with one `correct_service` call: send the printed estimate as
+  `estimated_total_cents`, clear `total_cost_cents` with `null` unless the document prints a final
+  total, set `document_kind` (`invoice`, `work_order` or `receipt`), and send `invoice_ref` as the
+  number alone. The estimate and the total are independent: changing one never changes the other,
+  and `null` clears only the key it is sent on. When the correction is refused with `Invoice ref
+  '...' already belongs to service N on this vehicle`, the same document is filed twice, under
+  the prefixed and the bare number, and the refusal applies none of the call's other changes.
+  Ask Steve which record to keep, delete the other with `delete_service`, and then send the
+  correction.
 - A `correct_part` that sets `order_ref` returns `same_order_parts` when other parts carry that
   order number. It is not an error: ask Steve whether the part is a duplicate of one listed,
   and delete or correct the duplicate only after he says which record is right.

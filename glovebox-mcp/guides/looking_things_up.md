@@ -42,7 +42,9 @@ the cost and the notes are needed, pass `detail: "full"` with the same filter.
 the services and parts dated inside the range. Its cost per 1,000 miles is the range's cost over
 the miles from the latest odometer reading on or before `from` to the highest reading on or before
 `to`. A service with no total adds nothing to the money figures: when `services_without_total` has
-entries, call the total a floor and name those services (date and description). It lists only
+entries, call the total a floor and name those services (date and description). A listed service
+may carry `document_kind` and `estimated_total_cents`: no figure counts an estimate, so report it
+only as an estimate (such as a work order's printed figure), never add it to a total. It lists only
 services a shop or someone else performed; a service Steve did himself has no invoice, so it is
 never listed. `history_starts_on` dates the starting reading: when it is after `from`, no reading was that
 early, the miles before it are missing and the rate reads high, so say so. `by_work_kind` splits the lines into maintenance, repairs, mods

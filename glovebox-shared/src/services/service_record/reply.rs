@@ -5,7 +5,10 @@ use serde::Serialize;
 use super::{
     InvoiceOnOtherVehicle, OpenIncident, PossibleDuplicate, ServiceRecordWithLinks, UnfittedNeed,
 };
-use crate::services::{detail::Detail, part::SameOrderPart, work_item::WorkItemRef};
+use crate::{
+    entities::service_record::DocumentKind,
+    services::{detail::Detail, part::SameOrderPart, work_item::WorkItemRef},
+};
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::{
@@ -35,6 +38,10 @@ pub struct ShortServiceReply {
     pub description: Option<String>,
     pub total_cost_cents: Option<i32>,
     pub owner_paid_cents: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_kind: Option<DocumentKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_total_cents: Option<i32>,
     pub lines_total_cents: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -100,6 +107,8 @@ impl ServiceRecordWithLinks {
             description: self.record.description,
             total_cost_cents: self.record.total_cost_cents,
             owner_paid_cents: self.record.owner_paid_cents,
+            document_kind: self.record.document_kind,
+            estimated_total_cents: self.record.estimated_total_cents,
             lines_total_cents: self.lines_total_cents,
             note: self.note,
             appointment_id: self.record.appointment_id,
@@ -151,6 +160,8 @@ pub async fn read_with_every_follow_up() -> ServiceRecordWithLinks {
             labor_cost_cents: None,
             total_cost_cents: Some(5_000),
             owner_paid_cents: None,
+            document_kind: Some(DocumentKind::Invoice),
+            estimated_total_cents: Some(4_000),
             shop: None,
             notes: None,
             paid_by: None,

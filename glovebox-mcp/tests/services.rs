@@ -3103,3 +3103,202 @@ async fn a_basis_sent_with_no_part_ids_is_refused() {
         assert!(err.contains("fitted_parts_basis"), "got: {err}");
     }
 }
+
+// A work order prints an estimate and no final total.
+async fn file_work_order(t: &common::TestClient, vehicle_id: i32) -> serde_json::Value {
+    t.call(
+        "record_service",
+        json!({
+            "vehicle_id": vehicle_id,
+            "service_date": "2026-11-03",
+            "description": "Brake job",
+            "invoice_ref": "10442",
+            "document_kind": "work_order",
+            "estimated_total_cents": 45_000
+        }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_work_order_is_filed_with_its_kind_and_estimate_and_no_total() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let recorded = file_work_order(&t, v.id).await;
+    assert_eq!(recorded["document_kind"], "work_order", "got: {recorded}");
+    assert_eq!(recorded["estimated_total_cents"], 45_000);
+    assert!(recorded["total_cost_cents"].is_null());
+
+    let got = t
+        .call(
+            "get_service",
+            json!({ "vehicle_id": v.id, "service_id": recorded["id"] }),
+        )
+        .await;
+    assert_eq!(got["document_kind"], "work_order", "got: {got}");
+    assert_eq!(got["estimated_total_cents"], 45_000);
+    assert_eq!(got["invoice_ref"], "10442");
+    let listed = t.call("list_services", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(listed[0]["estimated_total_cents"], 45_000);
+
+    // The summary counts nothing and lists the work order with its estimate.
+    let summary = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(summary["total_cost_cents"], 0, "got: {summary}");
+    assert_eq!(
+        summary["services_without_total"],
+        json!([{
+            "service_id": recorded["id"],
+            "service_date": "2026-11-03",
+            "description": "Brake job",
+            "document_kind": "work_order",
+            "estimated_total_cents": 45_000
+        }])
+    );
+}
+
+#[tokio::test]
+async fn the_short_reply_leaves_out_a_kind_and_estimate_that_are_not_set() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let plain = t
+        .call(
+            "record_service",
+            json!({ "vehicle_id": v.id, "service_date": "2026-11-03" }),
+        )
+        .await;
+    assert!(plain.get("document_kind").is_none(), "got: {plain}");
+    assert!(plain.get("estimated_total_cents").is_none(), "got: {plain}");
+}
+
+#[tokio::test]
+async fn correct_service_sets_changes_and_clears_the_kind_and_estimate() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let id = file_work_order(&t, v.id).await["id"].clone();
+
+    // The final total arrives and the estimate stays as the work order said.
+    let totaled = t
+        .call(
+            "correct_service",
+            json!({ "vehicle_id": v.id, "service_id": id, "total_cost_cents": 52_000 }),
+        )
+        .await;
+    assert_eq!(totaled["total_cost_cents"], 52_000, "got: {totaled}");
+    assert_eq!(totaled["estimated_total_cents"], 45_000);
+    assert_eq!(totaled["document_kind"], "work_order");
+    let summary = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(summary["total_cost_cents"], 52_000, "got: {summary}");
+    assert_eq!(summary["services_without_total"], json!([]));
+
+    let receipt = t
+        .call(
+            "correct_service",
+            json!({
+                "vehicle_id": v.id, "service_id": id,
+                "document_kind": "receipt", "estimated_total_cents": 0
+            }),
+        )
+        .await;
+    assert_eq!(receipt["document_kind"], "receipt");
+    assert_eq!(receipt["estimated_total_cents"], 0);
+
+    let cleared = t
+        .call(
+            "correct_service",
+            json!({
+                "vehicle_id": v.id, "service_id": id,
+                "document_kind": null, "estimated_total_cents": null
+            }),
+        )
+        .await;
+    assert!(cleared.get("document_kind").is_none(), "got: {cleared}");
+    assert!(cleared.get("estimated_total_cents").is_none());
+    let got = t
+        .call(
+            "get_service",
+            json!({ "vehicle_id": v.id, "service_id": id }),
+        )
+        .await;
+    assert!(got["document_kind"].is_null(), "got: {got}");
+    assert!(got["estimated_total_cents"].is_null());
+}
+
+#[tokio::test]
+async fn a_negative_estimate_and_an_unknown_kind_are_refused_with_the_argument_named() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let err = t
+        .call_err(
+            "record_service",
+            json!({
+                "vehicle_id": v.id, "service_date": "2026-11-03",
+                "estimated_total_cents": -1
+            }),
+        )
+        .await;
+    assert!(err.contains("estimated_total_cents"), "got: {err}");
+    let err = t
+        .call_err(
+            "record_service",
+            json!({
+                "vehicle_id": v.id, "service_date": "2026-11-03",
+                "document_kind": "estimate"
+            }),
+        )
+        .await;
+    assert!(err.contains("document_kind"), "got: {err}");
+    let id = file_work_order(&t, v.id).await["id"].clone();
+    let err = t
+        .call_err(
+            "correct_service",
+            json!({ "vehicle_id": v.id, "service_id": id, "estimated_total_cents": -5 }),
+        )
+        .await;
+    assert!(err.contains("estimated_total_cents"), "got: {err}");
+}
+
+#[tokio::test]
+async fn a_final_total_reaches_a_filed_work_order_through_correct_service() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let order = file_work_order(&t, v.id).await;
+    let id = order["id"].clone();
+
+    // Filing the final document under the same number writes nothing and drops its total.
+    let again = t
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": v.id, "service_date": "2026-11-05",
+                "invoice_ref": "10442", "document_kind": "invoice",
+                "total_cost_cents": 52_000
+            }),
+        )
+        .await;
+    assert_eq!(again["already_recorded"], true, "got: {again}");
+    assert_eq!(again["id"], id);
+    assert!(again["total_cost_cents"].is_null());
+    let listed = t.call("list_services", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1, "got: {listed}");
+    let before = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(
+        before["services_without_total"].as_array().unwrap().len(),
+        1
+    );
+
+    let corrected = t
+        .call(
+            "correct_service",
+            json!({
+                "vehicle_id": v.id, "service_id": id,
+                "total_cost_cents": 52_000, "document_kind": "invoice"
+            }),
+        )
+        .await;
+    assert_eq!(corrected["total_cost_cents"], 52_000, "got: {corrected}");
+    assert_eq!(corrected["document_kind"], "invoice");
+    assert_eq!(corrected["estimated_total_cents"], 45_000);
+    let after = t.call("cost_summary", json!({ "vehicle_id": v.id })).await;
+    assert_eq!(after["services_without_total"], json!([]), "got: {after}");
+    assert_eq!(after["total_cost_cents"], 52_000);
+}

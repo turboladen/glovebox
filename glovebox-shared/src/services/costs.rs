@@ -7,7 +7,7 @@ use crate::{
     entities::{
         mileage_log,
         part::{self, PartStatus, Supplier},
-        service_record::{self, Payer, Performer},
+        service_record::{self, DocumentKind, Payer, Performer},
         service_record_line_item::{self, WorkKind},
     },
     error::{DomainError, DomainResult},
@@ -137,16 +137,36 @@ impl CostSummary {
 
     /// Says how many listed services have no total, such as
     /// `3 services have no total, so these figures are a floor`, or `None`
-    /// when every one has a total.
+    /// when every one has a total. When listed services carry an estimated
+    /// total, it adds how many do and that no total counts an estimate.
     #[must_use]
     pub fn without_total_note(&self) -> Option<String> {
-        match self.services_without_total.len() {
-            0 => None,
-            1 => Some("1 service has no total, so these figures are a floor".to_owned()),
-            n => Some(format!(
-                "{n} services have no total, so these figures are a floor"
-            )),
+        let listed = self.services_without_total.len();
+        let estimated = self
+            .services_without_total
+            .iter()
+            .filter(|s| s.estimated_total_cents.is_some())
+            .count();
+        if listed == 0 {
+            return None;
         }
+        let floor = "so these figures are a floor";
+        Some(match (listed, estimated) {
+            (1, 0) => format!("1 service has no total, {floor}"),
+            (n, 0) => format!("{n} services have no total, {floor}"),
+            (1, _) => format!(
+                "1 service has no total, {floor}; it has an estimated total, and no total counts \
+                 an estimate"
+            ),
+            (n, 1) => format!(
+                "{n} services have no total, {floor}; 1 of them has an estimated total, and no \
+                 total counts an estimate"
+            ),
+            (n, e) => format!(
+                "{n} services have no total, {floor}; {e} of them have an estimated total, and no \
+                 total counts an estimate"
+            ),
+        })
     }
 }
 
@@ -156,6 +176,13 @@ pub struct ServiceWithoutTotal {
     pub service_id: i32,
     pub service_date: chrono::NaiveDate,
     pub description: Option<String>,
+    /// The kind of document the service came from, when recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_kind: Option<DocumentKind>,
+    /// The total the document prints as an estimate, when it prints one. No
+    /// figure of the summary counts it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_total_cents: Option<i32>,
 }
 
 fn services_without_total(services: &[service_record::Model]) -> Vec<ServiceWithoutTotal> {
@@ -166,6 +193,8 @@ fn services_without_total(services: &[service_record::Model]) -> Vec<ServiceWith
             service_id: s.id,
             service_date: s.service_date,
             description: s.description.clone(),
+            document_kind: s.document_kind,
+            estimated_total_cents: s.estimated_total_cents,
         })
         .collect()
 }
@@ -1700,11 +1729,15 @@ mod tests {
                     service_id: estimate,
                     service_date: date("2025-09-01"),
                     description: Some("Estimate only".into()),
+                    document_kind: None,
+                    estimated_total_cents: None,
                 },
                 ServiceWithoutTotal {
                     service_id: later,
                     service_date: date("2026-09-01"),
                     description: Some("Alignment".into()),
+                    document_kind: None,
+                    estimated_total_cents: None,
                 },
             ]
         );
@@ -1780,6 +1813,166 @@ mod tests {
                 .without_total_note()
                 .as_deref(),
             Some("3 services have no total, so these figures are a floor")
+        );
+    }
+
+    // The summary as JSON, with the document kind and the estimate dropped
+    // from each entry of `services_without_total`.
+    async fn summary_without_estimates(db: &DatabaseConnection, vid: i32) -> serde_json::Value {
+        let mut json = serde_json::to_value(summary(db, vid).await.unwrap()).unwrap();
+        for entry in json["services_without_total"].as_array_mut().unwrap() {
+            let entry = entry.as_object_mut().unwrap();
+            entry.remove("document_kind");
+            entry.remove("estimated_total_cents");
+        }
+        json
+    }
+
+    async fn state_document(
+        db: &DatabaseConnection,
+        vid: i32,
+        id: i32,
+        kind: Option<DocumentKind>,
+        estimate: Option<i32>,
+    ) {
+        service_svc::update(
+            db,
+            vid,
+            id,
+            UpdateServiceRecord {
+                document_kind: Some(kind),
+                estimated_total_cents: Some(estimate),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_estimate_changes_no_figure_of_the_summary() {
+        let db = test_db().await;
+        let vid = seed_three_years(&db).await;
+        let order = service_svc::create(
+            &db,
+            vid,
+            NewServiceRecord {
+                service_date: date("2026-09-01"),
+                description: Some("Brake job".into()),
+                paid_by: Some(Payer::Insurance),
+                line_items: Some(vec![line_of("Pads", WorkKind::Repair, 30_000)]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .record
+        .id;
+        let before = summary_without_estimates(&db, vid).await;
+        assert_eq!(
+            before["services_without_total"].as_array().unwrap().len(),
+            1
+        );
+
+        state_document(&db, vid, order, Some(DocumentKind::WorkOrder), Some(45_000)).await;
+
+        assert_eq!(summary_without_estimates(&db, vid).await, before);
+        // The same holds over a range that holds the service.
+        let ranged = summary_in(&db, vid, range(Some("2026-01-01"), Some("2026-12-31")))
+            .await
+            .unwrap();
+        assert_eq!(ranged.service_totals_cents, 40_000);
+        assert_eq!(ranged.covered_work[0].covered_by_others_cents, 0);
+    }
+
+    #[tokio::test]
+    async fn a_listed_service_carries_its_kind_and_estimate_when_set() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        let plain = unpriced_service(&db, vid, "2026-01-01", "Plain").await;
+        let order = unpriced_service(&db, vid, "2026-02-01", "Brake job").await;
+        state_document(&db, vid, order, Some(DocumentKind::WorkOrder), Some(45_000)).await;
+
+        let json = serde_json::to_value(summary(&db, vid).await.unwrap()).unwrap();
+        assert_eq!(
+            json["services_without_total"],
+            serde_json::json!([
+                {
+                    "service_id": plain,
+                    "service_date": "2026-01-01",
+                    "description": "Plain",
+                },
+                {
+                    "service_id": order,
+                    "service_date": "2026-02-01",
+                    "description": "Brake job",
+                    "document_kind": "work_order",
+                    "estimated_total_cents": 45_000,
+                },
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_service_with_a_total_is_not_listed_whatever_it_holds() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        let id = file_service(&db, vid, Payer::Owner, 50_000, None, vec![]).await;
+        state_document(&db, vid, id, Some(DocumentKind::Invoice), Some(40_000)).await;
+        let s = summary(&db, vid).await.unwrap();
+        assert_empty(&s.services_without_total);
+        assert_eq!(s.service_totals_cents, 50_000);
+        assert_eq!(s.without_total_note(), None);
+    }
+
+    #[tokio::test]
+    async fn the_note_says_how_many_listed_services_carry_an_estimate() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        let first = unpriced_service(&db, vid, "2026-01-01", "One").await;
+        let second = unpriced_service(&db, vid, "2026-02-01", "Two").await;
+        unpriced_service(&db, vid, "2026-03-01", "Three").await;
+        let note = async |db: &DatabaseConnection| {
+            summary(db, vid)
+                .await
+                .unwrap()
+                .without_total_note()
+                .unwrap()
+        };
+        assert_eq!(
+            note(&db).await,
+            "3 services have no total, so these figures are a floor"
+        );
+
+        state_document(&db, vid, first, None, Some(45_000)).await;
+        assert_eq!(
+            note(&db).await,
+            "3 services have no total, so these figures are a floor; 1 of them has an estimated \
+             total, and no total counts an estimate"
+        );
+
+        state_document(&db, vid, second, None, Some(1_000)).await;
+        assert_eq!(
+            note(&db).await,
+            "3 services have no total, so these figures are a floor; 2 of them have an estimated \
+             total, and no total counts an estimate"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_note_for_one_listed_service_with_an_estimate_says_it_has_one() {
+        let db = test_db().await;
+        let vid = seed_vehicle(&db, None).await;
+        let only = unpriced_service(&db, vid, "2026-01-01", "One").await;
+        state_document(&db, vid, only, Some(DocumentKind::WorkOrder), Some(45_000)).await;
+        assert_eq!(
+            summary(&db, vid)
+                .await
+                .unwrap()
+                .without_total_note()
+                .unwrap(),
+            "1 service has no total, so these figures are a floor; it has an estimated total, and \
+             no total counts an estimate"
         );
     }
 
