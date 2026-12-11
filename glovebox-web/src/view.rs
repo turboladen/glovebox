@@ -24,7 +24,7 @@ use glovebox_shared::{
     services::{
         activity::{ActivityItem, ActivityKind},
         appointment::{self, AppointmentPhase},
-        budget::BudgetForecast,
+        budget::{BudgetForecast, months_label},
         checklist::{self, Checklist, HomeAppointment, JobView, NeedView, StepRow, VehicleHome},
         costs::CostSummary,
         date_label,
@@ -1726,14 +1726,21 @@ impl From<&ActivityItem> for ActivityRow {
     }
 }
 
-/// The figures of a vehicle's 12-month forecast.
+/// The figures of a vehicle's forecast.
 pub struct BudgetLine {
+    /// The panel's heading, such as `12-month forecast`.
+    pub heading: String,
+    /// The label of the total, such as `Next 12 months`.
+    pub period: String,
     pub total: String,
     /// True when the total leaves out an item with no estimate, so the page
     /// prints it as a floor.
     pub floor: bool,
     /// Says how many items have no estimate, when any do.
     pub unpriced: Option<String>,
+    /// Says how many planned jobs the total leaves out because they are dated
+    /// after the horizon, when any are. It does not make the total a floor.
+    pub later: Option<String>,
     pub maintenance: String,
     pub planned: String,
 }
@@ -1744,10 +1751,14 @@ impl BudgetLine {
     pub fn of(b: &BudgetForecast) -> Option<Self> {
         (!b.is_empty()).then(|| {
             let unpriced = b.unestimated_note();
+            let months = b.horizon_months;
             Self {
+                heading: format!("{months}-month forecast"),
+                period: format!("Next {}", months_label(months)),
                 total: format_cents(b.total_cents),
                 floor: unpriced.is_some(),
                 unpriced,
+                later: b.after_horizon_note(),
                 maintenance: format_cents(b.projected_maintenance_cents),
                 planned: format_cents(b.planned_work_cents),
             }

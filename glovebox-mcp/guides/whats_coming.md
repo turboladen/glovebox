@@ -2,7 +2,13 @@
 
 1. Call `whats_coming`. It returns the scheduled maintenance with each item's status, the planned
    work sorted by urgency with `revisit_status`, open recalls, the research findings still waiting
-   (`open_findings`), unresolved incidents, the 12-month cost forecast and the warranty status. A warranty ends at whichever bound comes first, so read
+   (`open_findings`), unresolved incidents, the cost forecast and the warranty status. The forecast covers 12
+   months unless Steve asks what the work ahead costs over another span ("if I keep it four
+   months"): then call again with `horizon_months` (1 to 60). A planned job's day is the date of
+   the appointment it is on, else its revisit date, unless the car reaches its revisit mileage
+   inside the horizon, which counts it inside; a job with no day counts. The jobs whose
+   day falls after the horizon are in `planned_after_horizon`, not in any total, so name those
+   jobs and say they are not counted. A warranty ends at whichever bound comes first, so read
    `warranty.in_force`, which is true only while neither the date nor the mileage bound has
    passed. When it is true, say what is left (`days_left`, `miles_left`) and remind Steve to check
    coverage before he pays. When it is false, say the warranty has ended and which bound passed

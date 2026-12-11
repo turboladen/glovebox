@@ -1665,7 +1665,13 @@ mod tests {
         let backlog = crate::services::upcoming::planned_work(&db, vid, today)
             .await
             .unwrap();
-        let forecast = crate::services::budget::forecast_from(&resp, &backlog, today);
+        let forecast = crate::services::budget::forecast_from(
+            &resp,
+            &backlog,
+            &[],
+            today,
+            crate::services::budget::Horizon::default(),
+        );
         assert!(
             forecast
                 .lines

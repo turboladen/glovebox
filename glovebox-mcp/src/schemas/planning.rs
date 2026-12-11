@@ -5,11 +5,28 @@ use glovebox_shared::{
     entities::work_item::JobStatus,
     error::DomainResult,
     inputs::work_item::{NewWorkItem, UpdateWorkItem},
+    services::budget::Horizon,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::nullable;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WhatsComingInput {
+    /// Vehicle id, from `list_vehicles`.
+    pub vehicle_id: i32,
+    /// How many months ahead the cost forecast looks, from 1 to 60. Omit it for 12. A planned job's day is the date of the appointment it is on, else its revisit date, unless its revisit mileage is reached inside the horizon, which counts it inside; a job with no day counts. A job whose day falls after the horizon is listed in `planned_after_horizon` and left out of the totals.
+    pub horizon_months: Option<u32>,
+}
+
+impl WhatsComingInput {
+    /// The vehicle id and the forecast horizon the arguments name.
+    pub fn into_domain(self) -> DomainResult<(i32, Horizon)> {
+        Ok((self.vehicle_id, Horizon::or_default(self.horizon_months)?))
+    }
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

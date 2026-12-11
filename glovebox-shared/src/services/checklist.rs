@@ -794,13 +794,23 @@ pub async fn home(
         // lists, the milestone and the forecast, so they agree.
         let reminders = reminders::calculate_reminders_on(db, vehicle.id, today).await?;
         let planned = upcoming::planned_work(db, vehicle.id, today).await?;
+        let open = appointments.remove(&vehicle.id);
+        let coming = coming_up_from(
+            db,
+            vehicle.id,
+            &reminders,
+            &planned,
+            open.as_deref().unwrap_or_default(),
+            today,
+        )
+        .await?;
         homes.push(VehicleHome {
             open: OpenWork {
                 waiting: waiting::from_parts(db, vehicle.id, &reminders, &planned).await?,
-                appointments: home_appointments(appointments.remove(&vehicle.id)),
+                appointments: home_appointments(open),
                 todos: todos.remove(&vehicle.id).unwrap_or_default(),
             },
-            coming: coming_up_from(db, vehicle.id, &reminders, &planned, today).await?,
+            coming,
             vehicle,
         });
     }
@@ -841,22 +851,33 @@ pub async fn coming_up(
 ) -> DomainResult<ComingUp> {
     let reminders = reminders::calculate_reminders_on(db, vehicle_id, today).await?;
     let planned = upcoming::planned_work(db, vehicle_id, today).await?;
-    coming_up_from(db, vehicle_id, &reminders, &planned, today).await
+    let appointments = appointment::open_by_vehicle(db, &[vehicle_id], today)
+        .await?
+        .remove(&vehicle_id)
+        .unwrap_or_default();
+    coming_up_from(db, vehicle_id, &reminders, &planned, &appointments, today).await
 }
 
-// `coming_up` from the vehicle's reminders and its planned jobs, for a
-// caller that has read both.
+// `coming_up` from the vehicle's reminders, its planned jobs and its open
+// appointments, for a caller that has read all three.
 async fn coming_up_from(
     db: &impl ConnectionTrait,
     vehicle_id: i32,
     reminders: &RemindersResponse,
     planned: &[PlannedItem],
+    appointments: &[AppointmentSummary],
     today: chrono::NaiveDate,
 ) -> DomainResult<ComingUp> {
     Ok(ComingUp {
         milestone: super::milestone::from_reminders(reminders, today),
         wear: super::wear::outlook(db, vehicle_id, reminders, today).await?,
-        budget: budget::forecast_from(reminders, planned, today),
+        budget: budget::forecast_from(
+            reminders,
+            planned,
+            appointments,
+            today,
+            budget::Horizon::default(),
+        ),
     })
 }
 

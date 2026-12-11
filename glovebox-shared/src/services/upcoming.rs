@@ -65,13 +65,20 @@ pub struct Upcoming {
 /// template the reminders are empty, and a work item is judged on whichever
 /// of its revisit date and revisit mileage it can be judged on.
 ///
+/// The forecast in the answer looks `horizon` ahead.
+///
 /// Returns `NotFound` when the vehicle does not exist.
-pub async fn upcoming(db: &impl ConnectionTrait, vehicle_id: i32) -> DomainResult<Upcoming> {
+pub async fn upcoming(
+    db: &impl ConnectionTrait,
+    vehicle_id: i32,
+    horizon: budget::Horizon,
+) -> DomainResult<Upcoming> {
     // One date judges both the reminders and the planned work.
     let today = crate::services::today();
     let reminders = reminders::calculate_reminders_on(db, vehicle_id, today).await?;
     let planned_work = planned_work(db, vehicle_id, today).await?;
-    let budget = budget::forecast_from(&reminders, &planned_work, today);
+    let appointments = appointment::list(db, vehicle_id, false, today).await?;
+    let budget = budget::forecast_from(&reminders, &planned_work, &appointments, today, horizon);
     let milestone = milestone::from_reminders(&reminders, today);
     let wear = wear::outlook(db, vehicle_id, &reminders, today).await?;
     let recalls = open_recalls(db, vehicle_id).await?;
@@ -80,8 +87,6 @@ pub async fn upcoming(db: &impl ConnectionTrait, vehicle_id: i32) -> DomainResul
         total: open_findings_total,
     } = finding::open(db, vehicle_id).await?;
     let open_incidents = open_incidents(db, vehicle_id).await?;
-
-    let appointments = appointment::list(db, vehicle_id, false, today).await?;
 
     Ok(Upcoming {
         reminders,
@@ -259,7 +264,7 @@ mod tests {
         .await
         .unwrap();
 
-        let got = upcoming(&db, v).await.unwrap();
+        let got = upcoming(&db, v, budget::Horizon::default()).await.unwrap();
         assert_eq!(got.appointments.len(), 1);
         let a = &got.appointments[0];
         assert_eq!(a.appointment.id, open.id);
@@ -358,7 +363,7 @@ mod tests {
             .unwrap();
         }
 
-        let u = upcoming(&db, v).await.unwrap();
+        let u = upcoming(&db, v, budget::Horizon::default()).await.unwrap();
         assert!(
             u.reminders
                 .reminders
@@ -402,7 +407,7 @@ mod tests {
             .await
             .unwrap();
         }
-        let u = upcoming(&db, v).await.unwrap();
+        let u = upcoming(&db, v, budget::Horizon::default()).await.unwrap();
         assert_eq!(
             titles(&u.planned_work),
             vec!["late", "soon", "ok", "no revisit", "also no revisit"]
@@ -438,7 +443,7 @@ mod tests {
         .await
         .unwrap();
 
-        let u = upcoming(&db, v).await.unwrap();
+        let u = upcoming(&db, v, budget::Horizon::default()).await.unwrap();
         assert_eq!(u.recalls.len(), 1);
         assert_eq!(u.open_findings_total, 1);
         assert_eq!(u.open_findings[0].id, filed.id);
@@ -461,7 +466,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let u = upcoming(&db, v).await.unwrap();
+        let u = upcoming(&db, v, budget::Horizon::default()).await.unwrap();
         crate::test_support::assert_empty(&u.open_findings);
         assert_eq!((u.open_findings_total, u.recalls.len()), (0, 1));
     }
@@ -471,7 +476,7 @@ mod tests {
         // No model template, no mileage readings, no purchase date, no records.
         let db = test_db().await;
         let v = VehicleFixture::new().insert_id(&db).await;
-        let u = upcoming(&db, v).await.unwrap();
+        let u = upcoming(&db, v, budget::Horizon::default()).await.unwrap();
         assert!(u.reminders.reminders.is_empty());
         assert!(u.planned_work.is_empty() && u.recalls.is_empty() && u.open_incidents.is_empty());
         crate::test_support::assert_empty(&u.open_findings);
@@ -494,14 +499,16 @@ mod tests {
         )
         .await
         .unwrap();
-        let u = upcoming(&db, v).await.unwrap();
+        let u = upcoming(&db, v, budget::Horizon::default()).await.unwrap();
         assert_eq!(u.planned_work[0].revisit_status, Some(DueStatus::Overdue));
     }
 
     #[tokio::test]
     async fn upcoming_for_an_unknown_vehicle_is_not_found() {
         let db = test_db().await;
-        let err = upcoming(&db, 9999).await.unwrap_err();
+        let err = upcoming(&db, 9999, budget::Horizon::default())
+            .await
+            .unwrap_err();
         assert!(matches!(err, DomainError::NotFound(_)), "got {err:?}");
     }
 }

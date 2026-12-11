@@ -3353,6 +3353,62 @@ async fn planned_job(db: &DatabaseConnection, vehicle: i32, title: &str, cents: 
     work_item::create(db, vehicle, job).await.unwrap();
 }
 
+// The page forecasts twelve months, so a job dated beyond them is not in its
+// total.
+#[tokio::test]
+async fn the_forecast_panel_covers_twelve_months_and_leaves_out_later_jobs() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    planned_job(&db, v, "Brakes", Some(65_000)).await;
+    let later = NewWorkItem {
+        title: "Next decade".into(),
+        est_cost_cents: Some(90_000),
+        revisit_by_date: Some(common::today() + chrono::Duration::days(400)),
+        ..Default::default()
+    };
+    work_item::create(&db, v, later).await.unwrap();
+
+    let plain = VehicleFixture::new().name("Alltrack").insert_id(&db).await;
+    planned_job(&db, plain, "Wipers", Some(7_500)).await;
+    let only_later = VehicleFixture::new().name("Passat").insert_id(&db).await;
+    let far = NewWorkItem {
+        title: "Far off".into(),
+        revisit_by_date: Some(common::today() + chrono::Duration::days(500)),
+        ..Default::default()
+    };
+    work_item::create(&db, only_later, far).await.unwrap();
+    let app = app(db, "test");
+
+    let (status, body) = page(app.clone(), get(&coming_up_path(v))).await;
+
+    assert_eq!(status, StatusCode::OK);
+    for detail in [
+        r#"<h2 id="coming-forecast">12-month forecast</h2>"#,
+        r#"<span class="l">Next 12 months</span><span class="price">$650.00</span>"#,
+        r#"<span class="l">Dated later</span>1 planned job is dated after the next 12 months"#,
+    ] {
+        assert!(body.contains(detail), "missing {detail}: {body}");
+    }
+    // The job after the horizon does not make the total a floor.
+    assert!(!body.contains("At least"), "{body}");
+
+    let (_, none) = page(app.clone(), get(&coming_up_path(plain))).await;
+    assert!(none.contains("Next 12 months"), "{none}");
+    assert!(!none.contains("Dated later"), "{none}");
+
+    // A car whose only forecast content is a later job still shows the panel.
+    let (_, later_only) = page(app, get(&coming_up_path(only_later))).await;
+    for detail in [
+        r#"<span class="price">$0.00</span>"#,
+        r#"<span class="l">Dated later</span>1 planned job is dated after the next 12 months"#,
+    ] {
+        assert!(
+            later_only.contains(detail),
+            "missing {detail}: {later_only}"
+        );
+    }
+}
+
 // The forecast is on Coming up, and every service is on History, which
 // lists the latest 20 records.
 #[tokio::test]
