@@ -90,6 +90,19 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, t
 # A conflict inside a tool `description` is a rewrapped string: take one side, add the other side's sentence, and run `just fmt`
 # A new key on a serialized read fails the tests that pin the whole reply (`serde_json::json!({...})`); update them with the key
 # A script that inserts a function above another inserts it above that function's `///` lines, or the doc attaches to the new function
+# An agent that amends after a forked `/code-review` can commit on the detached HEAD the review left, off its branch: before trusting
+# its hand-back, run `git grep <a name the fix adds> refs/heads/<branch>`, and carry a stranded fix over with
+# `git diff <branch> <stranded-commit> | git apply --3way`
+# While several agents build at once, `just ci` passes the 600 s foreground limit: start it in the background and read target/ci.log
+# A stack of more than two PRs: list every PR number bottom to top in one `gh stack link --remote origin <n>...`; sending the
+# list again with new numbers at its end appends them
+# Rebasing a branch that adds a migration onto another that adds one: give it the next number, raise its test's `BEFORE` count,
+# and keep both branches' sentences in this file's Migrations paragraph and one "new migrations go after" line
+# A branch that adds an MCP tool adds its name to `EXPECTED_TOOLS` in `glovebox-mcp/tests/reads.rs`; a rebase onto another
+# such branch keeps both sets of names
+# Read an implementer's commit message before pushing its branch: the comment rules apply to it, and a message says what the
+# code does, never what it did before
+# After a whole stack is squash-merged, `git diff --quiet origin/main <top-branch>` proves `main` holds the tree that was reviewed
 ```
 
 ## Environment
