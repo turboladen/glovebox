@@ -10,6 +10,7 @@ use crate::{
     entities::{
         mileage_log, research_finding, research_report,
         work_item::{self, JobStatus},
+        work_item_incident,
     },
     error::{DomainError, DomainResult},
     inputs::work_item::{NewWorkItem, UpdateWorkItem},
@@ -60,11 +61,147 @@ pub fn revisit_status(
     Some(DueStatus::most_urgent(by_date.into_iter().chain(by_miles)))
 }
 
+/// A job with the incidents it addresses, as every read of jobs returns it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Job {
+    #[serde(flatten)]
+    pub job: work_item::Model,
+    /// The incidents the job addresses, in ascending order.
+    pub incident_ids: Vec<i32>,
+}
+
+impl std::ops::Deref for Job {
+    type Target = work_item::Model;
+
+    fn deref(&self) -> &work_item::Model {
+        &self.job
+    }
+}
+
+/// The incidents each of `job_ids` addresses, in ascending order, keyed by
+/// job. A job that addresses none has no entry. One query.
+pub(crate) async fn incidents_by_job(
+    db: &impl ConnectionTrait,
+    job_ids: &[i32],
+) -> DomainResult<std::collections::HashMap<i32, Vec<i32>>> {
+    let mut out: std::collections::HashMap<i32, Vec<i32>> = std::collections::HashMap::new();
+    if job_ids.is_empty() {
+        return Ok(out);
+    }
+    let links = work_item_incident::Entity::find()
+        .filter(work_item_incident::Column::WorkItemId.is_in(job_ids.to_vec()))
+        .order_by_asc(work_item_incident::Column::IncidentId)
+        .all(db)
+        .await?;
+    for link in links {
+        out.entry(link.work_item_id)
+            .or_default()
+            .push(link.incident_id);
+    }
+    Ok(out)
+}
+
+/// Every incident one of `jobs` addresses, in ascending order and each once.
+pub(crate) async fn incidents_of_jobs(
+    db: &impl ConnectionTrait,
+    jobs: &[work_item::Model],
+) -> DomainResult<Vec<i32>> {
+    let ids: Vec<i32> = jobs.iter().map(|j| j.id).collect();
+    let mut incidents: Vec<i32> = incidents_by_job(db, &ids)
+        .await?
+        .into_values()
+        .flatten()
+        .collect();
+    incidents.sort_unstable();
+    incidents.dedup();
+    Ok(incidents)
+}
+
+/// The planned jobs that address each of `incident_ids`, in ascending order,
+/// keyed by incident. An incident no planned job addresses has no entry.
+pub(crate) async fn planned_jobs_by_incident(
+    db: &impl ConnectionTrait,
+    incident_ids: &[i32],
+) -> DomainResult<std::collections::HashMap<i32, Vec<i32>>> {
+    let mut out: std::collections::HashMap<i32, Vec<i32>> = std::collections::HashMap::new();
+    if incident_ids.is_empty() {
+        return Ok(out);
+    }
+    let pairs: Vec<(i32, i32)> = work_item_incident::Entity::find()
+        .select_only()
+        .column(work_item_incident::Column::IncidentId)
+        .column(work_item_incident::Column::WorkItemId)
+        .inner_join(work_item::Entity)
+        .filter(work_item_incident::Column::IncidentId.is_in(incident_ids.to_vec()))
+        .filter(work_item::Column::Status.eq(JobStatus::Planned))
+        .order_by_asc(work_item_incident::Column::WorkItemId)
+        .into_tuple()
+        .all(db)
+        .await?;
+    for (incident_id, job_id) in pairs {
+        out.entry(incident_id).or_default().push(job_id);
+    }
+    Ok(out)
+}
+
+/// Each of `jobs` with the incidents it addresses, in the order given.
+pub(crate) async fn with_incidents(
+    db: &impl ConnectionTrait,
+    jobs: Vec<work_item::Model>,
+) -> DomainResult<Vec<Job>> {
+    let ids: Vec<i32> = jobs.iter().map(|j| j.id).collect();
+    let mut incidents = incidents_by_job(db, &ids).await?;
+    Ok(jobs
+        .into_iter()
+        .map(|job| Job {
+            incident_ids: incidents.remove(&job.id).unwrap_or_default(),
+            job,
+        })
+        .collect())
+}
+
+/// The incidents one job addresses, in ascending order.
+async fn incident_ids(db: &impl ConnectionTrait, job_id: i32) -> DomainResult<Vec<i32>> {
+    Ok(incidents_by_job(db, &[job_id])
+        .await?
+        .remove(&job_id)
+        .unwrap_or_default())
+}
+
+/// Makes `ids` the incidents the job addresses, each counted once, on the
+/// caller's transaction, and returns them in ascending order. The caller has
+/// checked the ids against the vehicle.
+async fn store_incidents(
+    db: &impl ConnectionTrait,
+    job_id: i32,
+    ids: &[i32],
+) -> DomainResult<Vec<i32>> {
+    work_item_incident::Entity::delete_many()
+        .filter(work_item_incident::Column::WorkItemId.eq(job_id))
+        .exec(db)
+        .await?;
+    let mut stored = super::dedup_ids(ids);
+    stored.sort_unstable();
+    let links: Vec<work_item_incident::ActiveModel> = stored
+        .iter()
+        .map(|&incident_id| work_item_incident::ActiveModel {
+            work_item_id: Set(job_id),
+            incident_id: Set(incident_id),
+        })
+        .collect();
+    if !links.is_empty() {
+        work_item_incident::Entity::insert_many(links)
+            .exec(db)
+            .await?;
+    }
+    Ok(stored)
+}
+
 /// A to-do item with its revisit reading, as `list_with_status` returns it.
 #[derive(Debug, Serialize)]
 pub struct PlannedItem {
     #[serde(flatten)]
-    pub item: work_item::Model,
+    pub item: Job,
     /// See [`revisit_status`]; omitted when the item has no revisit-by.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revisit_status: Option<DueStatus>,
@@ -92,16 +229,16 @@ async fn require_finding_owned(
 }
 
 /// Guard every present source link on a work item: schedule item (vehicle
-/// scope chain), research finding (via its report), incident and quoting
-/// service, each vehicle-scoped. Returns the schedule item id to store, which is the
-/// vehicle's own copy when the id names an inherited item the vehicle has
-/// copied.
+/// scope chain), research finding (via its report), each incident and the
+/// quoting service, each vehicle-scoped. Returns the schedule item id to
+/// store, which is the vehicle's own copy when the id names an inherited item
+/// the vehicle has copied.
 async fn require_links_owned(
     db: &impl ConnectionTrait,
     vehicle_id: i32,
     schedule_item_id: Option<i32>,
     research_finding_id: Option<i32>,
-    incident_id: Option<i32>,
+    incident_ids: &[i32],
     quote_service_id: Option<i32>,
 ) -> DomainResult<Option<i32>> {
     let tracked = match schedule_item_id {
@@ -114,7 +251,7 @@ async fn require_links_owned(
     if let Some(id) = research_finding_id {
         require_finding_owned(db, vehicle_id, id).await?;
     }
-    if let Some(id) = incident_id {
+    for &id in incident_ids {
         crate::services::incident::require_incident(db, vehicle_id, id).await?;
     }
     if let Some(id) = quote_service_id {
@@ -180,7 +317,8 @@ pub async fn list_with_status(
     } else {
         None
     };
-    Ok(items
+    Ok(with_incidents(db, items)
+        .await?
         .into_iter()
         .map(|item| PlannedItem {
             revisit_status: revisit_status(&item, today, estimated),
@@ -317,7 +455,7 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     vehicle_id: i32,
     input: NewWorkItem,
-) -> DomainResult<work_item::Model> {
+) -> DomainResult<Job> {
     if input.title.trim().is_empty() {
         return Err(DomainError::invalid("title", "must not be blank"));
     }
@@ -333,7 +471,7 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         vehicle_id,
         input.schedule_item_id,
         input.research_finding_id,
-        input.incident_id,
+        &input.incident_ids,
         input.quote_service_id,
     )
     .await?;
@@ -343,7 +481,6 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         notes: Set(input.notes),
         schedule_item_id: Set(schedule_item_id),
         research_finding_id: Set(input.research_finding_id),
-        incident_id: Set(input.incident_id),
         est_cost_cents: Set(input.est_cost_cents),
         revisit_by_date: Set(input.revisit_by_date),
         revisit_by_miles: Set(input.revisit_by_miles),
@@ -355,6 +492,10 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         ..Default::default()
     };
     let created = model.insert(db).await?;
+    let created = Job {
+        incident_ids: store_incidents(db, created.id, &input.incident_ids).await?,
+        job: created,
+    };
     txn.commit().await?;
     Ok(created)
 }
@@ -364,7 +505,7 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
 #[derive(Debug, Serialize)]
 pub struct UpdatedWorkItem {
     #[serde(flatten)]
-    pub work_item: work_item::Model,
+    pub work_item: Job,
     /// The hand-closed appointment the item is on, which is open again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reopened_appointment_id: Option<i32>,
@@ -376,30 +517,30 @@ pub struct UpdatedWorkItem {
     /// names it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub released_schedule_item_id: Option<i32>,
-    /// The incident that the service that completed the item stopped
-    /// resolving, because the item is no longer done or no longer names it.
-    /// The incident's `resolved` flag is left as it is.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub released_incident_id: Option<i32>,
+    /// The incidents that the service that completed the item stopped
+    /// resolving, because the item is no longer done or no longer lists them,
+    /// in ascending order. Each incident's `resolved` flag is left as it is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub released_incident_ids: Vec<i32>,
     /// The service that `released_schedule_item_id` stopped counting from and
-    /// that stopped resolving `released_incident_id`.
+    /// that stopped resolving `released_incident_ids`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub released_from_service_id: Option<i32>,
 }
 
 /// What a job gives the service that completes it: the schedule item the
-/// service satisfies and the incident it resolved through the job.
+/// service satisfies and the incidents it resolved through the job.
 #[derive(Default)]
 struct CompletedLinks {
     vehicle_id: i32,
     service_id: Option<i32>,
     schedule_item_id: Option<i32>,
-    incident_id: Option<i32>,
+    incident_ids: Vec<i32>,
 }
 
 impl CompletedLinks {
     /// The links of `job`, which are empty when no service completes it.
-    fn of(job: &work_item::Model) -> Self {
+    fn of(job: &work_item::Model, incident_ids: &[i32]) -> Self {
         let Some(service_id) = job.completed_service_id else {
             return Self::default();
         };
@@ -407,7 +548,7 @@ impl CompletedLinks {
             vehicle_id: job.vehicle_id,
             service_id: Some(service_id),
             schedule_item_id: job.schedule_item_id,
-            incident_id: job.incident_id,
+            incident_ids: incident_ids.to_vec(),
         }
     }
 
@@ -430,14 +571,13 @@ impl CompletedLinks {
                 released.schedule_item_id = Some(item_id);
             }
         }
-        if let Some(incident_id) = self.incident_id
-            && !super::incident::resolvers_of_incidents(db, &[incident_id])
-                .await?
-                .contains(&(incident_id, service_id))
-        {
-            released.incident_id = Some(incident_id);
-        }
-        if released.schedule_item_id.is_some() || released.incident_id.is_some() {
+        let resolvers = super::incident::resolvers_of_incidents(db, &self.incident_ids).await?;
+        released.incident_ids = self
+            .incident_ids
+            .into_iter()
+            .filter(|id| !resolvers.contains(&(*id, service_id)))
+            .collect();
+        if released.schedule_item_id.is_some() || !released.incident_ids.is_empty() {
             released.service_id = Some(service_id);
         }
         Ok(released)
@@ -445,12 +585,12 @@ impl CompletedLinks {
 }
 
 /// Brings what a completed job's service satisfies and resolves in line with
-/// an edit of the job. `incident_before` is the job's incident before the
+/// an edit of the job. `incidents_before` are the job's incidents before the
 /// edit. A job no service completes needs nothing.
 async fn settle_completed_edit(
     db: &impl ConnectionTrait,
-    updated: &work_item::Model,
-    incident_before: Option<i32>,
+    updated: &Job,
+    incidents_before: &[i32],
 ) -> DomainResult<()> {
     let Some(service_id) = updated.completed_service_id else {
         return Ok(());
@@ -460,12 +600,13 @@ async fn settle_completed_edit(
     // A completed job that is given an incident names its service as the
     // incident's resolver, so the incident reads resolved as it does when a
     // service completes the job.
-    if let Some(incident_id) = updated.incident_id
-        && updated.incident_id != incident_before
-    {
-        super::incident::mark_resolved(db, updated.vehicle_id, &[incident_id]).await?;
-    }
-    Ok(())
+    let added: Vec<i32> = updated
+        .incident_ids
+        .iter()
+        .copied()
+        .filter(|id| !incidents_before.contains(id))
+        .collect();
+    super::incident::mark_resolved(db, updated.vehicle_id, &added).await
 }
 
 /// Changes a work item. Setting a done or dropped item back to `planned`
@@ -494,7 +635,7 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         vehicle_id,
         input.schedule_item_id.flatten(),
         input.research_finding_id.flatten(),
-        input.incident_id.flatten(),
+        input.incident_ids.as_deref().unwrap_or_default(),
         input.quote_service_id.flatten(),
     )
     .await?;
@@ -506,7 +647,8 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
         crate::services::appointment::require_assignable(db, vehicle_id, id).await?;
     }
 
-    let before = CompletedLinks::of(&existing);
+    let incidents_before = incident_ids(db, id).await?;
+    let before = CompletedLinks::of(&existing, &incidents_before);
     let mut active: work_item::ActiveModel = existing.into();
 
     if let Some(v) = input.title {
@@ -520,9 +662,6 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     }
     if let Some(v) = input.research_finding_id {
         active.research_finding_id = Set(v);
-    }
-    if let Some(v) = input.incident_id {
-        active.incident_id = Set(v);
     }
     if let Some(v) = input.est_cost_cents {
         active.est_cost_cents = Set(v);
@@ -555,13 +694,21 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
 
     active.updated_at = Set(super::now());
     let updated = active.update(db).await?;
-    settle_completed_edit(db, &updated, before.incident_id).await?;
+    let incident_ids = match &input.incident_ids {
+        Some(ids) => store_incidents(db, id, ids).await?,
+        None => incidents_before.clone(),
+    };
+    let updated = Job {
+        incident_ids,
+        job: updated,
+    };
+    settle_completed_edit(db, &updated, &incidents_before).await?;
     let released = before.released(db).await?;
     let mut out = UpdatedWorkItem {
         reopened_appointment_id: None,
         left_cancelled_appointment_id: None,
         released_schedule_item_id: released.schedule_item_id,
-        released_incident_id: released.incident_id,
+        released_incident_ids: released.incident_ids,
         released_from_service_id: released.service_id,
         work_item: updated,
     };
@@ -571,7 +718,7 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
             out.left_cancelled_appointment_id = out.work_item.appointment_id;
             // Settling took the job off the appointment, so the row is read
             // again and the caller sees where the job ended up.
-            out.work_item = get(db, vehicle_id, id).await?;
+            out.work_item.job = get(db, vehicle_id, id).await?;
         }
         out.reopened_appointment_id = settled.reopened_appointment_ids.first().copied();
     }
@@ -588,19 +735,25 @@ pub async fn delete<C: ConnectionTrait + TransactionTrait>(
     let db = &txn;
     let existing = get(db, vehicle_id, id).await?;
     let satisfied = existing.completed_service_id.zip(existing.schedule_item_id);
-    let resolved = existing.completed_service_id.zip(existing.incident_id);
+    // The job's incident links go with it through their foreign key, so a
+    // completed job's incidents are read first.
+    let resolved = match existing.completed_service_id {
+        Some(service_id) => Some((service_id, incident_ids(db, id).await?)),
+        None => None,
+    };
     existing.delete(db).await?;
     // The service did the work whether or not the job's record is kept, so
-    // the incident the job resolved keeps the service as a stored link, and
+    // each incident the job resolved keeps the service as a stored link, and
     // so does the schedule item, whose reminder keeps counting from there.
     // Another job of the service that came from the same incident already
     // names the service, and a stored link would say the invoice did.
-    if let Some((service_id, incident_id)) = resolved
-        && !super::incident::resolvers_of_incidents(db, &[incident_id])
-            .await?
-            .contains(&(incident_id, service_id))
-    {
-        super::incident::keep_resolver(db, incident_id, service_id).await?;
+    if let Some((service_id, incidents)) = resolved {
+        let resolvers = super::incident::resolvers_of_incidents(db, &incidents).await?;
+        for incident_id in incidents {
+            if !resolvers.contains(&(incident_id, service_id)) {
+                super::incident::keep_resolver(db, incident_id, service_id).await?;
+            }
+        }
     }
     if let Some((service_id, item_id)) = satisfied {
         // The stored link names the item the vehicle tracks, which may be
@@ -654,7 +807,8 @@ mod tests {
             },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .job;
 
         let results = crate::test_support::race(&pools, |i, db| async move {
             let input = UpdateWorkItem {
@@ -741,7 +895,7 @@ mod tests {
             NewWorkItem {
                 schedule_item_id: Some(sched),
                 research_finding_id: Some(finding),
-                incident_id: Some(inc),
+                incident_ids: vec![inc],
                 ..item("Everything at once")
             },
         )
@@ -749,10 +903,11 @@ mod tests {
         .unwrap();
         let sources = async || {
             let job = get(&db, vid, job.id).await.unwrap();
+            let incidents = incident_ids(&db, job.id).await.unwrap();
             (
                 job.schedule_item_id,
                 job.research_finding_id,
-                job.incident_id,
+                incidents.first().copied(),
             )
         };
 
@@ -786,7 +941,6 @@ mod tests {
             notes: None,
             schedule_item_id: None,
             research_finding_id: None,
-            incident_id: None,
             est_cost_cents: None,
             status: JobStatus::Planned,
             created_at: chrono::DateTime::default(),
@@ -1148,25 +1302,35 @@ mod tests {
         crate::test_support::assert_empty(&list(&db, owner, true).await.unwrap());
     }
 
+    // An incident of another vehicle among a job's incidents reads exactly as
+    // a missing one, and the job is not written.
     #[tokio::test]
     async fn create_rejects_other_vehicles_incident() {
         let db = test_db().await;
         let owner = seed_vehicle(&db).await;
         let other = seed_vehicle(&db).await;
+        let own = seed_incident(&db, owner).await;
         let foreign = seed_incident(&db, other).await;
-        assert!(matches!(
+        let refusal = async |id: i32| {
             create(
                 &db,
                 owner,
                 NewWorkItem {
-                    incident_id: Some(foreign),
+                    incident_ids: vec![own, id],
                     ..item("t")
                 },
             )
             .await
-            .unwrap_err(),
-            DomainError::NotFound(_)
-        ));
+            .unwrap_err()
+            .to_string()
+        };
+        let foreign_refusal = refusal(foreign).await;
+        let missing_refusal = refusal(999_999).await;
+        assert_eq!(
+            foreign_refusal.replace(&foreign.to_string(), "N"),
+            missing_refusal.replace("999999", "N")
+        );
+        assert!(foreign_refusal.contains("not found"), "{foreign_refusal}");
         crate::test_support::assert_empty(&list(&db, owner, true).await.unwrap());
     }
 
@@ -1175,24 +1339,81 @@ mod tests {
         let db = test_db().await;
         let owner = seed_vehicle(&db).await;
         let other = seed_vehicle(&db).await;
+        let own = seed_incident(&db, owner).await;
         let foreign_incident = seed_incident(&db, other).await;
-        let created = create(&db, owner, item("t")).await.unwrap();
+        let created = create(
+            &db,
+            owner,
+            NewWorkItem {
+                incident_ids: vec![own],
+                ..item("t")
+            },
+        )
+        .await
+        .unwrap();
 
-        assert!(matches!(
+        let err = update(
+            &db,
+            owner,
+            created.id,
+            UpdateWorkItem {
+                title: Some("changed".into()),
+                incident_ids: Some(vec![foreign_incident]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("Incident {foreign_incident} not found")
+        );
+        assert_eq!(incident_ids(&db, created.id).await.unwrap(), [own]);
+        assert_eq!(get(&db, owner, created.id).await.unwrap().title, "t");
+    }
+
+    // The list an update sends replaces the stored one, an empty list clears
+    // it, and an update that sends none leaves it.
+    #[tokio::test]
+    async fn an_update_replaces_the_incidents_a_job_addresses() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db).await;
+        let (a, b, c) = (
+            seed_incident(&db, v).await,
+            seed_incident(&db, v).await,
+            seed_incident(&db, v).await,
+        );
+        let job = create(
+            &db,
+            v,
+            NewWorkItem {
+                incident_ids: vec![b, a, b],
+                ..item("Diagnose")
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(job.incident_ids, [a, b]);
+
+        let set = async |ids: Option<Vec<i32>>| {
             update(
                 &db,
-                owner,
-                created.id,
+                v,
+                job.id,
                 UpdateWorkItem {
-                    incident_id: Some(Some(foreign_incident)),
+                    incident_ids: ids,
                     ..Default::default()
                 },
             )
             .await
-            .unwrap_err(),
-            DomainError::NotFound(_)
-        ));
-        assert_eq!(get(&db, owner, created.id).await.unwrap().incident_id, None);
+            .unwrap()
+            .work_item
+            .incident_ids
+        };
+        assert_eq!(set(Some(vec![c, b])).await, [b, c]);
+        assert_eq!(set(None).await, [b, c]);
+        assert_eq!(set(Some(vec![])).await, Vec::<i32>::new());
+        assert_eq!(incident_ids(&db, job.id).await.unwrap(), Vec::<i32>::new());
     }
 
     // Files a job against a schedule item and has a new service complete it.
@@ -1349,7 +1570,7 @@ mod tests {
             NewWorkItem {
                 schedule_item_id: Some(sched),
                 research_finding_id: Some(finding),
-                incident_id: Some(inc),
+                incident_ids: vec![inc],
                 ..item("Everything sourced")
             },
         )
@@ -1357,7 +1578,7 @@ mod tests {
         .unwrap();
         assert_eq!(created.schedule_item_id, Some(sched));
         assert_eq!(created.research_finding_id, Some(finding));
-        assert_eq!(created.incident_id, Some(inc));
+        assert_eq!(created.incident_ids, [inc]);
     }
 
     #[tokio::test]
@@ -1557,7 +1778,8 @@ mod tests {
         )
         .await
         .unwrap()
-        .work_item;
+        .work_item
+        .job;
         assert_eq!((cleared.quoted_by, cleared.quoted_on), (None, None));
     }
 

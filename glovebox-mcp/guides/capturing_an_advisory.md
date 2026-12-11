@@ -5,13 +5,13 @@ another six months", record it as two linked records.
 
 1. Call `log_incident` with category `shop_observation`, the shop's words as the title and
    description, and `noticed_during_service_id` set to the service you just filed.
-2. Call `plan_work` for the fix, with `incident_id` set to that incident and the shop's timeframe as
-   `revisit_by_miles` or `revisit_by_date`. Add `est_cost_cents` when you know it.
+2. Call `plan_work` for the fix, with `incident_ids` holding that incident and the shop's timeframe
+   as `revisit_by_miles` or `revisit_by_date`. Add `est_cost_cents` when you know it.
 
-The appointment's work sheet prints the title and description of an incident a planned job is
-filed from, as the reported symptom for the shop, while the incident is unresolved and its
-category is not `note`. Whenever you log an incident a job may be filed from, or link a job to
-one with `incident_id`, keep the incident's title and description to what the shop may read, and
+The appointment's work sheet prints the title and description of each incident a planned job
+addresses, as a reported symptom for the shop, while the incident is unresolved and its category
+is not `note`. Whenever you log an incident a job may address, or link a job to one with
+`incident_ids`, keep the incident's title and description to what the shop may read, and
 put anything private, such as a claim number or what Steve thinks of the shop, in the incident's
 `notes`, which never print.
 
@@ -25,10 +25,12 @@ the date orders the incident and decides which services `open_incidents` offers 
 Later, when the fix is done, file it with `record_service` and put the planned work's id in
 `work_item_ids`. The incident then resolves with that service, and you tell Steve that it did.
 
-Only a job linked with `incident_id` resolves its incident. Before any `plan_work` for a repair,
-read the open incidents from `whats_coming`. When the job addresses one, say which and ask Steve
-whether to link it. When a job is already planned without the link, `update_planned_work` sets
-`incident_id`. Use `add_incident_followup` to log a
+Only a job linked with `incident_ids` resolves its incidents. Before any `plan_work` for a repair,
+read the open incidents from `whats_coming`. When the job addresses one or more, say which and ask
+Steve whether to link them; one diagnostic visit can address several complaints, and the job then
+lists each. When a job is already planned without a link, `update_planned_work` sets
+`incident_ids`, and that list replaces the stored one, so send every incident the job already
+addresses plus the new one. Use `add_incident_followup` to log a
 phone call or a second opinion, `update_incident_followup` to correct one already logged (send
 only the fields to change, and `null` clears `contact_method`, `contact_with` or `notes`; a
 followup always keeps a summary),

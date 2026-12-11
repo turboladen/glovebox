@@ -1,5 +1,5 @@
 //! The work sheet the owner hands the mechanic for an appointment: each
-//! planned job with the symptom it answers, the parts the owner brings and the
+//! planned job with the symptoms it answers, the parts the owner brings and the
 //! parts the shop supplies, the car's identity, and the needs not settled
 //! enough to print.
 
@@ -70,17 +70,23 @@ pub struct SheetJob {
     pub title: String,
     /// The job's notes for the shop, or none when they are blank.
     pub notes: Option<String>,
-    /// The incident the job was filed from. It is none for a job filed from
-    /// no incident, and for an incident of another vehicle.
-    pub incident_id: Option<i32>,
-    /// That incident's title, which is the symptom the owner reported. It is
-    /// none when the incident is resolved or its category is `note`.
-    pub symptom: Option<String>,
-    /// That incident's description. It is none when `symptom` is, and when
-    /// the description is blank.
-    pub symptom_description: Option<String>,
+    /// The vehicle's incidents the job addresses, in ascending order.
+    pub incident_ids: Vec<i32>,
+    /// One symptom for each incident in `incident_ids` that is unresolved
+    /// and not a `note`, in the same order.
+    pub symptoms: Vec<Symptom>,
     pub owner_supplies: Vec<SheetLine>,
     pub shop_supplies: Vec<SheetLine>,
+}
+
+/// A symptom the owner reported, read from an incident a job addresses.
+#[derive(Debug, Serialize)]
+pub struct Symptom {
+    pub incident_id: i32,
+    /// The incident's title.
+    pub title: String,
+    /// The incident's description, or none when it is blank.
+    pub description: Option<String>,
 }
 
 /// One part on a job's list.
@@ -161,25 +167,26 @@ pub async fn for_appointment(
         .into_iter()
         .filter(|view| view.job.status == JobStatus::Planned)
         .collect();
-    let incident_ids = planned.iter().filter_map(|v| v.job.incident_id).collect();
+    let incident_ids = planned
+        .iter()
+        .flat_map(|v| v.job.incident_ids.iter().copied())
+        .collect();
     let incidents = incidents_of(db, vehicle_id, incident_ids).await?;
     let mut jobs = Vec::new();
     let mut unsettled = Vec::new();
     for view in planned {
-        let incident = view.job.incident_id.and_then(|id| incidents.get(&id));
-        // A resolved incident is not a current complaint, and a note records
-        // a fact, so neither reads as a symptom for the mechanic to chase.
-        let symptom =
-            incident.filter(|i| !i.resolved && i.category != incident::IncidentCategory::Note);
+        let addressed: Vec<&incident::Model> = view
+            .job
+            .incident_ids
+            .iter()
+            .filter_map(|id| incidents.get(id))
+            .collect();
         let mut job = SheetJob {
             job_id: view.job.id,
             title: view.job.title.clone(),
             notes: view.job.notes.as_deref().and_then(trim_to_none),
-            incident_id: incident.map(|i| i.id),
-            symptom: symptom.map(|i| i.title.clone()),
-            symptom_description: symptom
-                .and_then(|i| i.description.as_deref())
-                .and_then(trim_to_none),
+            incident_ids: addressed.iter().map(|i| i.id).collect(),
+            symptoms: addressed.into_iter().filter_map(symptom).collect(),
             owner_supplies: Vec::new(),
             shop_supplies: Vec::new(),
         };
@@ -232,6 +239,18 @@ pub async fn for_appointment(
         date: appointment.planned_date,
         jobs,
         unsettled,
+    })
+}
+
+/// The symptom an incident reports, or none for a resolved incident or a
+/// note.
+fn symptom(incident: &incident::Model) -> Option<Symptom> {
+    // A resolved incident is not a current complaint, and a note records a
+    // fact, so neither reads as a symptom for the mechanic to chase.
+    (!incident.resolved && incident.category != incident::IncidentCategory::Note).then(|| Symptom {
+        incident_id: incident.id,
+        title: incident.title.clone(),
+        description: incident.description.as_deref().and_then(trim_to_none),
     })
 }
 
@@ -1093,12 +1112,16 @@ mod tests {
     }
 
     async fn job_from_incident(db: &DatabaseConnection, v: i32, a: i32, incident: i32) -> i32 {
+        job_from_incidents(db, v, a, vec![incident]).await
+    }
+
+    async fn job_from_incidents(db: &DatabaseConnection, v: i32, a: i32, ids: Vec<i32>) -> i32 {
         work_item::create(
             db,
             v,
             NewWorkItem {
                 title: "Diagnose the noise".into(),
-                incident_id: Some(incident),
+                incident_ids: ids,
                 appointment_id: Some(a),
                 ..Default::default()
             },
@@ -1127,28 +1150,73 @@ mod tests {
 
         let sheet = for_appointment(&db, v, a, today()).await.unwrap();
 
-        let printed: Vec<(Option<i32>, Option<&str>, Option<&str>)> = sheet
+        assert_eq!(
+            printed(&sheet),
+            vec![
+                (
+                    vec![rattle],
+                    vec![(
+                        "Rattle from the front left",
+                        Some("Over bumps below 20 mph.")
+                    )]
+                ),
+                (vec![squeal], vec![("Squeal when braking", None)]),
+                (vec![], vec![]),
+            ]
+        );
+    }
+
+    type Printed<'a> = Vec<(Vec<i32>, Vec<(&'a str, Option<&'a str>)>)>;
+
+    // Each job's incidents and the symptoms it prints, as titles and
+    // descriptions.
+    fn printed(sheet: &WorkSheet) -> Printed<'_> {
+        sheet
             .jobs
             .iter()
             .map(|j| {
                 (
-                    j.incident_id,
-                    j.symptom.as_deref(),
-                    j.symptom_description.as_deref(),
+                    j.incident_ids.clone(),
+                    j.symptoms
+                        .iter()
+                        .map(|s| (s.title.as_str(), s.description.as_deref()))
+                        .collect(),
                 )
             })
-            .collect();
+            .collect()
+    }
+
+    // A job that addresses two open incidents prints both symptoms, in the
+    // order of their ids, and leaves out a resolved one it also addresses.
+    #[tokio::test]
+    async fn a_job_prints_a_symptom_for_each_open_incident() {
+        let db = test_db().await;
+        let v = VehicleFixture::new().insert_id(&db).await;
+        let a = appointment_on(&db, v).await;
+        let rattle = incident_on(&db, v, "Rattle", Some("Over bumps.")).await;
+        let pull = incident_on(&db, v, "Pulls left", None).await;
+        let old = incident_on(&db, v, "Old squeal", None).await;
+        crate::services::incident::update(
+            &db,
+            v,
+            old,
+            UpdateIncident {
+                resolved: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        job_from_incidents(&db, v, a, vec![pull, old, rattle]).await;
+
+        let sheet = for_appointment(&db, v, a, today()).await.unwrap();
+
         assert_eq!(
-            printed,
-            vec![
-                (
-                    Some(rattle),
-                    Some("Rattle from the front left"),
-                    Some("Over bumps below 20 mph.")
-                ),
-                (Some(squeal), Some("Squeal when braking"), None),
-                (None, None, None),
-            ]
+            printed(&sheet),
+            vec![(
+                vec![rattle, pull, old],
+                vec![("Rattle", Some("Over bumps.")), ("Pulls left", None)]
+            )]
         );
     }
 
@@ -1173,10 +1241,7 @@ mod tests {
 
         let sheet = for_appointment(&db, v, a, today()).await.unwrap();
 
-        let job = only_job(&sheet);
-        assert_eq!(job.incident_id, Some(rattle));
-        assert_eq!(job.symptom, None);
-        assert_eq!(job.symptom_description, None);
+        assert_eq!(printed(&sheet), vec![(vec![rattle], vec![])]);
     }
 
     #[tokio::test]
@@ -1202,10 +1267,7 @@ mod tests {
 
         let sheet = for_appointment(&db, v, a, today()).await.unwrap();
 
-        let job = only_job(&sheet);
-        assert_eq!(job.incident_id, Some(note));
-        assert_eq!(job.symptom, None);
-        assert_eq!(job.symptom_description, None);
+        assert_eq!(printed(&sheet), vec![(vec![note], vec![])]);
     }
 
     #[tokio::test]
@@ -1217,21 +1279,17 @@ mod tests {
         let job = add_job(&db, mine, "Diagnose the noise", Some(a)).await;
         let theirs = incident_on(&db, other, "Their rattle", Some("Their words.")).await;
         // No service writes this link, so the row is set directly.
-        crate::entities::work_item::ActiveModel {
-            id: Set(job),
-            incident_id: Set(Some(theirs)),
-            ..Default::default()
+        crate::entities::work_item_incident::ActiveModel {
+            work_item_id: Set(job),
+            incident_id: Set(theirs),
         }
-        .update(&db)
+        .insert(&db)
         .await
         .unwrap();
 
         let sheet = for_appointment(&db, mine, a, today()).await.unwrap();
 
-        let job = only_job(&sheet);
-        assert_eq!(job.incident_id, None);
-        assert_eq!(job.symptom, None);
-        assert_eq!(job.symptom_description, None);
+        assert_eq!(printed(&sheet), vec![(vec![], vec![])]);
     }
 
     #[tokio::test]

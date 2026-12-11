@@ -456,7 +456,7 @@ async fn service_completing_a_job_from_an_incident(
     let job = t
         .call(
             "plan_work",
-            json!({ "vehicle_id": vehicle_id, "title": "Fix leak", "incident_id": incident["id"] }),
+            json!({ "vehicle_id": vehicle_id, "title": "Fix leak", "incident_ids": [incident["id"]] }),
         )
         .await;
     let mut args = json!({

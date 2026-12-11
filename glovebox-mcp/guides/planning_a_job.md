@@ -56,9 +56,9 @@ need has a decision, every decision has a reason, and every part ordered has arr
     `update_need`. Then show the car first: `vehicle_description`, `vin`, `license_plate` and
     `odometer` with `odometer_read_on`, leaving out each one that is null. The odometer is the
     newest logged reading, so when its date is old, offer to log today's reading with
-    `log_mileage` before he prints. Then show each job with a checkbox, its `symptom` and
-    `symptom_description` when they are set (label them as the reported symptom; a job filed
-    from an incident carries them only while the incident is unresolved and is not a `note`),
+    `log_mileage` before he prints. Then show each job with a checkbox, each of its `symptoms`
+    with its `title` and `description` (label each as a reported symptom; a job carries one for
+    each incident it addresses that is unresolved and is not a `note`),
     the parts he brings with their `label`, and the parts the shop supplies by name,
     with each job's and part's `notes` beneath it, because those notes print for the shop to
     read. The web page prints the same sheet from the appointment's "Print sheet" link.

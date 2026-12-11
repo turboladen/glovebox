@@ -100,7 +100,7 @@ impl GloveboxMcp {
                        service (a month or a year that starts by the service's last day counts, \
                        and so does an incident with no date), and neither noticed during it nor \
                        brought by one of its jobs (each with `planned_work_item_ids`, the planned \
-                       jobs filed from it). Ask the owner whether this work fixed any of them, \
+                       jobs addressing it). Ask the owner whether this work fixed any of them, \
                        and when it did, call `correct_service` with `resolved_incident_ids`. An \
                        empty list means none is open; the key is absent when the invoice was \
                        already recorded, because that call did not look. After recording the \
@@ -197,9 +197,9 @@ impl GloveboxMcp {
                        the existing lists with exactly what is sent. `owner_paid_cents` states or \
                        changes the owner's share of the total, and null clears it, which returns \
                        the service to the line-by-line reading; a total that would fall under a \
-                       stored share is refused. A job taken off takes its incident, its recall, \
+                       stored share is refused. A job taken off takes its incidents, its recall, \
                        the parts fitted to its needs and the reminder baseline of its schedule \
-                       item with it, and a job added resolves its incident and performs its \
+                       item with it, and a job added resolves its incidents and performs its \
                        recall, as `record_service` does. `resolved_incident_ids` holds the \
                        incidents the invoice itself names as fixed (`named_by_invoice` in a \
                        service read): one named there stays resolved by this service when its job \

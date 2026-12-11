@@ -1778,7 +1778,7 @@ async fn completing_an_incident_sourced_work_item_resolves_the_incident() {
         v,
         crate::inputs::work_item::NewWorkItem {
             title: "Replace purge valve".into(),
-            incident_id: Some(incident_id),
+            incident_ids: vec![incident_id],
             ..Default::default()
         },
     )
@@ -3870,7 +3870,7 @@ mod corrections {
             v,
             NewWorkItem {
                 title: "Replace N80 valve".into(),
-                incident_id: Some(incident),
+                incident_ids: vec![incident],
                 research_finding_id: Some(finding),
                 ..Default::default()
             },
@@ -4555,12 +4555,16 @@ mod corrections {
     }
 
     async fn job_for(db: &DatabaseConnection, v: i32, incident: i32) -> i32 {
+        job_for_all(db, v, vec![incident]).await
+    }
+
+    async fn job_for_all(db: &DatabaseConnection, v: i32, incidents: Vec<i32>) -> i32 {
         job::create(
             db,
             v,
             NewWorkItem {
-                title: "Replace N80 valve".into(),
-                incident_id: Some(incident),
+                title: "Diagnose the noises".into(),
+                incident_ids: incidents,
                 ..Default::default()
             },
         )
@@ -4639,6 +4643,108 @@ mod corrections {
         assert_eq!(resolvers(&db, v, incident).await, vec![svc]);
         let fixed: Vec<i32> = out.resolved_incidents.iter().map(|i| i.id).collect();
         assert_eq!(fixed, vec![incident]);
+    }
+
+    // A job that addresses two incidents resolves both through the service
+    // that completes it, and the service stores no link for either.
+    #[tokio::test]
+    async fn a_job_resolves_every_incident_it_addresses() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db).await;
+        let (a, b) = (
+            observation(&db, v, None).await,
+            observation(&db, v, None).await,
+        );
+        let j = job_for_all(&db, v, vec![a, b]).await;
+        let svc = completing(&db, v, vec![j]).await;
+
+        assert_eq!(stored_incident_links(&db).await, 0);
+        for incident in [a, b] {
+            assert!(resolved(&db, v, incident).await);
+            assert_eq!(resolvers(&db, v, incident).await, vec![svc]);
+        }
+        let read = get(&db, v, svc).await.unwrap();
+        let fixed: Vec<i32> = read.resolved_incidents.iter().map(|i| i.id).collect();
+        assert_eq!(fixed, vec![a, b]);
+        assert!(
+            read.resolved_incidents
+                .iter()
+                .all(|i| i.named_by_invoice != Some(true))
+        );
+    }
+
+    // Taking a two-incident job off as not done releases only the incident
+    // that the job alone brought: the invoice names the first, and another
+    // job the service keeps addresses the third.
+    #[tokio::test]
+    async fn did_not_happen_releases_only_the_incidents_the_job_alone_brought() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db).await;
+        let (named, alone, kept) = (
+            observation(&db, v, None).await,
+            observation(&db, v, None).await,
+            observation(&db, v, None).await,
+        );
+        let j = job_for_all(&db, v, vec![named, alone, kept]).await;
+        let other = job_for(&db, v, kept).await;
+        let svc = create(
+            &db,
+            v,
+            NewServiceRecord {
+                service_date: date("2026-11-01"),
+                work_item_ids: Some(vec![j, other]),
+                resolved_incident_ids: Some(vec![named]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .record
+        .id;
+
+        let err = update(&db, v, svc, jobs(vec![other], None))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(&format!("incident {alone} ")), "{err}");
+        assert!(!err.contains(&format!("incident {named} ")), "{err}");
+        assert!(!err.contains(&format!("incident {kept} ")), "{err}");
+
+        update(
+            &db,
+            v,
+            svc,
+            jobs(vec![other], Some(CompletedWork::DidNotHappen)),
+        )
+        .await
+        .unwrap();
+        assert!(resolved(&db, v, named).await);
+        assert_eq!(resolvers(&db, v, named).await, vec![svc]);
+        assert!(!resolved(&db, v, alone).await);
+        crate::test_support::assert_empty(&resolvers(&db, v, alone).await);
+        assert!(resolved(&db, v, kept).await);
+        assert_eq!(resolvers(&db, v, kept).await, vec![svc]);
+    }
+
+    // Deleting a completed job that addressed two incidents keeps its service
+    // as a stored resolver of each.
+    #[tokio::test]
+    async fn deleting_a_two_incident_job_keeps_its_service_for_both() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db).await;
+        let (a, b) = (
+            observation(&db, v, None).await,
+            observation(&db, v, None).await,
+        );
+        let j = job_for_all(&db, v, vec![a, b]).await;
+        let svc = completing(&db, v, vec![j]).await;
+
+        job::delete(&db, v, j).await.unwrap();
+        assert_eq!(stored_incident_links(&db).await, 2);
+        for incident in [a, b] {
+            assert!(resolved(&db, v, incident).await);
+            assert_eq!(resolvers(&db, v, incident).await, vec![svc]);
+        }
     }
 
     #[tokio::test]
@@ -4938,7 +5044,7 @@ mod corrections {
             v,
             j,
             crate::inputs::work_item::UpdateWorkItem {
-                incident_id: Some(Some(incident)),
+                incident_ids: Some(vec![incident]),
                 ..Default::default()
             },
         )
@@ -4981,7 +5087,7 @@ mod corrections {
         .await
         .unwrap();
         // Only a correction of the service says whether the work happened.
-        assert_eq!(back.released_incident_id, Some(incident));
+        assert_eq!(back.released_incident_ids, [incident]);
         assert_eq!(back.released_from_service_id, Some(svc));
         assert!(resolved(&db, v, incident).await);
         crate::test_support::assert_empty(&resolvers(&db, v, incident).await);

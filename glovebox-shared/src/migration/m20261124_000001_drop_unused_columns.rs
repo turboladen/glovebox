@@ -68,8 +68,12 @@ const FTS: &[FtsSpec] = &[FtsSpec {
     cols: &["description", "notes"],
 }];
 
-// Counts how many times the stored definition of `table` holds `text`.
-async fn occurrences(db: &impl ConnectionTrait, table: &str, text: &str) -> Result<i64, DbErr> {
+/// Counts how many times the stored definition of `table` holds `text`.
+pub(super) async fn occurrences(
+    db: &impl ConnectionTrait,
+    table: &str,
+    text: &str,
+) -> Result<i64, DbErr> {
     let text = text.replace('\'', "''");
     scalar::<i64>(
         db,

@@ -11,7 +11,7 @@ use super::service_record::CompletedWork;
 use crate::{
     entities::{
         incident, incident_followup, incident_service_link, incident_service_link::LinkRole,
-        service_record, work_item,
+        service_record, work_item, work_item_incident,
     },
     error::{DomainError, DomainResult},
     inputs::incident::{IncidentFilter, NewFollowup, NewIncident, UpdateFollowup, UpdateIncident},
@@ -182,8 +182,9 @@ pub(crate) async fn link_service(
 }
 
 /// Each `(incident_id, service_id)` pair in which the service resolved one of
-/// `incident_ids`: the stored `resolved` links and the jobs filed from the
-/// incident that a service completes. The pairs are sorted and each appears once.
+/// `incident_ids`: the stored `resolved` links and the jobs addressing the
+/// incident that a service completes. The pairs are sorted and each appears
+/// once.
 pub(crate) async fn resolvers_of_incidents(
     db: &impl ConnectionTrait,
     incident_ids: &[i32],
@@ -193,14 +194,13 @@ pub(crate) async fn resolvers_of_incidents(
     }
     let stored = incident_service_link::Entity::find()
         .filter(incident_service_link::Column::IncidentId.is_in(incident_ids.to_vec()));
-    let jobs = work_item::Entity::find()
-        .filter(work_item::Column::IncidentId.is_in(incident_ids.to_vec()));
+    let jobs = work_item_incident::Column::IncidentId.is_in(incident_ids.to_vec());
     resolvers(db, stored, jobs).await
 }
 
 /// Each `(incident_id, service_id)` pair in which one of `service_ids`
-/// resolved an incident: the stored `resolved` links and the incidents of the
-/// jobs the service completes. The pairs are sorted and each appears once.
+/// resolved an incident: the stored `resolved` links and every incident of
+/// each job the service completes. The pairs are sorted and each appears once.
 pub(crate) async fn resolvers_of_services(
     db: &impl ConnectionTrait,
     service_ids: &[i32],
@@ -210,18 +210,35 @@ pub(crate) async fn resolvers_of_services(
     }
     let stored = incident_service_link::Entity::find()
         .filter(incident_service_link::Column::ServiceRecordId.is_in(service_ids.to_vec()));
-    let jobs = work_item::Entity::find()
-        .filter(work_item::Column::CompletedServiceId.is_in(service_ids.to_vec()));
+    let jobs = work_item::Column::CompletedServiceId.is_in(service_ids.to_vec());
     resolvers(db, stored, jobs).await
 }
 
-// A job's incident is read from the job and never stored as a link, so a
-// stored `resolved` link always means the invoice named the incident, and
-// taking the job off the service leaves that link alone.
+/// Each `(incident_id, service_id)` pair in which a completed job that
+/// `jobs` keeps addresses the incident and names the service.
+async fn completed_job_pairs(
+    db: &impl ConnectionTrait,
+    jobs: impl sea_query::IntoCondition,
+) -> DomainResult<Vec<(i32, i32)>> {
+    Ok(work_item_incident::Entity::find()
+        .select_only()
+        .column(work_item_incident::Column::IncidentId)
+        .column(work_item::Column::CompletedServiceId)
+        .inner_join(work_item::Entity)
+        .filter(work_item::Column::CompletedServiceId.is_not_null())
+        .filter(jobs)
+        .into_tuple()
+        .all(db)
+        .await?)
+}
+
+// A job's incidents are read from the job and never stored as links to the
+// service, so a stored `resolved` link always means the invoice named the
+// incident, and taking the job off the service leaves that link alone.
 async fn resolvers(
     db: &impl ConnectionTrait,
     stored: Select<incident_service_link::Entity>,
-    jobs: Select<work_item::Entity>,
+    jobs: impl sea_query::IntoCondition,
 ) -> DomainResult<Vec<(i32, i32)>> {
     let mut pairs: Vec<(i32, i32)> = stored
         .filter(incident_service_link::Column::Role.eq(LinkRole::Resolved))
@@ -230,16 +247,7 @@ async fn resolvers(
         .into_iter()
         .map(|l| (l.incident_id, l.service_record_id))
         .collect();
-    let from_jobs: Vec<(i32, i32)> = jobs
-        .select_only()
-        .column(work_item::Column::IncidentId)
-        .column(work_item::Column::CompletedServiceId)
-        .filter(work_item::Column::IncidentId.is_not_null())
-        .filter(work_item::Column::CompletedServiceId.is_not_null())
-        .into_tuple()
-        .all(db)
-        .await?;
-    pairs.extend(from_jobs);
+    pairs.extend(completed_job_pairs(db, jobs).await?);
     pairs.sort_unstable();
     pairs.dedup();
     Ok(pairs)
@@ -563,7 +571,7 @@ fn apply_fields(active: &mut incident::ActiveModel, input: UpdateIncident) {
 
 /// Replaces the incident's stored `resolved` links with one per service in
 /// `sids`, and returns whether no service resolves the incident afterwards.
-/// A service that completes a job filed from the incident is left as it is:
+/// A service that completes a job addressing the incident is left as it is:
 /// its stored link stays, and none is stored for it. The caller holds the
 /// write transaction.
 async fn replace_resolvers(
@@ -572,14 +580,12 @@ async fn replace_resolvers(
     incident_id: i32,
     sids: &[i32],
 ) -> DomainResult<bool> {
-    let from_jobs: Vec<i32> = work_item::Entity::find()
-        .select_only()
-        .column(work_item::Column::CompletedServiceId)
-        .filter(work_item::Column::IncidentId.eq(incident_id))
-        .filter(work_item::Column::CompletedServiceId.is_not_null())
-        .into_tuple()
-        .all(db)
-        .await?;
+    let from_jobs: Vec<i32> =
+        completed_job_pairs(db, work_item_incident::Column::IncidentId.eq(incident_id))
+            .await?
+            .into_iter()
+            .map(|(_, sid)| sid)
+            .collect();
     let cleared_all_resolvers = sids.is_empty() && from_jobs.is_empty();
     // The list cannot take off a service a job brings, so that service's
     // links stay as they are: a stored one keeps saying the invoice named
@@ -738,9 +744,9 @@ pub async fn delete<C: ConnectionTrait + TransactionTrait>(
         .filter(incident::Column::RecurrenceOfId.eq(existing.id))
         .exec(&txn)
         .await?;
-    // The foreign key of `work_items.incident_id` clears the column of every
-    // job planned for this incident. Every connection enforces foreign keys
-    // (`db::connect_options`).
+    // The foreign key of `work_item_incidents.incident_id` removes the
+    // incident from every job that addresses it and leaves the jobs. Every
+    // connection enforces foreign keys (`db::connect_options`).
     existing.delete(&txn).await?;
 
     txn.commit().await?;
@@ -2343,11 +2349,14 @@ mod tests {
         )
         .await
         .unwrap();
+        let kept = create(&db, vid, new_incident("Squeak", IncidentCategory::Noise))
+            .await
+            .unwrap();
+        // The job is written directly so that its stamp is a known value.
         let work_item = work_item::ActiveModel {
             vehicle_id: Set(vid),
             title: Set("Chase the rattle".into()),
             status: Set(JobStatus::Planned),
-            incident_id: Set(Some(doomed.incident.id)),
             created_at: Set(date("2024-01-01T00:00:00Z")),
             updated_at: Set(date("2024-01-01T00:00:00Z")),
             ..Default::default()
@@ -2355,6 +2364,15 @@ mod tests {
         .insert(&db)
         .await
         .unwrap();
+        for incident_id in [doomed.incident.id, kept.incident.id] {
+            crate::entities::work_item_incident::ActiveModel {
+                work_item_id: Set(work_item.id),
+                incident_id: Set(incident_id),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
 
         delete(&db, vid, doomed.incident.id).await.unwrap();
 
@@ -2377,13 +2395,19 @@ mod tests {
         // The recurrence survives, unchained.
         let recur = get(&db, vid, recurrence.incident.id).await.unwrap();
         assert_eq!(recur.incident.recurrence_of_id, None);
-        // The job planned for the incident survives and stops naming it.
+        // The job planned for the incident survives, stops naming it and
+        // still addresses the other incident.
         let wi = work_item::Entity::find_by_id(work_item.id)
             .one(&db)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(wi.incident_id, None);
+        assert_eq!(
+            crate::services::work_item::incidents_by_job(&db, &[wi.id])
+                .await
+                .unwrap()[&wi.id],
+            [kept.incident.id]
+        );
         assert_eq!(
             wi.updated_at,
             date::<chrono::DateTime<chrono::Utc>>("2024-01-01T00:00:00Z")

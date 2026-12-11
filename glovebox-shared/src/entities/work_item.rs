@@ -22,11 +22,12 @@ impl JobStatus {
     }
 }
 
-/// A planned piece of work. It can come from a schedule item, a research
-/// finding (such as a recall), an incident, or be ad hoc. The service layer
-/// checks each source id against the vehicle. A source id,
-/// `completed_service_id`, `appointment_id` and `quote_service_id` each clear
-/// when the row they name is deleted.
+/// A planned piece of work. It can come from a schedule item or a research
+/// finding (such as a recall), or be ad hoc, and `work_item_incidents` lists
+/// the incidents it addresses. The service layer checks each source id
+/// against the vehicle. A source id, `completed_service_id`,
+/// `appointment_id` and `quote_service_id` each clear when the row they name
+/// is deleted.
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "work_items")]
 pub struct Model {
@@ -37,7 +38,6 @@ pub struct Model {
     pub notes: Option<String>,
     pub schedule_item_id: Option<i32>,
     pub research_finding_id: Option<i32>,
-    pub incident_id: Option<i32>,
     pub est_cost_cents: Option<i32>,
     pub status: JobStatus,
     pub created_at: DateTimeUtc,
@@ -79,6 +79,15 @@ pub enum Relation {
 impl Related<super::vehicle::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Vehicle.def()
+    }
+}
+
+impl Related<super::incident::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::work_item_incident::Relation::Incident.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::work_item_incident::Relation::WorkItem.def().rev())
     }
 }
 

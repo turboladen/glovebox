@@ -52,3 +52,4 @@ pub mod vehicle;
 pub mod vehicle_attribute;
 pub mod wear_reading;
 pub mod work_item;
+pub mod work_item_incident;

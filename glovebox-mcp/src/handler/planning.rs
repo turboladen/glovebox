@@ -27,15 +27,16 @@ impl GloveboxMcp {
                        completing the work closes the loop (a recall finding from check_recalls, \
                        an overdue schedule item from whats_coming, or an incident). Before \
                        planning a repair, read the open incidents in `whats_coming`; when the job \
-                       addresses one, ask the owner whether to link it and pass `incident_id`, \
-                       because only a linked job resolves its incident when a service completes \
-                       it. Set revisit_by_date and/or revisit_by_miles for work to watch rather \
-                       than do now. Pass `appointment_id` to put the job on an appointment (from \
-                       `plan_appointment`); a job with no appointment is still planned and can \
-                       collect needs with `add_need` before there is a shop or a date. A quote \
-                       for work not done yet is planned work: put the quoted amount in \
-                       `est_cost_cents`. Pass `quote_service_id` when it came with an invoice for \
-                       other work, which then gives its shop and date; pass `quoted_by` and \
+                       addresses one or more, ask the owner whether to link them and pass their \
+                       ids in `incident_ids` (one diagnostic visit can address several \
+                       complaints), because only a linked job resolves its incidents when a \
+                       service completes it. Set revisit_by_date and/or revisit_by_miles for work \
+                       to watch rather than do now. Pass `appointment_id` to put the job on an \
+                       appointment (from `plan_appointment`); a job with no appointment is still \
+                       planned and can collect needs with `add_need` before there is a shop or a \
+                       date. A quote for work not done yet is planned work: put the quoted amount \
+                       in `est_cost_cents`. Pass `quote_service_id` when it came with an invoice \
+                       for other work, which then gives its shop and date; pass `quoted_by` and \
                        `quoted_on` for a quote with no invoice. Review the list with \
                        list_planned_work."
     )]
@@ -51,10 +52,10 @@ impl GloveboxMcp {
     #[tool(
         name = "list_planned_work",
         description = "The vehicle's planning state: the open work items (the to-do list), each \
-                       with a revisit_status (ok, due_soon or overdue) when it has a \
-                       revisit_by_date or revisit_by_miles. Complete an item by passing its id in \
-                       record_service's work_item_ids. Set include_done to also see finished and \
-                       dropped work."
+                       with `incident_ids`, the incidents it addresses, and a revisit_status (ok, \
+                       due_soon or overdue) when it has a revisit_by_date or revisit_by_miles. \
+                       Complete an item by passing its id in record_service's work_item_ids. Set \
+                       include_done to also see finished and dropped work."
     )]
     async fn list_planned_work(
         &self,
@@ -165,31 +166,33 @@ impl GloveboxMcp {
     #[tool(
         name = "update_planned_work",
         description = "Change a to-do item: title, notes, estimated cost, revisit date or \
-                       mileage, the schedule item, recall or incident it is linked to, the \
-                       appointment it is on (`appointment_id`: another open appointment to move \
-                       it, null to take it off), or its `status`. Send only the fields to change; \
-                       null clears a field, and a field left out is untouched. Set `status: \
-                       \"dropped\"` when the owner no longer intends to do the work (it leaves \
-                       `whats_coming` but stays in history), or `planned` to reopen an item. \
-                       Taking a job a service completed off `done`, or changing its schedule \
-                       item, moves the reminder with it: the old schedule item no longer counts \
-                       from that service. When the work was done and there is an invoice, record \
-                       it with `record_service` and `work_item_ids` instead, so the service, \
-                       reminder, incident and recall are linked; set `done` here only for work \
-                       that left no paperwork. Setting `done` here makes a recall or a research \
-                       finding the item was filed from read done while the owner has marked \
-                       neither and no other job from it is planned, but it does not resolve an \
-                       incident the item is linked to, and taking a job a service completed off \
-                       `done` does not reopen its incident (giving a job a service completed an \
-                       incident does resolve it). When that service stops resolving the incident, \
-                       the result names it in `released_incident_id`; ask the owner whether it is \
-                       still fixed. Call `update_incident` to resolve an incident. A recall the \
-                       done job holds done takes no `done` mark from `set_recall_status`, which \
-                       there only marks it `not_applicable`. Use `delete_planned_work` only for \
-                       an item added by mistake. Setting `planned` on an item whose appointment \
-                       was closed by hand opens that appointment again, and the result names it \
-                       in `reopened_appointment_id`. On a cancelled appointment the item comes \
-                       off it and is unscheduled, and the result names the appointment in \
+                       mileage, the schedule item or recall it is linked to, the incidents it \
+                       addresses (`incident_ids` REPLACES the list: send every id to keep plus \
+                       each new one, or `[]` to clear it), the appointment it is on \
+                       (`appointment_id`: another open appointment to move it, null to take it \
+                       off), or its `status`. Send only the fields to change; null clears a \
+                       field, and a field left out is untouched. Set `status: \"dropped\"` when \
+                       the owner no longer intends to do the work (it leaves `whats_coming` but \
+                       stays in history), or `planned` to reopen an item. Taking a job a service \
+                       completed off `done`, or changing its schedule item, moves the reminder \
+                       with it: the old schedule item no longer counts from that service. When \
+                       the work was done and there is an invoice, record it with `record_service` \
+                       and `work_item_ids` instead, so the service, reminder, incident and recall \
+                       are linked; set `done` here only for work that left no paperwork. Setting \
+                       `done` here makes a recall or a research finding the item was filed from \
+                       read done while the owner has marked neither and no other job from it is \
+                       planned, but it does not resolve an incident the item addresses, and \
+                       taking a job a service completed off `done` does not reopen its incidents \
+                       (giving a job a service completed an incident does resolve it). When that \
+                       service stops resolving an incident, the result names it in \
+                       `released_incident_ids`; ask the owner whether each is still fixed. Call \
+                       `update_incident` to resolve an incident. A recall the done job holds done \
+                       takes no `done` mark from `set_recall_status`, which there only marks it \
+                       `not_applicable`. Use `delete_planned_work` only for an item added by \
+                       mistake. Setting `planned` on an item whose appointment was closed by hand \
+                       opens that appointment again, and the result names it in \
+                       `reopened_appointment_id`. On a cancelled appointment the item comes off \
+                       it and is unscheduled, and the result names the appointment in \
                        `left_cancelled_appointment_id`. When the schedule item stopped counting \
                        from the service, the result names both in `released_schedule_item_id` and \
                        `released_from_service_id`; when the invoice did cover it, \

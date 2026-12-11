@@ -1096,8 +1096,9 @@ pub struct SymptomCard {
 /// One job on the work sheet.
 pub struct SheetJobCard {
     pub title: String,
-    /// The symptom reported in the incident the job was filed from.
-    pub symptom: Option<SymptomCard>,
+    /// One symptom for each unresolved incident the job addresses that is
+    /// not a note.
+    pub symptoms: Vec<SymptomCard>,
     /// The job's notes for the shop.
     pub notes: Option<String>,
     pub owner: Vec<SheetLineCard>,
@@ -1214,10 +1215,14 @@ pub fn sheet_jobs(sheet: &WorkSheet) -> Vec<SheetJobCard> {
         .iter()
         .map(|job| SheetJobCard {
             title: job.title.clone(),
-            symptom: job.symptom.clone().map(|title| SymptomCard {
-                title,
-                description: job.symptom_description.clone(),
-            }),
+            symptoms: job
+                .symptoms
+                .iter()
+                .map(|s| SymptomCard {
+                    title: s.title.clone(),
+                    description: s.description.clone(),
+                })
+                .collect(),
             notes: job.notes.clone(),
             owner: job.owner_supplies.iter().map(card).collect(),
             shop: job.shop_supplies.iter().map(card).collect(),

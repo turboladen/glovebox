@@ -132,7 +132,7 @@
    noticed during it nor brought by one of its jobs. Ask whether this visit fixed any of them. When it
    did, call `correct_service` with a `resolved_incident_ids` list holding every incident the
    invoice names plus this one (the list replaces the old one). An entry with
-   `planned_work_item_ids` has a job planned for it: ask whether that job was part of this visit,
+   `planned_work_item_ids` has a job planned that addresses it: ask whether that job was part of this visit,
    and when it was, call `correct_service` with a `work_item_ids` list holding every job the
    service completed plus this one (that list replaces the old one too). An empty `open_incidents`
    means nothing is open. The key is absent when the invoice number was already recorded, because

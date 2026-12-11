@@ -68,3 +68,10 @@ visit.
   incidents are unresolved (three `shop_observation`, one `noise`, one `performance`), so each
   prints its incident's title and description on the next sheet. Two done jobs and one dropped
   job also name an incident and print nothing, because the sheet lists only planned jobs.
+
+## Addendum 2026-12-11: a job prints a symptom per incident
+
+A job lists every incident it addresses (ADR-0046), so the rule above holds for each of them: the
+sheet prints a "Reported symptom" for every incident of a planned job that is unresolved and not a
+note, in the order of the incidents' ids. `get_work_sheet` carries them in each job's `symptoms`,
+beside the job's `incident_ids`.

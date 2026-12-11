@@ -80,3 +80,10 @@ older than this migration, can still be reopened by `did_not_happen`.
 - A marker stays when a service is named for the incident afterwards. To hand the resolution to
   that service, the owner reopens the incident and names the service.
 - ADR-0016 lists the incident's resolution among the converted areas.
+
+## Addendum 2026-12-11: a job addresses several incidents
+
+A job lists every incident it addresses (ADR-0046), and the marker is read for each of them on its
+own: `did_not_happen` leaves each incident the owner resolved by hand resolved, and
+`update_planned_work` names every incident a service stopped resolving in `released_incident_ids`,
+which takes the place of the `released_incident_id` named above.

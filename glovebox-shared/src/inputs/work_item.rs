@@ -5,11 +5,12 @@ pub struct NewWorkItem {
     pub title: String,
     pub notes: Option<String>,
     /// Source links (all optional; each must belong to the same vehicle):
-    /// a due/overdue schedule item, a research finding (e.g. a recall), or an
-    /// incident.
+    /// a due/overdue schedule item and a research finding (e.g. a recall).
     pub schedule_item_id: Option<i32>,
     pub research_finding_id: Option<i32>,
-    pub incident_id: Option<i32>,
+    /// The incidents the job addresses, each the vehicle's. A repeated id
+    /// counts once.
+    pub incident_ids: Vec<i32>,
     pub est_cost_cents: Option<i32>,
     /// Date by which to look at this item again.
     pub revisit_by_date: Option<chrono::NaiveDate>,
@@ -31,7 +32,9 @@ pub struct UpdateWorkItem {
     pub notes: Option<Option<String>>,
     pub schedule_item_id: Option<Option<i32>>,
     pub research_finding_id: Option<Option<i32>>,
-    pub incident_id: Option<Option<i32>>,
+    /// Replaces the incidents the job addresses; an empty list clears them
+    /// and `None` leaves them as they are.
+    pub incident_ids: Option<Vec<i32>>,
     pub est_cost_cents: Option<Option<i32>>,
     pub revisit_by_date: Option<Option<chrono::NaiveDate>>,
     pub revisit_by_miles: Option<Option<i32>>,

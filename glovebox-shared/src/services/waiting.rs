@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::{
     dates::EventDate,
-    entities::{incident::IncidentCategory, work_item},
+    entities::incident::IncidentCategory,
     error::DomainResult,
     services::{
         checklist,
@@ -146,14 +146,14 @@ enum Cover {
 impl Cover {
     // Judges the planned jobs that point at one thing. A job on an
     // appointment wins, because a planned job is only ever on an open one.
-    fn of<'a>(jobs: impl Iterator<Item = &'a work_item::Model>) -> Self {
+    fn of<'a>(jobs: impl Iterator<Item = &'a PlannedItem>) -> Self {
         let mut cover = Self::None;
         for job in jobs {
-            if job.appointment_id.is_some() {
+            if job.item.appointment_id.is_some() {
                 return Self::Booked;
             }
             if matches!(cover, Self::None) {
-                cover = Self::Planned(job.id);
+                cover = Self::Planned(job.item.id);
             }
         }
         cover
@@ -192,14 +192,8 @@ pub(crate) async fn from_parts(
     reminders: &RemindersResponse,
     planned: &[PlannedItem],
 ) -> DomainResult<Waiting> {
-    let covering = |link: fn(&work_item::Model) -> Option<i32>, id: i32| {
-        Cover::of(
-            planned
-                .iter()
-                .map(|p| &p.item)
-                .filter(move |job| link(job) == Some(id)),
-        )
-        .job_id()
+    let covering = |covers: fn(&PlannedItem, i32) -> bool, id: i32| {
+        Cover::of(planned.iter().filter(move |job| covers(job, id))).job_id()
     };
 
     let due: Vec<_> = reminders
@@ -210,7 +204,10 @@ pub(crate) async fn from_parts(
     let maintenance: Vec<WaitingMaintenance> = due
         .iter()
         .filter_map(|r| {
-            let job_id = covering(|job| job.schedule_item_id, r.schedule_item.id)?;
+            let job_id = covering(
+                |job, id| job.item.schedule_item_id == Some(id),
+                r.schedule_item.id,
+            )?;
             Some(WaitingMaintenance {
                 schedule_item_id: r.schedule_item.id,
                 name: r.schedule_item.name.clone(),
@@ -229,7 +226,10 @@ pub(crate) async fn from_parts(
     let recalls: Vec<WaitingRecall> = open_recalls
         .into_iter()
         .filter_map(|r| {
-            let job_id = covering(|job| job.research_finding_id, r.finding_id)?;
+            let job_id = covering(
+                |job, id| job.item.research_finding_id == Some(id),
+                r.finding_id,
+            )?;
             Some(WaitingRecall {
                 finding_id: r.finding_id,
                 title: r.title,
@@ -245,7 +245,8 @@ pub(crate) async fn from_parts(
     let incidents: Vec<WaitingIncident> = open_incidents
         .into_iter()
         .filter_map(|i| {
-            let job_id = covering(|job| job.incident_id, i.id)?;
+            // A job that addresses several incidents covers each of them.
+            let job_id = covering(|job, id| job.item.incident_ids.contains(&id), i.id)?;
             Some(WaitingIncident {
                 id: i.id,
                 title: i.title,
@@ -261,7 +262,8 @@ pub(crate) async fn from_parts(
         .filter(|p| p.item.appointment_id.is_none())
         .collect();
     let needs_open: HashMap<i32, usize> =
-        checklist::open_needs_by_job(db, unbooked.iter().map(|p| p.item.clone()).collect()).await?;
+        checklist::open_needs_by_job(db, unbooked.iter().map(|p| p.item.job.clone()).collect())
+            .await?;
     let jobs = unbooked
         .into_iter()
         .map(|p| WaitingJob {
@@ -630,6 +632,8 @@ mod tests {
         )
         .await;
         incident(&db, v, IncidentCategory::Note, "Fact").await;
+        // One job addresses the leak and the smell it may cause.
+        let smell = incident(&db, v, IncidentCategory::Noise, "Oil smell").await;
 
         let plug_job = job(
             &db,
@@ -653,7 +657,7 @@ mod tests {
             &db,
             v,
             NewWorkItem {
-                incident_id: Some(leak),
+                incident_ids: vec![leak, smell],
                 ..work("Fix the leak")
             },
         )
@@ -667,10 +671,19 @@ mod tests {
             ("Recall A1", Some(recall_job))
         );
         assert_eq!(w.recalls[0].campaign_number.as_deref(), Some("A1"));
-        assert_eq!(w.incidents.len(), 1, "a note is not waiting");
+        // A note is not waiting, and the job covers both incidents.
+        let mut incidents: Vec<(&str, Option<i32>)> = w
+            .incidents
+            .iter()
+            .map(|i| (i.title.as_str(), i.job_id))
+            .collect();
+        incidents.sort_unstable();
         assert_eq!(
-            (w.incidents[0].title.as_str(), w.incidents[0].job_id),
-            ("Seeping valve cover", Some(leak_job))
+            incidents,
+            [
+                ("Oil smell", Some(leak_job)),
+                ("Seeping valve cover", Some(leak_job))
+            ]
         );
         assert_eq!(w.jobs.len(), 3);
         assert_eq!(
@@ -699,7 +712,7 @@ mod tests {
         assert!(w.recalls.is_empty() && w.incidents.is_empty() && w.jobs.is_empty());
         assert_eq!(
             (w.maintenance_booked, w.recalls_booked, w.incidents_booked),
-            (1, 1, 1)
+            (1, 1, 2)
         );
     }
 

@@ -262,7 +262,9 @@ editing the stored table definition, and `m20261210_000002_service_owner_share`,
 `service_records.owner_paid_cents` with a CHECK that it is at least zero, needs a total and stays
 at or below it, and `m20261211_000001_part_received_flag`, which adds `parts.received` (NOT NULL,
 false), sets it where `received_on` is stored and adds a CHECK that a day sits only on a received
-part. They run on startup.
+part, and `m20261211_000002_job_incidents`, which adds `work_item_incidents` (the incidents a job
+addresses, cascading with either side), copies every `work_items.incident_id` into it and drops
+that column. They run on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -369,9 +371,12 @@ stored as a link. Every reader goes through `schedule::links_of_services` or
 job's schedule item ends with `schedule::drop_links_jobs_bring`, so an item named beside its job
 follows the job; deleting a completed job keeps the item as a stored link
 (`docs/adr/0017-a-jobs-schedule-item-is-read-from-the-job.md`).
-A job's incident is read from the job the same way (`incident::resolvers_of_services`,
-`incident::resolvers_of_incidents`), but a stored `resolved` link means the invoice named the
-incident and stays when the job is taken off, so that incident stays resolved; `update_incident`
+A job lists the incidents it addresses in `work_item_incidents`, and every job read carries
+`incident_ids` (`work_item::Job`; `work_item::incidents_by_job` loads them in one query). A job's
+incidents are read from the job the same way, each on its own (`incident::resolvers_of_services`,
+`incident::resolvers_of_incidents`; `docs/adr/0046-a-job-addresses-several-incidents.md`), but a
+stored `resolved` link means the invoice named the incident and stays when the job is taken off,
+so that incident stays resolved; `update_incident`
 stores no link for a service only a job brings, and `correct_service` stores the invoice's naming
 through `resolved_incident_ids`, with `named_by_invoice` on each resolved incident of a service read
 (`docs/adr/0018-a-jobs-incident-is-read-from-the-job.md`).
@@ -511,7 +516,7 @@ result's `unfitted_needs` lists the linked parts the invoice did not install. Th
 `correct_service` reply that changes `work_item_ids` or `resolved_incident_ids`, lists in `open_incidents` the
 unresolved incidents the service could have fixed (with no date or a date whose first day is no
 later than its last day, not noticed during it,
-not brought by one of its jobs, each with the planned jobs filed from it), so the client asks
+not brought by one of its jobs, each with the planned jobs that address it), so the client asks
 whether the work fixed one. The key is absent when the call did not look. `need_id` is accepted
 on the inline parts of `record_service` only, and `get_checklist` takes at most one of
 `appointment_id` and `work_item_id`.
@@ -764,8 +769,8 @@ A page is a view of the shared library, and a future page follows the same rules
   opens with the car: its name, the shop and the date, then the year, make, model and trim on
   one line, and the VIN, plate and odometer for each one the vehicle has. The odometer is the
   newest logged reading with its day (`reminders::last_reading`), never the estimate. A job
-  filed from an incident prints that incident's title and description as the reported symptom,
-  but only while the incident is unresolved and its category is not `note`.
+  prints the title and description of each incident it addresses as a reported symptom, but only
+  while the incident is unresolved and its category is not `note`.
   The sheet lists each planned job with the owner's parts (received or ordered, with the name, manufacturer
   and part number the linked part records, never a researched option's, and a kit's contents
   beneath it, each with a tick box) and the shop's parts by the need's name. A job's notes print
@@ -995,7 +1000,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261211_000001_part_received_flag`; the
+- **Migrations**: new migrations go after `m20261211_000002_job_incidents`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

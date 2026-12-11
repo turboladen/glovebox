@@ -127,7 +127,7 @@ async fn a_new_owner_can_set_up_file_an_invoice_and_ask_whats_coming() {
         json!({
             "vehicle_id": vehicle_id,
             "title": "Replace water pump",
-            "incident_id": weeping["id"],
+            "incident_ids": [weeping["id"]],
             "revisit_by_miles": 70_000
         }),
     )

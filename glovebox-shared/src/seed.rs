@@ -635,7 +635,7 @@ async fn incidents(db: &(impl ConnectionTrait + TransactionTrait), at: &Visit) -
         v,
         NewWorkItem {
             title: "Find the front-end clunk".into(),
-            incident_id: Some(clunk.incident.id),
+            incident_ids: vec![clunk.incident.id],
             est_cost_cents: Some(15_000),
             appointment_id: Some(at.appointment),
             ..Default::default()
@@ -1874,7 +1874,8 @@ mod tests {
         let symptoms: Vec<&str> = sheet
             .jobs
             .iter()
-            .filter_map(|j| j.symptom.as_deref())
+            .flat_map(|j| &j.symptoms)
+            .map(|s| s.title.as_str())
             .collect();
         assert_eq!(symptoms, ["Clunk over bumps, front left"]);
     }

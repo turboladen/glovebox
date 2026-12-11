@@ -620,6 +620,7 @@ mod tests {
         )
         .await
         .unwrap()
+        .job
     }
 
     fn service(date: &str) -> NewServiceRecord {
