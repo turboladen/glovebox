@@ -89,7 +89,8 @@ second service to patch the first.
   come back as it was, such as a to-do whose appointment has closed; tell Steve. No other delete
   can be undone, so read a service, part, incident, job, appointment, finding or shop before you
   delete it.
-- `delete_vehicle` removes a car added by mistake. It refuses once the car has any history.
+- `delete_vehicle` removes a car added by mistake. It refuses once the car has any history or a
+  warranty; delete a warranty recorded on the wrong car with `delete_warranty` first.
 - When the owner sells a car, use `archive_vehicle` with the sale date, price and mileage they
   give. Its records stay and can still be read by its id, but `list_vehicles` leaves it out unless
   `include_archived` is true, so do not plan work for it. `unarchive_vehicle` undoes a mistake.

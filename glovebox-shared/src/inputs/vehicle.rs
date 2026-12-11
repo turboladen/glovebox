@@ -17,9 +17,6 @@ pub struct NewVehicle {
     pub purchase_price_cents: Option<i32>,
     pub purchase_mileage: Option<i32>,
     pub notes: Option<String>,
-    /// Warranty expiry: date and/or mileage.
-    pub warranty_expires_on: Option<chrono::NaiveDate>,
-    pub warranty_expires_miles: Option<i32>,
 }
 
 #[derive(Default)]
@@ -44,8 +41,6 @@ pub struct UpdateVehicle {
     pub sold_price_cents: Option<Option<i32>>,
     pub sold_mileage: Option<Option<i32>>,
     pub notes: Option<Option<String>>,
-    pub warranty_expires_on: Option<Option<chrono::NaiveDate>>,
-    pub warranty_expires_miles: Option<Option<i32>>,
 }
 
 /// What a sold car's sale records. Each field left out keeps the value the

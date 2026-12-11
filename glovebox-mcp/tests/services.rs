@@ -1250,9 +1250,9 @@ async fn malformed_dates_are_refused_naming_the_field() {
             "purchase_date",
         ),
         (
-            "update_vehicle",
-            json!({ "vehicle_id": id, "warranty_expires_on": "June 2027" }),
-            "warranty_expires_on",
+            "add_warranty",
+            json!({ "vehicle_id": id, "covers": "Vehicle", "expires_on": "June 2027" }),
+            "expires_on",
         ),
         (
             "log_incident",

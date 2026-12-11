@@ -837,3 +837,184 @@ async fn a_purchase_date_after_today_is_refused() {
         "{updated}"
     );
 }
+
+// A warranty is added, listed with its reading, corrected and deleted, and
+// clearing its only bound is refused.
+#[tokio::test]
+async fn a_warranty_is_added_listed_corrected_and_deleted() {
+    let t = connect().await;
+    let car = add_vehicle(&t, "Golf").await;
+    let added = t
+        .call(
+            "add_warranty",
+            json!({
+                "vehicle_id": car,
+                "covers": "Water pump",
+                "granted_by": "Volkswagen",
+                "expires_on": "2099-01-01",
+                "expires_miles": 90_000,
+                "conditions": "Dealer repair only"
+            }),
+        )
+        .await;
+    let id = added["id"].clone();
+    assert_eq!(added["covers"], "Water pump", "{added}");
+    assert_eq!(added["vehicle_id"], car);
+
+    let listed = t
+        .call("list_warranties", json!({ "vehicle_id": car }))
+        .await;
+    assert_eq!(listed[0]["id"], id, "{listed}");
+    assert_eq!(listed[0]["warranty"]["in_force"], true, "{listed}");
+    assert_eq!(listed[0]["conditions"], "Dealer repair only");
+
+    let read = t.call("get_vehicle", json!({ "vehicle_id": car })).await;
+    assert_eq!(read["warranties"], listed, "{read}");
+    assert!(read.get("warranty_expires_on").is_none(), "{read}");
+
+    let corrected = t
+        .call(
+            "update_warranty",
+            json!({
+                "vehicle_id": car,
+                "warranty_id": id,
+                "expires_on": null,
+                "granted_by": null
+            }),
+        )
+        .await;
+    assert_eq!(
+        corrected["expires_on"],
+        serde_json::Value::Null,
+        "{corrected}"
+    );
+    assert_eq!(corrected["granted_by"], serde_json::Value::Null);
+    assert_eq!(corrected["expires_miles"], 90_000);
+
+    let err = t
+        .call_err(
+            "update_warranty",
+            json!({ "vehicle_id": car, "warranty_id": id, "expires_miles": null }),
+        )
+        .await;
+    assert!(err.starts_with("expires_on: a warranty needs"), "{err}");
+
+    // The car holds a warranty, so it is not deleted until the warranty is.
+    let err = t
+        .call_err("delete_vehicle", json!({ "vehicle_id": car }))
+        .await;
+    assert!(err.contains("warranties recorded"), "{err}");
+
+    let deleted = t
+        .call(
+            "delete_warranty",
+            json!({ "vehicle_id": car, "warranty_id": id }),
+        )
+        .await;
+    assert_eq!(deleted, json!({ "deleted": "warranty", "id": id }));
+    assert_eq!(
+        t.call("list_warranties", json!({ "vehicle_id": car }))
+            .await,
+        json!([])
+    );
+    t.call("delete_vehicle", json!({ "vehicle_id": car })).await;
+}
+
+#[tokio::test]
+async fn add_warranty_refuses_a_warranty_with_no_bound() {
+    let t = connect().await;
+    let car = add_vehicle(&t, "Golf").await;
+    let err = t
+        .call_err(
+            "add_warranty",
+            json!({ "vehicle_id": car, "covers": "Vehicle" }),
+        )
+        .await;
+    assert_eq!(
+        err,
+        "expires_on: a warranty needs an expiry date, an expiry odometer reading or both"
+    );
+    assert_eq!(
+        t.call("list_warranties", json!({ "vehicle_id": car }))
+            .await,
+        json!([])
+    );
+}
+
+// A warranty of another car reads exactly as a missing one does.
+#[tokio::test]
+async fn a_warranty_of_another_car_is_not_found() {
+    let t = connect().await;
+    let mine = add_vehicle(&t, "Golf").await;
+    let theirs = add_vehicle(&t, "Jetta").await;
+    let id = t
+        .call(
+            "add_warranty",
+            json!({ "vehicle_id": theirs, "covers": "Vehicle", "expires_miles": 36_000 }),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let missing = id + 100;
+    for tool in ["update_warranty", "delete_warranty"] {
+        let args = |warranty_id: i64| {
+            let mut args = json!({ "vehicle_id": mine, "warranty_id": warranty_id });
+            if tool == "update_warranty" {
+                args["covers"] = json!("Engine");
+            }
+            args
+        };
+        let wrong = t.call_err(tool, args(id)).await;
+        let absent = t.call_err(tool, args(missing)).await;
+        assert_eq!(
+            wrong.replace(&id.to_string(), "ID"),
+            absent.replace(&missing.to_string(), "ID"),
+            "{tool}"
+        );
+    }
+    let theirs_listed = t
+        .call("list_warranties", json!({ "vehicle_id": theirs }))
+        .await;
+    assert_eq!(theirs_listed[0]["covers"], "Vehicle");
+}
+
+// The vehicle tools take no warranty bound: a warranty is its own record.
+#[tokio::test]
+async fn the_vehicle_tools_refuse_the_retired_warranty_arguments() {
+    let t = connect().await;
+    let car = add_vehicle(&t, "Golf").await;
+    for field in ["warranty_expires_on", "warranty_expires_miles"] {
+        let value = if field.ends_with("_on") {
+            json!("2030-01-01")
+        } else {
+            json!(60_000)
+        };
+        let mut add = json!({ "name": "Jetta" });
+        add[field] = value.clone();
+        common::assert_unknown_field_rejected(&t, "add_vehicle", add, field).await;
+        let mut update = json!({ "vehicle_id": car });
+        update[field] = value;
+        common::assert_unknown_field_rejected(&t, "update_vehicle", update, field).await;
+    }
+    let names: Vec<String> = t
+        .call("list_vehicles", json!({}))
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["Golf"]);
+}
+
+#[tokio::test]
+async fn the_warranty_tools_reject_unknown_arguments() {
+    let t = connect().await;
+    common::assert_unknown_field_rejected(
+        &t,
+        "add_warranty",
+        json!({ "vehicle_id": 1, "covers": "Vehicle", "expires_in_years": 4 }),
+        "expires_in_years",
+    )
+    .await;
+}

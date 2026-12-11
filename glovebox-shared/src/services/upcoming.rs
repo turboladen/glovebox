@@ -1,6 +1,6 @@
 //! The one-call answer to "what is coming for this car": scheduled
-//! maintenance, how worn the brakes and tires are, the to-do list, open recalls, the findings still waiting and
-//! unresolved incidents.
+//! maintenance, the warranties, how worn the brakes and tires are, the to-do
+//! list, open recalls, the findings still waiting and unresolved incidents.
 
 use sea_orm::*;
 use serde::Serialize;
@@ -19,6 +19,7 @@ use crate::{
         milestone::{self, Milestone},
         recall::{self, RecallWithStatus},
         reminders::{self, DueStatus, RemindersResponse},
+        warranty::{self, ListedWarranty},
         wear::{self, WearOutlook},
         work_item::{self, PlannedItem},
     },
@@ -27,10 +28,13 @@ use crate::{
 /// Everything the owner should know is coming for one vehicle.
 #[derive(Debug, Serialize)]
 pub struct Upcoming {
-    /// Scheduled maintenance with each item's status, the estimated mileage
-    /// and the warranty status.
+    /// Scheduled maintenance with each item's status and the estimated
+    /// mileage.
     #[serde(flatten)]
     pub reminders: RemindersResponse,
+    /// Every warranty the vehicle holds with how it reads today, in
+    /// [`warranty::list_on`] order. It is empty for a car with none.
+    pub warranties: Vec<ListedWarranty>,
     /// The 12-month cost forecast.
     pub budget: BudgetForecast,
     /// The next mileage milestone (`70k service`) with the tracked items due
@@ -75,7 +79,8 @@ pub async fn upcoming(
 ) -> DomainResult<Upcoming> {
     // One date judges both the reminders and the planned work.
     let today = crate::services::today();
-    let reminders = reminders::calculate_reminders_on(db, vehicle_id, today).await?;
+    let vehicle = super::vehicle::require(db, vehicle_id).await?;
+    let reminders = reminders::calculate_reminders_for(db, &vehicle, today).await?;
     let planned_work = planned_work(db, vehicle_id, today).await?;
     let appointments = appointment::list(db, vehicle_id, false, today).await?;
     let budget = budget::forecast_from(&reminders, &planned_work, &appointments, today, horizon);
@@ -87,9 +92,12 @@ pub async fn upcoming(
         total: open_findings_total,
     } = finding::open(db, vehicle_id).await?;
     let open_incidents = open_incidents(db, vehicle_id).await?;
+    let estimate = (reminders.estimated_mileage, reminders.avg_daily_miles);
+    let warranties = warranty::list_for(db, &vehicle, Some(estimate), today).await?;
 
     Ok(Upcoming {
         reminders,
+        warranties,
         budget,
         milestone,
         wear,

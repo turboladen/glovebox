@@ -32,7 +32,15 @@ left out.
    `owner_paid_cents`. Never invent a line for the deductible or for the payer's portion.
    A coupon, a dealer discount or a labor credit on an old invoice is a line of kind `discount`
    with the negative amount the invoice shows, never a negative `fee`.
-6. After the last document, call `whats_coming` and say which schedule items have no history: an
+6. A warranty booklet, a coverage extension letter or an extended-warranty contract is a
+   warranty: record it with `add_warranty`, never as a research finding, and check
+   `list_warranties` first so the same coverage is not recorded twice. `covers` names what is
+   covered (`Vehicle` for the car's own factory coverage). `expires_on` and `expires_miles` are the
+   absolute end, a date and an odometer reading: for coverage counted from the in-service date,
+   such as "10 years or 100,000 miles", work out the end date from that date, send it, and put the
+   terms as the document states them in `conditions`. Ask Steve for the in-service date when the
+   document does not give it.
+7. After the last document, call `whats_coming` and say which schedule items have no history: an
    item whose `baseline` is `purchase` or `none` has no service on record, so its history is
    missing and it is not necessarily late. Then call `list_passed_milestones` and tell Steve the
    gaps: each `not_done` or `no_record` item at a passed 10,000-mile mark. The list starts at the
@@ -44,7 +52,7 @@ left out.
    and `records_end_note` give when a mark carries them. Then point Steve at the passed-milestone
    pages on the web page, linked from the car's History tab, which show the same marks with the
    services that did each item.
-7. The car's printable service history is on the web page at `/vehicles/{vid}/history/print`,
+8. The car's printable service history is on the web page at `/vehicles/{vid}/history/print`,
    linked from the car's History tab. Offer it when Steve wants a copy of what is now on file.
-8. No document is stored, only what you file from it. Do not offer to attach or link a document
+9. No document is stored, only what you file from it. Do not offer to attach or link a document
    to a record.

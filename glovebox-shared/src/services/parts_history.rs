@@ -635,16 +635,16 @@ mod tests {
 
         // The car's own warranty has the same mileage bound, so it must read
         // as the part's does.
-        let mut car: vehicle::ActiveModel = vehicle_svc::require(&db, v).await.unwrap().into();
-        car.warranty_expires_miles = Set(Some(75_000));
-        car.update(&db).await.unwrap();
+        let car = crate::inputs::warranty::NewWarranty {
+            covers: "Vehicle".into(),
+            expires_miles: Some(75_000),
+            ..Default::default()
+        };
+        warranty::create(&db, v, car).await.unwrap();
         let car_warranty = async || {
-            reminders::calculate_reminders_on(&db, v, today())
-                .await
-                .unwrap()
+            warranty::list_on(&db, v, today()).await.unwrap()[0]
                 .warranty
-                .unwrap()
-                .bounds
+                .clone()
         };
 
         // The projection to today passes 75,000 mi while the car is kept.

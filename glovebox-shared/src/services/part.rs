@@ -707,7 +707,9 @@ async fn judged_parts(
         .all(db)
         .await?;
     let mileage = if parts.iter().any(|p| p.warranty_expires_miles.is_some()) {
-        super::warranty::odometer_on(db, &vehicle, today).await?
+        super::warranty::odometer_on(db, &vehicle, None, today)
+            .await?
+            .0
     } else {
         0
     };

@@ -606,6 +606,7 @@ async fn the_server_offers_exactly_the_expected_tools() {
             "add_shop",
             "add_todo",
             "add_vehicle",
+            "add_warranty",
             "archive_vehicle",
             "check_recalls",
             "correct_part",
@@ -626,6 +627,7 @@ async fn the_server_offers_exactly_the_expected_tools() {
             "delete_shop",
             "delete_todo",
             "delete_vehicle",
+            "delete_warranty",
             "delete_wear_reading",
             "dismiss_schedule_item",
             "file_research_finding",
@@ -654,6 +656,7 @@ async fn the_server_offers_exactly_the_expected_tools() {
             "list_shops",
             "list_vehicle_attributes",
             "list_vehicles",
+            "list_warranties",
             "list_wear_readings",
             "log_incident",
             "log_mileage",
@@ -685,6 +688,7 @@ async fn the_server_offers_exactly_the_expected_tools() {
             "update_shop",
             "update_todo",
             "update_vehicle",
+            "update_warranty",
             "whats_coming",
         ]
     );

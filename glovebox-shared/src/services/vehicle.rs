@@ -76,8 +76,31 @@ pub async fn list_archived(db: &impl ConnectionTrait) -> DomainResult<Vec<vehicl
         .await?)
 }
 
-pub async fn get(db: &impl ConnectionTrait, id: i32) -> DomainResult<vehicle::Model> {
-    require(db, id).await
+/// A vehicle's record with every warranty it holds.
+#[derive(Debug, serde::Serialize)]
+pub struct VehicleRecord {
+    #[serde(flatten)]
+    pub vehicle: vehicle::Model,
+    /// Each warranty with how it reads on the day of the read, in
+    /// [`super::warranty::list_on`] order; empty for a car with none.
+    pub warranties: Vec<super::warranty::ListedWarranty>,
+}
+
+/// The vehicle `id` with its warranties as they read on `today`.
+///
+/// # Errors
+/// `NotFound` for a vehicle that does not exist.
+pub async fn get_on(
+    db: &impl ConnectionTrait,
+    id: i32,
+    today: chrono::NaiveDate,
+) -> DomainResult<VehicleRecord> {
+    let vehicle = require(db, id).await?;
+    let warranties = super::warranty::list_for(db, &vehicle, None, today).await?;
+    Ok(VehicleRecord {
+        vehicle,
+        warranties,
+    })
 }
 
 /// Loads the template when an id is given. Fails with a `NotFound` that
@@ -146,8 +169,6 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         purchase_price_cents: Set(input.purchase_price_cents),
         purchase_mileage: Set(input.purchase_mileage),
         notes: Set(input.notes),
-        warranty_expires_on: Set(input.warranty_expires_on),
-        warranty_expires_miles: Set(input.warranty_expires_miles),
         ..Default::default()
     };
     let out = model.insert(db).await?;
@@ -377,12 +398,6 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     if let Some(v) = input.notes {
         active.notes = Set(v);
     }
-    if let Some(v) = input.warranty_expires_on {
-        active.warranty_expires_on = Set(v);
-    }
-    if let Some(v) = input.warranty_expires_miles {
-        active.warranty_expires_miles = Set(v);
-    }
     active.updated_at = Set(super::now());
 
     let out = active.update(db).await?;
@@ -518,8 +533,8 @@ pub async fn unarchive<C: ConnectionTrait + TransactionTrait>(
 
 /// Deletes a vehicle that has no history yet, undoing a mistaken
 /// `create`. A vehicle with any service record, wear reading, part, incident,
-/// work item, appointment, to-do or research finding is a `BadRequest` naming what it
-/// has. Its odometer readings, own schedule items and decoded attributes go
+/// work item, appointment, to-do, research finding or warranty is a
+/// `BadRequest` naming what it has. Its odometer readings, own schedule items and decoded attributes go
 /// with it.
 pub async fn delete_unused<C: ConnectionTrait + TransactionTrait>(
     db: &C,
@@ -592,6 +607,13 @@ pub async fn delete_unused<C: ConnectionTrait + TransactionTrait>(
                 .count(db)
                 .await?,
         ),
+        (
+            "warranties",
+            crate::entities::vehicle_warranty::Entity::find()
+                .filter(crate::entities::vehicle_warranty::Column::VehicleId.eq(id))
+                .count(db)
+                .await?,
+        ),
     ];
     let held: Vec<&str> = counts
         .iter()
@@ -636,8 +658,6 @@ mod tests {
                 purchase_price_cents: None,
                 purchase_mileage: None,
                 notes: None,
-                warranty_expires_on: None,
-                warranty_expires_miles: None,
             },
         )
         .await
@@ -751,7 +771,7 @@ mod tests {
         );
         assert_eq!(names(list_archived(&db).await.unwrap()), ["Old GTI"]);
         assert_eq!(
-            get(&db, sold.id).await.unwrap().name,
+            require(&db, sold.id).await.unwrap().name,
             "Old GTI",
             "still readable"
         );
@@ -782,7 +802,7 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(err, DomainError::Invalid { .. }), "{err:?}");
-        assert!(get(&db, v.id).await.unwrap().archived_at.is_none());
+        assert!(require(&db, v.id).await.unwrap().archived_at.is_none());
     }
 
     #[tokio::test]
@@ -807,7 +827,7 @@ mod tests {
             panic!("{err:?}");
         };
         assert!(message.contains("1 planned job"), "{message}");
-        assert!(get(&db, v).await.unwrap().archived_at.is_none());
+        assert!(require(&db, v).await.unwrap().archived_at.is_none());
 
         job::delete(&db, v, j).await.unwrap();
         assert!(archive(&db, v, VehicleSale::default()).await.is_ok());
@@ -1302,6 +1322,39 @@ mod tests {
             "got: {err}"
         );
         assert_eq!(crate::test_support::row_count::<todo::Entity>(&db).await, 1);
+    }
+
+    // A warranty cascades with its vehicle and its delete has no undo, so
+    // the vehicle's delete waits until the owner deletes the warranty.
+    #[tokio::test]
+    async fn delete_unused_refuses_a_vehicle_with_a_warranty_until_it_is_deleted() {
+        let db = test_db().await;
+        let covered = seed(&db, "Covered").await;
+        let w = crate::services::warranty::create(
+            &db,
+            covered.id,
+            crate::inputs::warranty::NewWarranty {
+                covers: "Vehicle".into(),
+                expires_miles: Some(36_000),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let err = delete_unused(&db, covered.id).await.unwrap_err();
+        assert!(
+            matches!(&err, DomainError::BadRequest(m) if m.contains("warranties")),
+            "got: {err}"
+        );
+        assert_eq!(
+            crate::test_support::row_count::<crate::entities::vehicle_warranty::Entity>(&db).await,
+            1
+        );
+        crate::services::warranty::delete(&db, covered.id, w.id)
+            .await
+            .unwrap();
+        delete_unused(&db, covered.id).await.unwrap();
+        assert!(require(&db, covered.id).await.is_err());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

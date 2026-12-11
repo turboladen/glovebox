@@ -11,7 +11,7 @@ and it shows in `get_checklist` with neither id when the hit carries none. A
 researched option carries it, however the number is spaced.
 
 `summarize_recent_activity` gives recent history in one call. `get_vehicle` reads one car's full
-record (VIN, engine, transmission, purchase details, plate). `list_vehicle_attributes` lists
+record (VIN, engine, transmission, purchase details, plate, and its `warranties`). `list_vehicle_attributes` lists
 everything NHTSA decoded from the VIN (plant, doors, airbags, displacement and the rest, about 140 values in all), so
 call it only when a question needs such a detail; an empty list means the car has no stored decode,
 and `decode_vin` fetches one. `list_services`, `list_parts` and
@@ -26,7 +26,11 @@ when they were recorded) and takes `limit` (at least 1), so ask for what the que
 services" is `limit: 3`. An incident dated only to the day sorts as the end of that day, one dated to a month or a year as the end of that month or year, and one with no date (`occurred_at: null`) after every dated one. `list_services` also narrows by `from` and `to`, by `shop_id` and by
 `work_kind`, which matches a service with any line of that kind, and `list_incidents` by
 `category` and `resolved`.
-When a part fails or Steve asks what a warranty still covers, call `list_parts` with
+When Steve asks what the car's own warranty or a component's coverage still covers, call
+`list_warranties`: each warranty names what it `covers` and who granted it, and carries its
+`warranty` reading and its `conditions`. Report each one's `in_force` as the parts' reading below
+is reported. One that carries `not_started: true` starts on its `starts_on`, after today, and is
+not in force yet: say when it starts. When a part fails or Steve asks what a part's warranty still covers, call `list_parts` with
 `under_warranty: true`. It lists the purchased and installed parts whose warranty is in force. A
 part's `warranty` in any `list_parts` reply, short row or full, gives `in_force`, `days_left` and
 `miles_left`; a warranty with both a date and a mileage ends at whichever comes first, so report

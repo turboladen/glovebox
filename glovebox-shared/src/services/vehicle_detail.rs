@@ -15,6 +15,7 @@ use crate::{
         milestone, reminders,
         schedule::{self, IntervalChange},
         vehicle as vehicle_svc,
+        warranty::{self, ListedWarranty},
         wear::{self, WearReading},
     },
 };
@@ -78,6 +79,9 @@ pub struct VehicleRecords {
     /// Every change to the interval of one of the vehicle's own schedule
     /// items, newest first.
     pub interval_changes: Vec<IntervalChange>,
+    /// Every warranty the vehicle holds with how it reads on the day asked
+    /// about, in [`warranty::list_on`] order.
+    pub warranties: Vec<ListedWarranty>,
 }
 
 /// Reads vehicle `vehicle_id` with its description and its odometer as of
@@ -126,7 +130,8 @@ pub async fn history(
     today: NaiveDate,
 ) -> DomainResult<VehicleRecords> {
     let vehicle = vehicle_svc::require(db, vehicle_id).await?;
-    let (projected, _, _, _) = reminders::estimate_mileage(db, vehicle_id, &vehicle, today).await?;
+    let (projected, _, rate, _) =
+        reminders::estimate_mileage(db, vehicle_id, &vehicle, today).await?;
     // `wear::list` puts a day's readings newest first; the page reads a visit
     // in the order the shop wrote it.
     let mut wear_readings = wear::list(db, vehicle_id, WearFilter::default()).await?;
@@ -137,6 +142,7 @@ pub async fn history(
         appointments: appointment::history(db, vehicle_id, today).await?,
         passed_marks: milestone::passed_marks_of(db, &vehicle, projected, today).await?,
         interval_changes: schedule::interval_changes_for_vehicle(db, vehicle_id).await?,
+        warranties: warranty::list_for(db, &vehicle, Some((projected, rate)), today).await?,
     })
 }
 

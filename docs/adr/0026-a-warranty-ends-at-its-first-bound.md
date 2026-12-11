@@ -82,3 +82,13 @@ because those replies take no `today`.
   so a mileage bound on such a vehicle reads as holding.
 - Stored records need no change. The reading is derived on every read from columns that already
   exist.
+
+## Addendum 2026-12-11: a vehicle holds its warranties as rows
+
+A vehicle's warranties are rows of `vehicle_warranties` (ADR-0048), the car's own included, and
+the two vehicle columns are dropped. Every rule above holds for each row: `warranty::read` judges
+its bounds at `warranty::odometer_on`, and a sold car's rows are judged at its records.
+`whats_coming` carries the list as `warranties`, each entry with its `warranty` reading, and
+carries no `possibly_covered`. A listed part and a listed warranty carry the same reading. A
+vehicle's warranty that starts after the day of the list is not in force; the listing applies
+that rule, and `warranty::read` judges only the two bounds.

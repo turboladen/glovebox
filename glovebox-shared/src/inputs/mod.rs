@@ -18,5 +18,6 @@ pub mod service_record;
 pub mod shop;
 pub mod todo;
 pub mod vehicle;
+pub mod warranty;
 pub mod wear;
 pub mod work_item;

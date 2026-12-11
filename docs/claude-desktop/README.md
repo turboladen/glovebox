@@ -50,7 +50,8 @@ they are not pasted anywhere.
       matching template, so the car inherits its maintenance schedule.
 - [ ] Give Claude the current odometer reading so it calls `log_mileage`. A mistyped reading is
       found with `list_mileage` and removed with `delete_mileage`; a car added twice by mistake is
-      removed with `delete_vehicle`, which only works while the car has no history.
+      removed with `delete_vehicle`, which only works while the car has no history and no
+      warranty.
 - [ ] Ask Claude to research the manufacturer's real maintenance schedule for the car and to
       reconcile it with `list_schedule`. The seeded schedule is thin: it has few items and no cost
       estimates. Claude adds missing jobs with `add_schedule_item` and adjusts existing items,

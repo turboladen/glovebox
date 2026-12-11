@@ -31,8 +31,6 @@ pub struct Model {
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
     pub archived_at: Option<DateTimeUtc>,
-    pub warranty_expires_on: Option<chrono::NaiveDate>,
-    pub warranty_expires_miles: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -59,6 +57,8 @@ pub enum Relation {
     ResearchReport,
     #[sea_orm(has_many = "super::work_item::Entity")]
     WorkItem,
+    #[sea_orm(has_many = "super::vehicle_warranty::Entity")]
+    VehicleWarranty,
 }
 
 impl Related<super::model_template::Entity> for Entity {
@@ -112,6 +112,12 @@ impl Related<super::research_report::Entity> for Entity {
 impl Related<super::work_item::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::WorkItem.def()
+    }
+}
+
+impl Related<super::vehicle_warranty::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::VehicleWarranty.def()
     }
 }
 

@@ -522,7 +522,7 @@ mod tests {
         crate::test_support::assert_empty(&list_attributes(&db, vid).await.unwrap());
 
         let missing = list_attributes(&db, 99_999).await.unwrap_err();
-        let plain = crate::services::vehicle::get(&db, 99_999)
+        let plain = crate::services::vehicle::require(&db, 99_999)
             .await
             .unwrap_err();
         assert!(matches!(missing, DomainError::NotFound(_)), "{missing:?}");
@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(out.vehicle.model.as_deref(), Some("Golf GTI"));
         assert_eq!(out.vehicle.trim_level.as_deref(), Some("SE"));
         assert_eq!(out.vehicle.name, "Daily");
-        let stored = crate::services::vehicle::get(&db, v.id).await.unwrap();
+        let stored = crate::services::vehicle::require(&db, v.id).await.unwrap();
         assert_eq!(stored, out.vehicle);
         assert_eq!(list_attributes(&db, v.id).await.unwrap().len(), 3);
     }
@@ -700,7 +700,7 @@ mod tests {
         decode_for_vehicle_with(&db, v.id, |_| async { Ok(full_decode()) })
             .await
             .unwrap();
-        let first = crate::services::vehicle::get(&db, v.id).await.unwrap();
+        let first = crate::services::vehicle::require(&db, v.id).await.unwrap();
 
         // The second answer differs in every field and lists one attribute.
         let out = decode_for_vehicle_with(&db, v.id, |_| async { Ok(decoded()) })
@@ -756,7 +756,10 @@ mod tests {
         );
         assert_eq!(json["filled_fields"], serde_json::json!([]));
         assert_eq!(out.vehicle, v);
-        assert_eq!(crate::services::vehicle::get(&db, v.id).await.unwrap(), v);
+        assert_eq!(
+            crate::services::vehicle::require(&db, v.id).await.unwrap(),
+            v
+        );
     }
 
     #[tokio::test]
@@ -787,7 +790,7 @@ mod tests {
         })
         .await
         .unwrap_err();
-        let plain = crate::services::vehicle::get(&db, 99_999)
+        let plain = crate::services::vehicle::require(&db, 99_999)
             .await
             .unwrap_err();
         assert_eq!(missing.to_string(), plain.to_string());
@@ -826,7 +829,7 @@ mod tests {
             matches!(&err, DomainError::BadRequest(m) if m.contains("VIN changed")),
             "{err:?}"
         );
-        let stored = crate::services::vehicle::get(&db, v.id).await.unwrap();
+        let stored = crate::services::vehicle::require(&db, v.id).await.unwrap();
         assert_eq!(stored.year, None);
         crate::test_support::assert_empty(&list_attributes(&db, v.id).await.unwrap());
     }

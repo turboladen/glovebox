@@ -13,6 +13,24 @@
 </section>
 
 <section class="section page">
+  {% if !v.warranties.is_empty() %}
+  <section class="sheet" aria-labelledby="history-warranties">
+    <div class="sheet-head"><h2 id="history-warranties">Warranties</h2><span class="n">{{ v.warranties.len() }}</span></div>
+    <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Covers</span><span class="at-wide">Ends at</span><span>Reads</span><span class="at-date">Granted by</span></div>
+    <ul class="needs">
+      {% for w in v.warranties %}
+      <li class="row row--wait">
+        <span class="key at-key">{{ w.covers }}</span>
+        <span class="at-wide" data-l="Ends at"><span class="vh">Ends at </span>{{ w.ends }}</span>
+        <span data-l="Reads"><span class="vh">Reads </span>{{ w.reading }}</span>
+        <span class="at-date" data-l="Granted by">{% if let Some(g) = w.granted_by %}<span class="vh">Granted by </span>{{ g }}{% endif %}</span>
+        {% if let Some(c) = w.conditions %}<span class="memo"><span class="line">{{ c }}</span></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
   {% if !v.activity.is_empty() %}
   <section class="sheet" aria-labelledby="history-activity">
     <div class="sheet-head"><h2 id="history-activity">Recent activity</h2><span class="n">{{ v.activity.len() }}</span></div>
