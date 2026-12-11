@@ -49,3 +49,22 @@ for a service on the wrong car.
 - A VIN is stored only in full, because a VIN printed in part matches by its ending.
 - A car with no VIN and no plate on file cannot be matched by either, so the client asks.
 - No stored record changes. The reply key is new and appears only when it lists a service.
+
+## Addendum 2026-12-10: a part write reports the parts on the same order
+
+A part can be recorded twice, once from a purchase and once from the invoice that installed it.
+`record_part`, `correct_part` (when the call sets an `order_ref`), `mark_need_ordered` and the
+inline parts of `record_service` list the other parts that carry the same order number in
+`same_order_parts`: each one's id, vehicle, name, part number and status.
+
+- **The lookup crosses vehicles,** because one order can hold parts for two cars, and the client
+  needs to see a part on the other car to ask which car it belongs to.
+- **The key reports and refuses nothing.** The write succeeds, and the client asks the owner
+  whether the new part is one of the listed ones. The key is absent when no part matches and is
+  read before the commit, as `invoice_on_other_vehicles` is.
+- **The key sits on the write replies** (`part::WrittenPart`, `need::NeedPurchase` and
+  `ServiceRecordWithLinks`) **and never on `PartView`,** which `list_parts`, the work sheet and
+  other replies flatten.
+- **Parts the same call wrote are left out,** so one invoice's inline parts never list each other.
+- **The comparison ignores ASCII case and surrounding spaces, tabs and line breaks,** and a blank order number matches
+  nothing. The stored text is not changed.

@@ -2389,3 +2389,49 @@ async fn record_service_names_another_cars_service_with_the_same_invoice_ref() {
         first["id"]
     );
 }
+
+#[tokio::test]
+async fn record_service_lists_parts_already_on_an_inline_parts_order() {
+    let c = connect().await;
+    let v = vehicle::create(&c.db, new_vehicle("Daily"))
+        .await
+        .unwrap()
+        .id;
+    let earlier = c
+        .call(
+            "record_part",
+            json!({ "vehicle_id": v, "name": "Front rotors", "order_ref": "ORD-88" }),
+        )
+        .await;
+
+    let out = c
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": v, "service_date": "2025-03-24",
+                "parts": [
+                    { "name": "Pads", "order_ref": "ORD-88" },
+                    { "name": "Sensor", "order_ref": "ord-88" }
+                ]
+            }),
+        )
+        .await;
+    let ids: Vec<_> = out["same_order_parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["part_id"].clone())
+        .collect();
+    assert_eq!(ids, [earlier["id"].clone()], "got: {out}");
+
+    let alone = c
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": v, "service_date": "2025-04-24",
+                "parts": [{ "name": "Wipers", "order_ref": "ORD-NEW" }]
+            }),
+        )
+        .await;
+    assert!(alone.get("same_order_parts").is_none(), "got: {alone}");
+}

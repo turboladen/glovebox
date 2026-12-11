@@ -8,6 +8,9 @@ second service to patch the first.
   as `null` is cleared.
 - `correct_service` also fixes the `invoice_ref` and replaces the recalls a service performed
   (`recall_finding_ids`). `update_incident` sets, changes or clears `noticed_during_service_id`.
+- A `correct_part` that sets `order_ref` returns `same_order_parts` when other parts carry that
+  order number. It is not an error: ask Steve whether the part is a duplicate of one listed,
+  and delete or correct the duplicate only after he says which record is right.
 - `delete_appointment`, `delete_need`, `delete_need_option` and `delete_todo` remove a checklist
   record made by mistake. Deleting an appointment leaves its jobs, to-dos and services in place
   with no appointment. To put an appointment away use `update_appointment` with a `status`, to

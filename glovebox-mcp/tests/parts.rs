@@ -502,3 +502,64 @@ async fn list_parts_limit_keeps_the_most_recently_recorded() {
         .collect();
     assert_eq!(names, ["Third", "Second"]);
 }
+
+#[tokio::test]
+async fn record_and_correct_part_list_the_parts_on_the_same_order() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let other = vehicle::create(&t.db, new_vehicle("Other")).await.unwrap();
+
+    let first = t
+        .call(
+            "record_part",
+            json!({ "vehicle_id": v.id, "name": "Front rotors", "order_ref": "ORD-2001" }),
+        )
+        .await;
+    assert!(first.get("same_order_parts").is_none(), "got: {first}");
+
+    let second = t
+        .call(
+            "record_part",
+            json!({ "vehicle_id": other.id, "name": "Rear rotors", "order_ref": " ord-2001" }),
+        )
+        .await;
+    let listed = &second["same_order_parts"];
+    assert_eq!(listed.as_array().unwrap().len(), 1, "got: {second}");
+    assert_eq!(listed[0]["part_id"], first["id"]);
+    assert_eq!(listed[0]["vehicle_id"], v.id);
+    assert_eq!(listed[0]["name"], "Front rotors");
+    assert_eq!(listed[0]["status"], "purchased");
+
+    let unrelated = t
+        .call(
+            "record_part",
+            json!({ "vehicle_id": v.id, "name": "Wipers", "order_ref": "ORD-3" }),
+        )
+        .await;
+    assert!(unrelated.get("same_order_parts").is_none());
+
+    let renamed = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v.id, "part_id": unrelated["id"], "name": "Wiper blades" }),
+        )
+        .await;
+    assert!(renamed.get("same_order_parts").is_none(), "got: {renamed}");
+    let moved = t
+        .call(
+            "correct_part",
+            json!({ "vehicle_id": v.id, "part_id": unrelated["id"], "order_ref": "ORD-2001" }),
+        )
+        .await;
+    let ids: Vec<_> = moved["same_order_parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["part_id"].clone())
+        .collect();
+    assert_eq!(ids, [first["id"].clone(), second["id"].clone()]);
+
+    // The list read carries no such key.
+    let listed = t.call("list_parts", json!({ "vehicle_id": v.id })).await;
+    assert!(listed[0].get("same_order_parts").is_none(), "got: {listed}");
+}

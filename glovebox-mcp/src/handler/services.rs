@@ -59,9 +59,12 @@ impl GloveboxMcp {
                        car, so check the VIN or plate on the paperwork against `list_vehicles` \
                        for both, and when one is on a car the paperwork does not match, tell the \
                        owner and follow the wrong-car steps in `guide` with `topic: \
-                       \"fixing_mistakes\"`. If the work completes to-do items from \
-                       `list_planned_work`, pass their ids in `work_item_ids`; each is marked \
-                       done and its schedule item's reminder clears. If the work satisfies \
+                       \"fixing_mistakes\"`. When a part listed in `parts` carries an `order_ref` \
+                       that other parts already carry, the result lists them in \
+                       `same_order_parts` (the key is absent otherwise); it is not an error, so \
+                       ask Steve whether the new part is one of them. If the work completes to-do \
+                       items from `list_planned_work`, pass their ids in `work_item_ids`; each is \
+                       marked done and its schedule item's reminder clears. If the work satisfies \
                        due/overdue schedule items from `whats_coming`, pass the ids of every item \
                        it satisfies, not only the one the owner mentioned, in `schedule_item_ids` \
                        so the reminders clear; for records that already exist, reconcile with \

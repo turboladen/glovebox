@@ -285,6 +285,7 @@ async fn record_kit(db: &DatabaseConnection, v: i32, contents: Vec<NewPartConten
     )
     .await
     .unwrap()
+    .view
     .part
     .id
 }
@@ -312,9 +313,12 @@ async fn a_kit_is_recorded_with_its_contents_in_order() {
     .await
     .unwrap();
 
-    assert_eq!(names(&kit), vec!["Oil filter", "Drain plug"]);
-    assert_eq!(kit.contents[0].part_number.as_deref(), Some("HU 7020 z"));
-    assert_eq!(kit.contents[1].quantity, 1);
+    assert_eq!(names(&kit.view), vec!["Oil filter", "Drain plug"]);
+    assert_eq!(
+        kit.view.contents[0].part_number.as_deref(),
+        Some("HU 7020 z")
+    );
+    assert_eq!(kit.view.contents[1].quantity, 1);
     let listed = list(&db, v, PartFilter::default()).await.unwrap();
     assert_eq!(names(&listed[0]), vec!["Oil filter", "Drain plug"]);
 }
@@ -327,7 +331,7 @@ async fn edit(
     add: Vec<NewPartContent>,
     remove: Vec<i32>,
 ) -> DomainResult<PartView> {
-    correct(
+    Ok(correct(
         db,
         v,
         kit,
@@ -337,7 +341,8 @@ async fn edit(
             ..Default::default()
         },
     )
-    .await
+    .await?
+    .view)
 }
 
 #[tokio::test]
@@ -362,7 +367,7 @@ async fn adding_items_puts_them_after_the_ones_the_kit_holds() {
     )
     .await
     .unwrap();
-    assert_eq!(names(&renamed), vec!["Oil filter", "Drain plug"]);
+    assert_eq!(names(&renamed.view), vec!["Oil filter", "Drain plug"]);
 
     let added = edit(&db, v, kit, vec![item("Crush washer", None)], vec![])
         .await
@@ -1689,4 +1694,141 @@ async fn list_refuses_a_limit_of_zero() {
         .await
         .unwrap_err();
     assert_eq!(err.to_string(), "limit: must be at least 1");
+}
+
+async fn ordered(
+    db: &DatabaseConnection,
+    v: i32,
+    name: &str,
+    order_ref: Option<&str>,
+) -> WrittenPart {
+    record(
+        db,
+        v,
+        NewPart {
+            order_ref: order_ref.map(str::to_owned),
+            part_number: Some("34116-1".into()),
+            ..minimal_part(name, None)
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_part_on_an_order_lists_the_others_on_that_order_on_any_vehicle() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let other = crate::test_support::VehicleFixture::new()
+        .name("Second car")
+        .insert_id(&db)
+        .await;
+    let first = ordered(&db, v, "Front rotor", Some("ORD-1001")).await;
+    assert_empty(&first.same_order_parts);
+
+    let second = ordered(&db, other, "Rear rotor", Some("ORD-1001")).await;
+    assert_eq!(
+        second.same_order_parts,
+        [SameOrderPart {
+            part_id: first.view.part.id,
+            vehicle_id: v,
+            vehicle_name: "Car".into(),
+            name: "Front rotor".into(),
+            part_number: Some("34116-1".into()),
+            status: PartStatus::Purchased,
+        }]
+    );
+
+    let third = ordered(&db, v, "Pads", Some("ORD-1001")).await;
+    let ids: Vec<i32> = third.same_order_parts.iter().map(|p| p.part_id).collect();
+    assert_eq!(ids, [first.view.part.id, second.view.part.id]);
+}
+
+#[tokio::test]
+async fn the_order_comparison_ignores_ascii_case_and_surrounding_spaces() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let first = ordered(&db, v, "Front rotor", Some("Ord-77")).await;
+    let second = ordered(&db, v, "Rear rotor", Some("  ORD-77 ")).await;
+    assert_eq!(second.same_order_parts.len(), 1);
+    assert_eq!(second.same_order_parts[0].part_id, first.view.part.id);
+    assert_empty(
+        &ordered(&db, v, "Pads", Some("ORD-770"))
+            .await
+            .same_order_parts,
+    );
+}
+
+#[tokio::test]
+async fn a_blank_or_missing_order_matches_nothing() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    ordered(&db, v, "A", None).await;
+    ordered(&db, v, "B", Some("   ")).await;
+    assert_empty(&ordered(&db, v, "C", None).await.same_order_parts);
+    assert_empty(&ordered(&db, v, "D", Some("  ")).await.same_order_parts);
+    assert_empty(&on_same_orders(&db, [Some(" "), None], &[]).await.unwrap());
+}
+
+#[tokio::test]
+async fn correcting_the_order_reference_lists_the_other_parts_on_it() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let first = ordered(&db, v, "Front rotor", Some("ORD-5")).await;
+    let second = ordered(&db, v, "Rear rotor", None).await;
+    let set = |order_ref: Option<Option<String>>| UpdatePart {
+        order_ref,
+        ..Default::default()
+    };
+
+    let renamed = correct(&db, v, second.view.part.id, set(None))
+        .await
+        .unwrap();
+    assert_empty(&renamed.same_order_parts);
+
+    let matched = correct(&db, v, second.view.part.id, set(Some(Some("ord-5".into()))))
+        .await
+        .unwrap();
+    assert_eq!(matched.same_order_parts.len(), 1);
+    assert_eq!(matched.same_order_parts[0].part_id, first.view.part.id);
+
+    let cleared = correct(&db, v, second.view.part.id, set(Some(None)))
+        .await
+        .unwrap();
+    assert_empty(&cleared.same_order_parts);
+}
+
+#[tokio::test]
+async fn the_order_comparison_strips_the_same_characters_on_both_sides() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    // Each stored reference is padded or cased differently from the clean one
+    // a later write sends, and the other way round.
+    let stored = [
+        ordered(&db, v, "Newline", Some("ORD-8\n"))
+            .await
+            .view
+            .part
+            .id,
+        ordered(&db, v, "Tabs", Some("\tord-8\t"))
+            .await
+            .view
+            .part
+            .id,
+        ordered(&db, v, "Mixed", Some(" \r\nOrd-8 \t"))
+            .await
+            .view
+            .part
+            .id,
+    ];
+    let clean = ordered(&db, v, "Clean", Some("ORD-8")).await;
+    let ids: Vec<i32> = clean.same_order_parts.iter().map(|p| p.part_id).collect();
+    assert_eq!(ids, stored);
+
+    let padded = ordered(&db, v, "Padded", Some("\t Ord-8\r\n")).await;
+    let ids: Vec<i32> = padded.same_order_parts.iter().map(|p| p.part_id).collect();
+    assert_eq!(ids, [stored[0], stored[1], stored[2], clean.view.part.id]);
+
+    let other = ordered(&db, v, "Other", Some("ORD-80\n")).await;
+    assert_empty(&other.same_order_parts);
 }

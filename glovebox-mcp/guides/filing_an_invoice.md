@@ -58,6 +58,13 @@
      not part of the invoice total.
    - A part recorded earlier with `record_part`, such as one Steve bought before the visit, is
      attached with `part_ids`, not listed again under `parts`. `list_parts` has the ids.
+   - When the invoice says the shop used the customer's parts without naming them, ask Steve
+     which of the recorded parts went on before you send `part_ids`.
+   - A part in `parts` or recorded with `record_part` that carries an `order_ref` another part
+     already has makes the reply list those parts in `same_order_parts`. That is not an error:
+     ask Steve whether the new part is one of them, and when it is, correct or delete the
+     duplicate with `correct_part` or `delete_part` after he says which record is right.
+   - A part's `part_number` holds the number only. Put a seller's SKU or a size in `notes`.
    - `wear_readings` has every brake pad, brake rotor and tire tread measurement the invoice
      reports, one per component and axle, in the number and unit the shop wrote: `{"value": 4,
      "unit": "mm"}` for 4 mm, `{"value": 7, "unit": "in_32"}` for 7/32 in. Put the minimum the

@@ -1481,6 +1481,7 @@ mod tests {
         )
         .await
         .unwrap()
+        .view
         .part
         .id
     }
@@ -1632,6 +1633,7 @@ mod tests {
         )
         .await
         .unwrap()
+        .view
         .part
         .id
     }
