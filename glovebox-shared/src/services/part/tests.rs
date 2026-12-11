@@ -1832,3 +1832,211 @@ async fn the_order_comparison_strips_the_same_characters_on_both_sides() {
     let other = ordered(&db, v, "Other", Some("ORD-80\n")).await;
     assert_empty(&other.same_order_parts);
 }
+
+#[tokio::test]
+async fn list_filters_by_the_installing_service_and_the_order() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let other = seed_vehicle(&db).await;
+    let service = seed_service(&db, v).await;
+    let other_service = seed_service(&db, other).await;
+    let installed = create(&db, v, minimal_part("Pads", Some(service)))
+        .await
+        .unwrap();
+    let bought = ordered(&db, v, "Rotors", Some("ORD-12")).await;
+    ordered(&db, v, "Wipers", None).await;
+    let ids =
+        |listed: Vec<ListedPart>| -> Vec<i32> { listed.iter().map(|p| p.view.part.id).collect() };
+    let filter = |installed_service_id, order_ref: Option<&str>| PartFilter {
+        installed_service_id,
+        order_ref: order_ref.map(str::to_owned),
+        ..Default::default()
+    };
+    let on = date("2026-11-13");
+
+    let by_service = list_on(&db, v, filter(Some(service), None), on)
+        .await
+        .unwrap();
+    assert_eq!(ids(by_service), [installed.id]);
+    // Another vehicle's service matches nothing, as a missing one does.
+    assert_empty(
+        &list_on(&db, v, filter(Some(other_service), None), on)
+            .await
+            .unwrap(),
+    );
+    assert_empty(
+        &list_on(&db, v, filter(Some(9_999), None), on)
+            .await
+            .unwrap(),
+    );
+
+    let by_order = list_on(&db, v, filter(None, Some("  ord-12")), on)
+        .await
+        .unwrap();
+    assert_eq!(ids(by_order), [bought.view.part.id]);
+    assert_empty(
+        &list_on(&db, v, filter(None, Some("ORD-1")), on)
+            .await
+            .unwrap(),
+    );
+    assert_empty(&list_on(&db, v, filter(None, Some("  ")), on).await.unwrap());
+    // The filter strips the padding and the case the write comparison does.
+    let padded = ordered(&db, v, "Padded", Some("\tORD-9\r\n")).await;
+    for key in ["ord-9", " ORD-9\n", "\tOrd-9 "] {
+        let found = list_on(&db, v, filter(None, Some(key)), on).await.unwrap();
+        assert_eq!(ids(found), [padded.view.part.id], "{key:?}");
+    }
+    // The order filter stays inside the vehicle.
+    assert_empty(
+        &list_on(&db, other, filter(None, Some("ORD-12")), on)
+            .await
+            .unwrap(),
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one part for each way a status is dated"
+)]
+async fn a_short_row_carries_the_day_its_status_records() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let service = seed_service(&db, v).await;
+    let day = |s: &str| Some(date(s));
+    let with = |name: &str, fitting: NewFitting| NewPart {
+        purchase_date: day("2024-02-01"),
+        fitting,
+        ..minimal_part(name, None)
+    };
+    record(&db, v, with("Bought", NewFitting::Purchased))
+        .await
+        .unwrap();
+    record(
+        &db,
+        v,
+        with(
+            "Fitted on a day",
+            NewFitting::Installed(Install {
+                service_id: Some(service),
+                date: day("2024-03-05"),
+                odometer: None,
+            }),
+        ),
+    )
+    .await
+    .unwrap();
+    // The service seeded above is dated 2024-01-01.
+    record(
+        &db,
+        v,
+        with(
+            "Fitted at a service",
+            NewFitting::Installed(Install {
+                service_id: Some(service),
+                date: None,
+                odometer: None,
+            }),
+        ),
+    )
+    .await
+    .unwrap();
+    let never_dated = NewPart {
+        purchase_date: None,
+        ..minimal_part("Undated", None)
+    };
+    record(&db, v, never_dated).await.unwrap();
+    let replaced = record(&db, v, with("Swapped", NewFitting::Purchased))
+        .await
+        .unwrap();
+    update(
+        &db,
+        v,
+        replaced.view.part.id,
+        UpdatePart {
+            fitting: Fitting::from_fields(
+                Some(PartStatus::Installed),
+                InstallPatch {
+                    date: Some(day("2024-04-01")),
+                    ..Default::default()
+                },
+                ReplacePatch::default(),
+            )
+            .unwrap(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    update(
+        &db,
+        v,
+        replaced.view.part.id,
+        UpdatePart {
+            fitting: Fitting::from_fields(
+                Some(PartStatus::Replaced),
+                InstallPatch::default(),
+                ReplacePatch {
+                    date: Some(day("2024-09-09")),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let PartList::Short(rows) = list_detail_on(
+        &db,
+        v,
+        PartFilter::default(),
+        PartDetail::Short,
+        date("2026-11-13"),
+    )
+    .await
+    .unwrap() else {
+        panic!("short detail answers short rows");
+    };
+    let days: Vec<(&str, Option<NaiveDate>)> = rows
+        .iter()
+        .map(|r| (r.name.as_str(), r.status_on))
+        .collect();
+    assert_eq!(
+        days,
+        [
+            ("Swapped", day("2024-09-09")),
+            ("Undated", None),
+            ("Fitted at a service", day("2024-01-01")),
+            ("Fitted on a day", day("2024-03-05")),
+            ("Bought", day("2024-02-01")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_returned_parts_short_row_is_dated_by_its_return() {
+    let db = test_db().await;
+    let v = seed_vehicle(&db).await;
+    let part = ordered(&db, v, "Wrong rotor", None).await;
+    let mut active: part::ActiveModel = part.view.part.clone().into();
+    active.status = Set(PartStatus::Returned);
+    active.returned_on = Set(Some(date("2024-05-05")));
+    active.return_reason = Set(Some("Wrong size".into()));
+    active.update(&db).await.unwrap();
+
+    let PartList::Short(rows) = list_detail_on(
+        &db,
+        v,
+        PartFilter::default(),
+        PartDetail::Short,
+        date("2026-11-13"),
+    )
+    .await
+    .unwrap() else {
+        panic!("short detail answers short rows");
+    };
+    assert_eq!(rows[0].status, PartStatus::Returned);
+    assert_eq!(rows[0].status_on, Some(date("2024-05-05")));
+}

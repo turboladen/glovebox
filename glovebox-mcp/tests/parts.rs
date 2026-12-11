@@ -207,7 +207,12 @@ async fn a_kits_contents_are_recorded_listed_added_to_and_removed_by_id() {
     assert_eq!(names(&kit), ["Oil filter", "Engine oil, 1 L"]);
     assert_eq!(kit["contents"][1]["quantity"], 5);
 
-    let listed = t.call("list_parts", json!({ "vehicle_id": v.id })).await;
+    let listed = t
+        .call(
+            "list_parts",
+            json!({ "vehicle_id": v.id, "detail": "full" }),
+        )
+        .await;
     assert_eq!(names(&listed[0]), ["Oil filter", "Engine oil, 1 L"]);
 
     let untouched = t
@@ -562,4 +567,165 @@ async fn record_and_correct_part_list_the_parts_on_the_same_order() {
     // The list read carries no such key.
     let listed = t.call("list_parts", json!({ "vehicle_id": v.id })).await;
     assert!(listed[0].get("same_order_parts").is_none(), "got: {listed}");
+}
+
+// A list answers one small row per part, and `detail: "full"` answers the
+// whole part.
+#[tokio::test]
+async fn list_parts_answers_a_short_row_unless_full_detail_is_asked_for() {
+    let t = connect().await;
+    let v = common::add_vehicle(&t, "Daily").await;
+    t.call(
+        "record_part",
+        json!({
+            "vehicle_id": v, "name": "Oil change kit", "part_number": "06K115562",
+            "purchase_date": "2026-10-01", "order_ref": "ORD-5", "notes": "Torque to 25 Nm",
+            "retailer_url": "https://example.com/kit",
+            "contents": [{ "name": "Oil filter", "part_number": "HU 7020 z" }]
+        }),
+    )
+    .await;
+    t.call("record_part", json!({ "vehicle_id": v, "name": "Wipers" }))
+        .await;
+
+    let short = t.call("list_parts", json!({ "vehicle_id": v })).await;
+    let wipers = short[0].as_object().unwrap();
+    assert_eq!(wipers.len(), 3, "a key with no value is left out: {short}");
+    assert_eq!(short[0]["name"], "Wipers");
+    assert_eq!(short[0]["status"], "purchased");
+    assert!(short[0]["id"].is_i64());
+    let kit = short[1].as_object().unwrap();
+    let mut keys: Vec<&str> = kit.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "name",
+            "order_ref",
+            "part_number",
+            "status",
+            "status_on"
+        ]
+    );
+    assert_eq!(short[1]["status_on"], "2026-10-01");
+
+    let full = t
+        .call("list_parts", json!({ "vehicle_id": v, "detail": "full" }))
+        .await;
+    assert_eq!(full[1]["notes"], "Torque to 25 Nm");
+    assert_eq!(full[1]["contents"][0]["name"], "Oil filter");
+    assert_eq!(full[1]["retailer_url"], "https://example.com/kit");
+
+    t.call_err(
+        "list_parts",
+        json!({ "vehicle_id": v, "detail": "everything" }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn list_parts_filters_by_order_and_by_installing_service() {
+    let t = connect().await;
+    let v = common::add_vehicle(&t, "Daily").await;
+    let service = t
+        .call(
+            "record_service",
+            json!({
+                "vehicle_id": v, "service_date": "2026-11-01",
+                "parts": [{ "name": "Brake pads" }]
+            }),
+        )
+        .await;
+    let bought = t
+        .call(
+            "record_part",
+            json!({ "vehicle_id": v, "name": "Rotors", "order_ref": "ORD-77" }),
+        )
+        .await;
+    t.call("record_part", json!({ "vehicle_id": v, "name": "Wipers" }))
+        .await;
+
+    let by_order = t
+        .call(
+            "list_parts",
+            json!({ "vehicle_id": v, "order_ref": " ord-77 " }),
+        )
+        .await;
+    assert_eq!(
+        by_order.as_array().map(Vec::len),
+        Some(1),
+        "got: {by_order}"
+    );
+    assert_eq!(by_order[0]["id"], bought["id"]);
+
+    let by_service = t
+        .call(
+            "list_parts",
+            json!({ "vehicle_id": v, "installed_service_id": service["id"] }),
+        )
+        .await;
+    assert_eq!(
+        by_service.as_array().map(Vec::len),
+        Some(1),
+        "got: {by_service}"
+    );
+    assert_eq!(by_service[0]["name"], "Brake pads");
+    assert_eq!(by_service[0]["status"], "installed");
+    assert_eq!(by_service[0]["status_on"], "2026-11-01");
+
+    let padded = t
+        .call(
+            "record_part",
+            json!({ "vehicle_id": v, "name": "Hub", "order_ref": "\tORD-78\n" }),
+        )
+        .await;
+    let by_padded = t
+        .call(
+            "list_parts",
+            json!({ "vehicle_id": v, "order_ref": "ord-78" }),
+        )
+        .await;
+    assert_eq!(by_padded[0]["id"], padded["id"], "got: {by_padded}");
+
+    let none = t
+        .call(
+            "list_parts",
+            json!({ "vehicle_id": v, "installed_service_id": 9_999 }),
+        )
+        .await;
+    assert_eq!(none, json!([]));
+}
+
+// A car with 116 parts, named and numbered the way an import records them,
+// fits in one reply.
+#[tokio::test]
+async fn list_parts_for_a_car_with_116_parts_stays_under_the_reply_limit() {
+    let t = connect().await;
+    let v = common::add_vehicle(&t, "Daily").await;
+    for n in 0..116 {
+        t.call(
+            "record_part",
+            json!({
+                "vehicle_id": v,
+                "name": format!("Front brake pad set, ceramic, style {n}"),
+                "manufacturer": "Example Brakes",
+                "part_number": format!("1K0698151{n:03}"),
+                "seller": "Example Parts Warehouse",
+                "purchase_date": "2025-06-14",
+                "cost_cents": 8_999,
+                "order_ref": format!("EX-2025-{:06}", 480_000 + n),
+                "notes": "Bought with the rotors on the same order; the seller's SKU is \
+                          EBP-1K0698151-CER, packed with a tube of grease and new clips.",
+                "retailer_url": "https://example.com/parts/front-brake-pad-set"
+            }),
+        )
+        .await;
+    }
+    let reply = t.call_text("list_parts", json!({ "vehicle_id": v })).await;
+    assert!(
+        reply.len() < 25_000,
+        "the short list of 116 parts is {} characters",
+        reply.len()
+    );
 }

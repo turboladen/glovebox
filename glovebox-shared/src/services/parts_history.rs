@@ -11,7 +11,7 @@ use crate::{
     entities::{
         job_need,
         part::{self, PartStatus},
-        service_record, vehicle, work_item,
+        vehicle, work_item,
     },
     error::DomainResult,
     inputs::part::PartFilter,
@@ -113,18 +113,8 @@ impl HistoryPart {
         fitted_text(p.replaced_odometer, p.replaced_date)
     }
 
-    // Gives the day the part's status records, which orders its group. A part
-    // that records no such day falls back to its install day, then its
-    // purchase day, so an undated replacement still sorts near its era.
     fn status_day(&self) -> Option<NaiveDate> {
-        let p = self.part();
-        let own = match p.status {
-            PartStatus::Purchased => p.purchase_date,
-            PartStatus::Installed => self.installed_on,
-            PartStatus::Replaced => p.replaced_date,
-            PartStatus::Returned => p.returned_on,
-        };
-        own.or(self.installed_on).or(p.purchase_date)
+        part_svc::status_day(self.part(), self.installed_on)
     }
 }
 
@@ -151,7 +141,8 @@ pub async fn for_vehicle(
     let vehicle = vehicle_svc::require(db, vehicle_id).await?;
     let listed = part_svc::list_on(db, vehicle_id, PartFilter::default(), today).await?;
     let mut jobs = jobs_of(db, listed.iter().map(|l| &l.view.part)).await?;
-    let service_days = installing_service_days(db, listed.iter().map(|l| &l.view.part)).await?;
+    let service_days =
+        part_svc::installing_service_days(db, listed.iter().map(|l| &l.view.part)).await?;
     let bought_outside_invoices_cents = listed
         .iter()
         .map(|l| &l.view.part)
@@ -163,10 +154,7 @@ pub async fn for_vehicle(
         .into_iter()
         .map(|l| {
             let p = &l.view.part;
-            let installed_on = p.installed_date.or_else(|| {
-                p.installed_service_id
-                    .and_then(|id| service_days.get(&id).copied())
-            });
+            let installed_on = part_svc::installed_on(p, &service_days);
             HistoryPart {
                 job: jobs.remove(&p.id),
                 installed_on,
@@ -200,29 +188,6 @@ pub async fn for_vehicle(
         groups,
         bought_outside_invoices_cents,
     })
-}
-
-// Reads the date of each service that installed a part with no install date
-// of its own, keyed by service id, in one query made only when such a part
-// exists.
-async fn installing_service_days<'a>(
-    db: &impl ConnectionTrait,
-    parts: impl Iterator<Item = &'a part::Model>,
-) -> DomainResult<HashMap<i32, NaiveDate>> {
-    let ids: Vec<i32> = parts
-        .filter(|p| p.installed_date.is_none())
-        .filter_map(|p| p.installed_service_id)
-        .collect();
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    Ok(service_record::Entity::find()
-        .filter(service_record::Column::Id.is_in(ids))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|s| (s.id, s.service_date))
-        .collect())
 }
 
 // Finds the job behind each part, keyed by part id, with two queries: one for

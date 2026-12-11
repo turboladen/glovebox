@@ -388,6 +388,11 @@ until the records cover 1,000 miles (`costs::MIN_MILES_FOR_COST_PER_1000`).
 `list_services`, `list_parts` and `list_incidents` answer with a bare array, newest first
 (service date, `created_at` and `occurred_at`, each with the id as the tiebreak), and take
 `limit`, which is applied after the other filters and refused at zero (`services::validate_limit`).
+`list_parts` answers a `part::ShortPart` row by default (`id`, `name`, `part_number`, `status`,
+`status_on`, `order_ref` and `warranty`, each left out when empty) and the whole `ListedPart` for
+`detail: "full"` (`part::list_detail_on`, `part::PartDetail`); `PartFilter` also takes
+`installed_service_id` and `order_ref` (the `same_order_parts` comparison), both applied in SQL
+(`docs/adr/0040-a-list-of-parts-answers-with-a-short-row.md`).
 Incidents are ordered and cut in memory by `DayOrTime::or_end_of_day`, because the stored text of
 a bare day sorts below every time on that day. Their filters are `inputs` structs
 (`ServiceFilter`, `PartFilter`, `IncidentFilter`); `ServiceFilter::work_kind` keeps a service with
@@ -491,7 +496,7 @@ other replies flatten. A part's `part_number` holds the number only, and the fie
 seller's SKU or a size to the notes.
 A warranty ends at whichever bound comes first (`warranty::read` judges an expiry date and an
 expiry odometer reading against `today` and `reminders::estimate_mileage`; the date and the
-reading themselves are still inside it). `list_parts` goes through `part::list_on`, which takes
+reading themselves are still inside it). The full `list_parts` goes through `part::list_on`, which takes
 `today` and returns each `part::ListedPart`: the `PartView` plus a derived `warranty` when the part
 has a bound, judged at `warranty::odometer_on` (the estimate, or for a sold car, an archived
 vehicle that records a sale, the highest of its sale reading, its newest logged reading and its
@@ -949,8 +954,8 @@ role per control style, and `YYYY-MM-DD` dates.
   An enum that no column stores lives in the service that uses it. Nine of them are derived
   values (`milestone::SlotResult`, `wear::LimitSource`, `recall::ShownRecallStatus`, `finding::ShownFindingStatus`, `appointment::AppointmentStatus`,
   `appointment::AppointmentPhase`, `reminders::DueStatus`, which reminders and planned work's
-  revisit share, `reminders::Trigger` and `activity::ActivityKind`). The other five are
-  arguments: `recall::RecallStatus` and `finding::FiledFindingStatus`, which their services map
+  revisit share, `reminders::Trigger` and `activity::ActivityKind`). The other six are
+  arguments: `part::PartDetail`, `recall::RecallStatus` and `finding::FiledFindingStatus`, which their services map
   to and from the stored `research_finding::FindingStatus`, `service_record::CompletedWork`,
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.

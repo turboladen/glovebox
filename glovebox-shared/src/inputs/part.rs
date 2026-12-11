@@ -243,6 +243,13 @@ pub struct PartFilter {
     /// `services::part::is_under_warranty` judges them, and `Some(false)`
     /// keeps every other part.
     pub under_warranty: Option<bool>,
+    /// Only the parts the service with this id installed. An id that names no
+    /// service of the vehicle matches nothing.
+    pub installed_service_id: Option<i32>,
+    /// Only the parts whose order reference equals this one, ignoring ASCII
+    /// case and surrounding spaces, tabs and line breaks. A blank reference
+    /// matches nothing.
+    pub order_ref: Option<String>,
     /// The most parts returned, counted from the newest.
     pub limit: Option<u32>,
 }

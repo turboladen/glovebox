@@ -431,7 +431,9 @@ async fn a_replaced_part_reads_installed_and_cannot_be_returned_or_redated() {
         err,
         format!("Part {part} is replaced; only an ordered or received part can be marked received")
     );
-    let parts = t.call("list_parts", json!({ "vehicle_id": v })).await;
+    let parts = t
+        .call("list_parts", json!({ "vehicle_id": v, "detail": "full" }))
+        .await;
     assert_eq!(parts[0]["received_on"], "2026-11-01", "got: {parts}");
 }
 
