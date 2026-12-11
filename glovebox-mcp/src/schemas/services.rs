@@ -4,7 +4,7 @@ use glovebox_shared::{
     dates,
     entities::{
         part::{InstallBasis, Supplier},
-        service_record::{Payer, Performer},
+        service_record::{DocumentKind, Payer, Performer},
         service_record_line_item::WorkKind,
         wear_reading::{Axle, WearComponent},
     },
@@ -53,6 +53,19 @@ pub struct RecordServiceInput {
     /// and it is never negative or above the total. Leave it out when the
     /// lines and the payer say who paid what.
     pub owner_paid_cents: Option<i32>,
+    /// The kind of document this service is recorded from: `invoice`,
+    /// `work_order` or `receipt`. Leave it out when nobody has said. An
+    /// estimate for work that was not done is no service: file it as planned
+    /// work with `plan_work`. `invoice_ref` holds the document's own number
+    /// and never a word or prefix that names its kind.
+    pub document_kind: Option<DocumentKind>,
+    /// The total the document prints as an estimate, integer cents, zero or
+    /// more, as a work order often does before the final bill. It is stored
+    /// and shown beside the service and no sum counts it: never put it in
+    /// `total_cost_cents`, and send the final total there when the document
+    /// prints one. Both figures may be held at once, and each is changed
+    /// without touching the other.
+    pub estimated_total_cents: Option<i32>,
     /// Parts subtotal, integer cents. Fill it only when the invoice prints one.
     pub parts_cost_cents: Option<i32>,
     /// Labor subtotal, integer cents. Fill it only when the invoice prints one.
@@ -135,6 +148,7 @@ pub struct RecordServiceInput {
     pub appointment_id: Option<i32>,
     /// `short` (the default) answers the service's `id`, `vehicle_id`,
     /// `service_date`, `description`, `appointment_id`, `total_cost_cents`, `owner_paid_cents`,
+    /// `document_kind` and `estimated_total_cents` (each only when set),
     /// `lines_total_cents` and `note`, a `line_item_count`, the ids of what
     /// it wrote or linked (`part_ids`, `schedule_item_ids`,
     /// `completed_work_item_ids`, `resolved_incident_ids`,
@@ -206,6 +220,8 @@ impl RecordServiceInput {
                 labor_cost_cents: self.labor_cost_cents,
                 total_cost_cents: self.total_cost_cents,
                 owner_paid_cents: self.owner_paid_cents,
+                document_kind: self.document_kind,
+                estimated_total_cents: self.estimated_total_cents,
                 shop: shop_choice(self.shop_id, self.shop_name)?,
                 notes: self.notes,
                 paid_by: self.paid_by,
@@ -429,6 +445,22 @@ pub struct CorrectServiceInput {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<i32>")]
     pub owner_paid_cents: Option<Option<i32>>,
+    /// The kind of document the service came from: `invoice`, `work_order` or
+    /// `receipt`. `invoice_ref` holds the document's own number and never a
+    /// word or prefix that names its kind.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<DocumentKind>")]
+    pub document_kind: Option<Option<DocumentKind>>,
+    /// The total the document prints as an estimate, integer cents, zero or
+    /// more. No sum counts it, and it is changed without touching
+    /// `total_cost_cents`: send a final total there, never here.
+    ///
+    /// Send `null` to clear it; omit the key to leave it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<i32>")]
+    pub estimated_total_cents: Option<Option<i32>>,
     /// The shop that did the work, by its id from `list_shops`.
     ///
     /// Send `null` to clear it; omit the key to leave it unchanged.
@@ -504,6 +536,8 @@ impl CorrectServiceInput {
                 labor_cost_cents: self.labor_cost_cents,
                 total_cost_cents: self.total_cost_cents,
                 owner_paid_cents: self.owner_paid_cents,
+                document_kind: self.document_kind,
+                estimated_total_cents: self.estimated_total_cents,
                 shop: super::shop_change(self.shop_id, self.shop_name)?,
                 notes: self.notes,
                 payer_note: self.payer_note,

@@ -9,12 +9,14 @@
     <div><span class="l">Date</span>{{ v.date }}</div>
     <div><span class="l">Shop</span>{% if let Some(shop) = v.shop %}<a href="{{ shop.href }}">{{ shop.name }}</a>{% else if v.self_performed %}Self-performed{% else %}<span class="empty">No shop named</span>{% endif %}</div>
     {% if let Some(o) = v.odometer %}<div><span class="l">Odometer</span>{{ o }}</div>{% endif %}
+    {% if let Some(k) = v.document %}<div><span class="l">Document</span>{{ k }}</div>{% endif %}
     {% if let Some(i) = v.invoice %}<div><span class="l">Invoice</span><span class="pn">{{ i }}</span></div>{% endif %}
     {% if let Some(p) = v.paid_by %}<div><span class="l">Paid by</span>{{ p }}</div>{% endif %}
     {% if let Some(n) = v.payer_note %}<div><span class="l">Payer note</span>{{ n }}</div>{% endif %}
     {% if let Some(c) = v.parts_cost %}<div><span class="l">Parts</span><span class="price">{{ c }}</span></div>{% endif %}
     {% if let Some(c) = v.labor_cost %}<div><span class="l">Labor</span><span class="price">{{ c }}</span></div>{% endif %}
     <div><span class="l">Total</span>{% if let Some(t) = v.total %}<span class="price">{{ t }}</span>{% else %}<span class="empty">No total</span>{% endif %}</div>
+    {% if let Some(e) = v.estimate %}<div><span class="l">Estimated total</span><span class="price">{{ e }}</span></div>{% endif %}
     {% if let Some(t) = v.lines_total %}<div><span class="l">Lines</span><span class="price">{{ t }}</span></div>{% endif %}
     {% if let Some(p) = v.paid %}<div><span class="l">You paid</span><span class="price">{{ p }}</span></div>{% endif %}
     {% if let Some(c) = v.covered %}<div><span class="l">Paid by others</span><span class="price">{{ c }}</span></div>{% endif %}

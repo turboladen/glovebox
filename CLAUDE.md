@@ -273,7 +273,10 @@ and `warranty_expires_miles`, and `m20261211_000004_shop_predecessor`, which add
 (`ON DELETE SET NULL`, with an index and a CHECK that a shop is not its own predecessor).
 `m20261211_000005_part_install_basis` adds `parts.install_basis` and `parts.install_verified_on`
 with CHECK constraints that the basis is one of three values, sits only on an installed or replaced part, and
-that a verified day goes only with `owner_verified`, and sets nothing on stored parts. They run on
+that a verified day goes only with `owner_verified`, and sets nothing on stored parts, and
+`m20261211_000006_service_document_kind`, which adds `service_records.document_kind` and
+`service_records.estimated_total_cents` with CHECK constraints that the kind is one of three
+values and the estimate is at least zero, and sets nothing on stored services. They run on
 startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
@@ -412,7 +415,15 @@ service contract that paid less a flat deductible): `costs::out_of_pocket_per_se
 that figure whatever the lines say, `covered_work` lists a service whose share is below its
 total, and `by_work_kind` leaves the lines of such a service in `unsplit_cents`, naming the
 service in `services_with_owner_share`
-(`docs/adr/0042-a-service-states-the-owners-share.md`). `cost_summary`'s `covered_work` lists the services with covered work, each with
+(`docs/adr/0042-a-service-states-the-owners-share.md`). A service records the kind of
+document it came from (`document_kind`: `invoice`, `work_order` or `receipt`, NULL when not
+recorded) and the total that document prints as an estimate (`estimated_total_cents`, zero or
+more). The two figures are independent: a service may hold an estimate and a total, and no write
+clears one because of the other. No sum counts an estimate (not a total, `lines_total_cents`, the
+owner's share, the cost summary or the forecast); each entry of `services_without_total` carries
+the kind and the estimate when set, and `without_total_note` says how many listed services have
+an estimate. `invoice_ref` holds the document's number and never a word that names its kind
+(`docs/adr/0052-a-service-records-its-document-kind.md`). `cost_summary`'s `covered_work` lists the services with covered work, each with
 `covered_by_others_cents` and `out_of_pocket_cents` (the covered figures sum to the summary's
 `covered_cents`). A service with no total adds nothing to those figures and, when someone else performed it, is listed in
 `services_without_total` (a service the owner performed has no invoice and is never listed;
@@ -1057,7 +1068,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `oneOf`. A query filter takes a variant (`Column::Status.eq(JobStatus::Planned)`), never a
   string literal. Adding a value is one line in the macro call (and, for
   `research_finding::FindingStatus`, `FindingCategory` and `FindingSeverity`,
-  `research_report::ReportType` and `part::InstallBasis`, a migration that rewrites its CHECK), and every program must be
+  `research_report::ReportType`, `part::InstallBasis` and `service_record::DocumentKind`, a migration that rewrites its CHECK), and every program must be
   rebuilt with it, because an older binary cannot read a row that holds the new value. Removing
   or renaming one needs a migration that rewrites the rows, placed after
   `m20261115_000001_vocabulary_values`, whose lists stay as written.
@@ -1070,7 +1081,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261211_000005_part_install_basis`; the
+- **Migrations**: new migrations go after `m20261211_000006_service_document_kind`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as

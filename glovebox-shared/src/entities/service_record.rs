@@ -30,6 +30,16 @@ crate::vocab::vocabulary! {
     }
 }
 
+crate::vocab::vocabulary! {
+    /// The kind of document a service was recorded from.
+    pub enum DocumentKind {
+        Invoice => "invoice",
+        // A work order may print an estimate and no final total.
+        WorkOrder => "work_order",
+        Receipt => "receipt",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "service_records")]
 pub struct Model {
@@ -62,6 +72,11 @@ pub struct Model {
     /// amount, such as a deductible, that fits no line. `None` leaves the share
     /// to the lines and the payer.
     pub owner_paid_cents: Option<i32>,
+    /// The kind of document the service came from; NULL when it is not
+    /// recorded.
+    pub document_kind: Option<DocumentKind>,
+    /// The total the document prints as an estimate. No sum counts it.
+    pub estimated_total_cents: Option<i32>,
 }
 
 impl Model {

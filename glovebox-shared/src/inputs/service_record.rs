@@ -1,6 +1,6 @@
 use crate::{
     entities::{
-        service_record::{Payer, Performer},
+        service_record::{DocumentKind, Payer, Performer},
         service_record_line_item::WorkKind,
     },
     inputs::{part::NewPart, shop::ShopChoice},
@@ -32,6 +32,11 @@ pub struct NewServiceRecord {
     /// such as a deductible, that fits no line. Never negative or above the
     /// total, and needs a total.
     pub owner_paid_cents: Option<i32>,
+    /// The kind of document the service is recorded from.
+    pub document_kind: Option<DocumentKind>,
+    /// The total the document prints as an estimate, never negative. No sum
+    /// counts it, and it holds beside a total.
+    pub estimated_total_cents: Option<i32>,
     /// The shop that did the work; a blank name names none.
     pub shop: Option<ShopChoice>,
     pub notes: Option<String>,
@@ -86,6 +91,11 @@ pub struct UpdateServiceRecord {
     /// Set, change or clear the owner's share of the total. The final state
     /// must hold the same rules as `NewServiceRecord::owner_paid_cents`.
     pub owner_paid_cents: Option<Option<i32>>,
+    /// Set, change or clear the kind of document.
+    pub document_kind: Option<Option<DocumentKind>>,
+    /// Set, change or clear the estimated total. It must hold the same rules
+    /// as `NewServiceRecord::estimated_total_cents`.
+    pub estimated_total_cents: Option<Option<i32>>,
     pub shop: Option<Option<ShopChoice>>,
     pub notes: Option<Option<String>>,
     /// Plain option: the column is non-nullable, so there is no "clear" case.

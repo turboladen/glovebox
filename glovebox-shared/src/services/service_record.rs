@@ -1,7 +1,7 @@
 use sea_orm::*;
 use serde::Serialize;
 
-use super::shop::ShopRef;
+use super::{shop::ShopRef, validate_not_negative};
 
 use crate::dates::{DayOrTime, EventDate};
 
@@ -62,24 +62,12 @@ fn validate_who_and_when(
     Ok(())
 }
 
-fn validate_mileage(mileage: Option<i32>) -> DomainResult<()> {
-    if mileage.is_some_and(|miles| miles < 0) {
-        return Err(DomainError::invalid("mileage", "must not be negative"));
-    }
-    Ok(())
-}
-
 /// Checks that the owner's stated share sits between zero and the total.
 fn validate_owner_share(total: Option<i32>, share: Option<i32>) -> DomainResult<()> {
     let Some(share) = share else {
         return Ok(());
     };
-    if share < 0 {
-        return Err(DomainError::invalid(
-            "owner_paid_cents",
-            "must not be negative",
-        ));
-    }
+    validate_not_negative("owner_paid_cents", Some(share))?;
     match total {
         None => Err(DomainError::invalid(
             "owner_paid_cents",
@@ -1095,8 +1083,9 @@ async fn check_new(
     vehicle_id: i32,
     input: &NewServiceRecord,
 ) -> DomainResult<(Performer, Option<i32>)> {
-    validate_mileage(input.mileage)?;
+    validate_not_negative("mileage", input.mileage)?;
     validate_owner_share(input.total_cost_cents, input.owner_paid_cents)?;
+    validate_not_negative("estimated_total_cents", input.estimated_total_cents)?;
     validate_line_items(input.line_items.as_deref().unwrap_or_default())?;
     let performed_by = input.performed_by.unwrap_or(Performer::Shop);
     // A self-performed service is refused before its shop is looked up, so
@@ -1265,6 +1254,8 @@ pub async fn create<C: ConnectionTrait + TransactionTrait>(
         labor_cost_cents: Set(input.labor_cost_cents),
         total_cost_cents: Set(input.total_cost_cents),
         owner_paid_cents: Set(input.owner_paid_cents),
+        document_kind: Set(input.document_kind),
+        estimated_total_cents: Set(input.estimated_total_cents),
         shop_id: Set(shop_id),
         notes: Set(input.notes),
         paid_by: Set(input.paid_by.unwrap_or(Payer::Owner)),
@@ -1403,7 +1394,11 @@ async fn check_correction(
         Some(None) => None,
         None => existing.shop_id.map(|_| "shop_id"),
     };
-    validate_mileage(input.mileage.flatten())?;
+    validate_not_negative("mileage", input.mileage.flatten())?;
+    validate_not_negative(
+        "estimated_total_cents",
+        input.estimated_total_cents.flatten(),
+    )?;
     validate_line_items(input.line_items.as_deref().unwrap_or_default())?;
     validate_owner_share(
         input.total_cost_cents.unwrap_or(existing.total_cost_cents),
@@ -1472,6 +1467,12 @@ fn apply_fields(
     }
     if let Some(v) = input.owner_paid_cents {
         active.owner_paid_cents = Set(v);
+    }
+    if let Some(v) = input.document_kind {
+        active.document_kind = Set(v);
+    }
+    if let Some(v) = input.estimated_total_cents {
+        active.estimated_total_cents = Set(v);
     }
     if let Some(v) = shop_id {
         active.shop_id = Set(v);

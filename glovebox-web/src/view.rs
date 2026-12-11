@@ -1548,6 +1548,8 @@ pub struct ServicePageView {
     /// True for a service the owner performed, which names no shop.
     pub self_performed: bool,
     pub odometer: Option<String>,
+    /// The kind of document the service came from, such as "Work order".
+    pub document: Option<String>,
     pub invoice: Option<String>,
     /// Who paid for the service, when it was not the owner.
     pub paid_by: Option<String>,
@@ -1555,6 +1557,8 @@ pub struct ServicePageView {
     pub parts_cost: Option<String>,
     pub labor_cost: Option<String>,
     pub total: Option<String>,
+    /// The total the document prints as an estimate. It is no total.
+    pub estimate: Option<String>,
     pub lines_total: Option<String>,
     /// The owner's share of the total.
     pub paid: Option<String>,
@@ -1621,12 +1625,14 @@ impl From<&ServiceDetail> for ServicePageView {
             shop: ShopLink::of(s.shop.as_ref()),
             self_performed: r.performed_by == Performer::Owner,
             odometer: r.mileage.map(|miles| reminders::judged_at(miles, false)),
+            document: r.document_kind.map(vocab_label),
             invoice: r.invoice_ref.clone(),
             paid_by: covered_service.then(|| payer_label(r.paid_by)),
             payer_note: r.payer_note.clone(),
             parts_cost: r.parts_cost_cents.map(format_cents),
             labor_cost: r.labor_cost_cents.map(format_cents),
             total: r.total_cost_cents.map(format_cents),
+            estimate: r.estimated_total_cents.map(format_cents),
             lines_total: s.lines_total_cents.map(format_cents),
             paid: d.out_of_pocket_cents.map(format_cents),
             covered: d.covered_cents.filter(|c| *c > 0).map(format_cents),
