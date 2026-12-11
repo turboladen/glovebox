@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use super::shop::ShopRef;
 
-use crate::dates::DayOrTime;
+use crate::dates::{DayOrTime, EventDate};
 
 use crate::{
     entities::{
@@ -187,9 +187,10 @@ pub struct ServiceRecordWithLinks {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub incident_names_ignored: Vec<i32>,
     /// The vehicle's incidents this service could have fixed and did not:
-    /// unresolved once the call's work is recorded, dated no later than the
-    /// service's last day, and neither noticed during it nor brought by one
-    /// of its jobs. Newest first and without notes, so the caller can ask
+    /// unresolved once the call's work is recorded, with a date whose span
+    /// starts no later than the service's last day or no date at all, and
+    /// neither noticed during it nor brought by one of its jobs. Newest first
+    /// (an undated incident last) and without notes, so the caller can ask
     /// whether the work fixed any of them. `Some`, which may be empty, from a
     /// `create` that writes a record and from an `update` that sends
     /// `work_item_ids` or `resolved_incident_ids`; `None`, and omitted from
@@ -204,7 +205,8 @@ pub struct OpenIncident {
     pub id: i32,
     pub title: String,
     pub category: IncidentCategory,
-    pub occurred_at: DayOrTime,
+    /// The incident's date as stored, or `None` when it is unknown.
+    pub occurred_at: Option<EventDate>,
     /// Ids of the planned jobs filed from the incident, in ascending order.
     /// Completing one with a service resolves the incident.
     pub planned_work_item_ids: Vec<i32>,
@@ -233,7 +235,7 @@ async fn open_incidents(
     let open: Vec<incident::Model> = super::upcoming::open_incidents(db, service.record.vehicle_id)
         .await?
         .into_iter()
-        .filter(|i| i.occurred_at.day() <= last_day && !linked.contains(&i.id))
+        .filter(|i| could_precede(i.occurred_at, last_day) && !linked.contains(&i.id))
         .collect();
     if open.is_empty() {
         return Ok(Vec::new());
@@ -261,6 +263,13 @@ async fn open_incidents(
             occurred_at: i.occurred_at,
         })
         .collect())
+}
+
+// An incident could have been fixed by a service when its span starts on or
+// before the service's last day: a month or a year that only partly precedes
+// the service is still offered. An unknown date may precede any service.
+fn could_precede(occurred_at: Option<EventDate>, last_day: chrono::NaiveDate) -> bool {
+    occurred_at.is_none_or(|at| at.first_day() <= last_day)
 }
 
 /// A need on a completed job whose linked part is neither installed nor

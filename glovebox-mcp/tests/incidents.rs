@@ -13,6 +13,7 @@ async fn log_incident_and_mileage_write_through() {
         "log_incident",
         json!({
             "vehicle_id": v.id,
+            "occurred_at": common::today_text(),
             "title": "Squeak from front left",
             "category": "noise"
         }),
@@ -40,7 +41,7 @@ async fn log_incident_rejects_unknown_category_and_wrong_links() {
     let err = t
         .call_err(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Bad category", "category": "bogus" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Bad category", "category": "bogus" }),
         )
         .await;
     assert!(
@@ -53,6 +54,7 @@ async fn log_incident_rejects_unknown_category_and_wrong_links() {
             "log_incident",
             json!({
                 "vehicle_id": v.id,
+                "occurred_at": common::today_text(),
                 "title": "Rear-ended at a stoplight",
                 "category": "accident",
                 "description": "Other driver ran the light"
@@ -69,6 +71,7 @@ async fn log_incident_rejects_unknown_category_and_wrong_links() {
             "log_incident",
             json!({
                 "vehicle_id": other.id,
+                "occurred_at": common::today_text(),
                 "title": "Not my incident",
                 "recurrence_of_id": incident_id
             }),
@@ -84,6 +87,7 @@ async fn log_incident_rejects_unknown_category_and_wrong_links() {
             "log_incident",
             json!({
                 "vehicle_id": v.id,
+                "occurred_at": common::today_text(),
                 "title": "Hit again in the same spot",
                 "category": "accident",
                 "recurrence_of_id": incident_id
@@ -145,6 +149,7 @@ async fn a_shop_observation_is_linked_to_the_services_that_noticed_and_fixed_it(
             "log_incident",
             json!({
                 "vehicle_id": v.id,
+                "occurred_at": common::today_text(),
                 "title": "N80 purge valve failing",
                 "category": "shop_observation",
                 "noticed_during_service_id": svc_2023
@@ -238,6 +243,7 @@ async fn list_update_followup_and_delete_an_incident() {
             "log_incident",
             json!({
                 "vehicle_id": v.id,
+                "occurred_at": common::today_text(),
                 "title": "Squeak",
                 "category": "noise",
                 "notes": "only when cold"
@@ -343,7 +349,7 @@ async fn removing_the_last_fixing_service_through_update_incident_unresolves_it(
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Leak" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Leak" }),
         )
         .await;
     t.call(
@@ -375,7 +381,7 @@ async fn incidents_tools_reject_unknown_arguments() {
     common::assert_unknown_field_rejected(
         &t,
         "log_incident",
-        json!({ "vehicle_id": 1, "title": "Squeak", "severity": "x" }),
+        json!({ "vehicle_id": 1, "occurred_at": common::today_text(), "title": "Squeak", "severity": "x" }),
         "severity",
     )
     .await;
@@ -400,7 +406,7 @@ async fn update_incident_sets_changes_and_clears_where_it_was_noticed() {
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Water pump weeping", "category": "shop_observation" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Water pump weeping", "category": "shop_observation" }),
         )
         .await;
     let update = |service: serde_json::Value| json!({ "vehicle_id": v.id, "incident_id": incident["id"], "noticed_during_service_id": service });
@@ -444,7 +450,7 @@ async fn service_completing_a_job_from_an_incident(
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": vehicle_id, "title": "Leak" }),
+            json!({ "vehicle_id": vehicle_id, "occurred_at": common::today_text(), "title": "Leak" }),
         )
         .await;
     let job = t
@@ -538,7 +544,7 @@ async fn resolving_by_hand_shows_in_the_incident_and_reopening_clears_it() {
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Leak" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Leak" }),
         )
         .await;
     assert_eq!(incident["resolved_by_hand"], false, "got: {incident}");
@@ -559,7 +565,7 @@ async fn a_followup_is_corrected_and_deleted() {
     let log = |vehicle_id: i32, title: &'static str| {
         t.call(
             "log_incident",
-            json!({ "vehicle_id": vehicle_id, "title": title, "category": "noise" }),
+            json!({ "vehicle_id": vehicle_id, "occurred_at": common::today_text(), "title": title, "category": "noise" }),
         )
     };
     let iid = log(v.id, "Squeak").await["id"].clone();
@@ -646,7 +652,7 @@ async fn a_followup_of_another_parent_reads_like_a_missing_one() {
     let log = |title: &'static str| {
         t.call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": title, "category": "noise" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": title, "category": "noise" }),
         )
     };
     let iid = log("Squeak").await["id"].clone();
@@ -775,7 +781,7 @@ async fn a_followup_needs_a_summary_and_a_list_needs_a_limit_of_at_least_one() {
     let iid = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Squeak", "category": "noise" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Squeak", "category": "noise" }),
         )
         .await["id"]
         .clone();
@@ -837,4 +843,161 @@ async fn a_followup_needs_a_summary_and_a_list_needs_a_limit_of_at_least_one() {
             .await;
         assert_eq!(err, "limit: must be at least 1", "{tool}");
     }
+}
+
+// An incident is logged with the date as precisely as the owner knows it,
+// and every read returns it as stored: a month, a year, or null for unknown.
+#[tokio::test]
+async fn log_incident_takes_a_month_a_year_or_unknown_and_reads_it_back() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let mut ids = Vec::new();
+    for (title, occurred_at, stored) in [
+        ("Hum", "unknown", json!(null)),
+        ("Rattle", "2025-10", json!("2025-10")),
+        ("Scrape", "2024", json!("2024")),
+        ("Drip", "2025-11-03", json!("2025-11-03")),
+    ] {
+        let logged = t
+            .call(
+                "log_incident",
+                json!({ "vehicle_id": v.id, "title": title, "occurred_at": occurred_at }),
+            )
+            .await;
+        assert_eq!(logged["occurred_at"], stored, "{title}");
+        let id = common::id(&logged);
+        let read = t
+            .call(
+                "get_incident",
+                json!({ "vehicle_id": v.id, "incident_id": id }),
+            )
+            .await;
+        assert_eq!(read["occurred_at"], stored, "{title}");
+        ids.push(id);
+    }
+
+    // Newest first: a month counts as its end, and the unknown date is last.
+    let listed = t
+        .call("list_incidents", json!({ "vehicle_id": v.id }))
+        .await;
+    let titles: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Drip", "Rattle", "Scrape", "Hum"]);
+
+    let coming = t.call("whats_coming", json!({ "vehicle_id": v.id })).await;
+    let open: Vec<&serde_json::Value> = coming["open_incidents"]
+        .as_array()
+        .expect("whats_coming lists open incidents")
+        .iter()
+        .map(|i| &i["occurred_at"])
+        .collect();
+    assert_eq!(
+        open,
+        [
+            &json!("2025-11-03"),
+            &json!("2025-10"),
+            &json!("2024"),
+            &json!(null)
+        ]
+    );
+
+    // `unknown` clears a date, and a month sets one.
+    let updated = t
+        .call(
+            "update_incident",
+            json!({ "vehicle_id": v.id, "incident_id": ids[3], "occurred_at": "unknown" }),
+        )
+        .await;
+    assert_eq!(updated["occurred_at"], json!(null));
+    let updated = t
+        .call(
+            "update_incident",
+            json!({ "vehicle_id": v.id, "incident_id": ids[0], "occurred_at": "2023-04" }),
+        )
+        .await;
+    assert_eq!(updated["occurred_at"], "2023-04");
+
+    // An explicit null clears the date as `unknown` does, and a key left out
+    // leaves it alone.
+    let updated = t
+        .call(
+            "update_incident",
+            json!({ "vehicle_id": v.id, "incident_id": ids[1], "title": "Rattle again" }),
+        )
+        .await;
+    assert_eq!(updated["occurred_at"], "2025-10");
+    let updated = t
+        .call(
+            "update_incident",
+            json!({ "vehicle_id": v.id, "incident_id": ids[1], "occurred_at": null }),
+        )
+        .await;
+    assert_eq!(updated["occurred_at"], json!(null));
+}
+
+#[tokio::test]
+async fn log_incident_needs_a_date_or_unknown() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let err = t
+        .call_err(
+            "log_incident",
+            json!({ "vehicle_id": v.id, "title": "Hum" }),
+        )
+        .await;
+    assert!(
+        err.contains("missing field `occurred_at`"),
+        "must name the missing argument; got: {err}"
+    );
+    for bad in ["2025-13", "0000", "Unknown", "last fall"] {
+        let err = t
+            .call_err(
+                "log_incident",
+                json!({ "vehicle_id": v.id, "title": "Hum", "occurred_at": bad }),
+            )
+            .await;
+        assert_eq!(
+            err,
+            "occurred_at: must be a date like 2027-05-01, a date and time like 2027-05-01 \
+             14:30:00, a month like 2027-05 or a year like 2027, or `unknown` when nobody knows",
+            "{bad}"
+        );
+    }
+    let incident = t
+        .call(
+            "log_incident",
+            json!({ "vehicle_id": v.id, "title": "Hum", "occurred_at": "2025" }),
+        )
+        .await;
+    let err = t
+        .call_err(
+            "update_incident",
+            json!({ "vehicle_id": v.id, "incident_id": incident["id"], "occurred_at": "2025-1" }),
+        )
+        .await;
+    assert!(err.starts_with("occurred_at: must be a date"), "{err}");
+    let listed = t
+        .call("list_incidents", json!({ "vehicle_id": v.id }))
+        .await;
+    assert_eq!(listed[0]["occurred_at"], "2025");
+}
+
+// A note is something said in the conversation, so it is dated now.
+#[tokio::test]
+async fn save_note_is_dated_now() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let note = t
+        .call(
+            "save_note",
+            json!({ "vehicle_id": v.id, "note": "Prefers the dealer on Main" }),
+        )
+        .await;
+    let at = note["occurred_at"].as_str().expect("a note has a date");
+    assert!(at.starts_with(&common::today_text()), "{at}");
+    assert_eq!(at.len(), 19, "{at}");
 }

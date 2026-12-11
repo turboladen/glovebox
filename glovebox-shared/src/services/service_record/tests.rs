@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
     entities::{part::Supplier, service_record_line_item::WorkKind, work_item::JobStatus},
-    inputs::{incident::NewIncident, part::NewPart},
+    inputs::{
+        incident::{NewIncident, When},
+        part::NewPart,
+    },
     services::incident,
     test_support::{VehicleFixture, assert_empty, date, row_count, test_db},
 };
@@ -289,7 +292,7 @@ async fn delete_clears_finding_links_and_removes_incident_links() {
         vehicle_id: Set(vid),
         category: Set(IncidentCategory::Noise),
         title: Set("Rattle".into()),
-        occurred_at: Set(date("2024-02-01")),
+        occurred_at: Set(Some(date("2024-02-01"))),
         resolved: Set(false),
         ..Default::default()
     }
@@ -5034,7 +5037,7 @@ mod corrections {
             NewIncident {
                 category: IncidentCategory::ShopObservation,
                 title: "Rear wiper streaks".into(),
-                occurred_at: Some(DayOrTime::Day(date(on))),
+                occurred_at: DayOrTime::Day(date(on)).into(),
                 ..Default::default()
             },
         )
@@ -5051,6 +5054,51 @@ mod corrections {
             .iter()
             .map(|i| (i.id, i.planned_work_item_ids.clone()))
             .collect()
+    }
+
+    // A month or a year is offered when it starts by the service's last day,
+    // and an incident with no date is always offered, after the dated ones.
+    #[tokio::test]
+    async fn a_coarse_or_unknown_date_is_offered_when_it_could_precede_the_service() {
+        let db = test_db().await;
+        let v = seed_vehicle(&db).await;
+        let mut ids = Vec::new();
+        for when in [
+            When::Unknown,
+            When::At(date("2026-11")),
+            When::At(date("2026")),
+            When::At(date("2026-12")),
+            When::At(date("2027")),
+        ] {
+            let input = NewIncident {
+                category: IncidentCategory::Noise,
+                title: "Rattle".into(),
+                occurred_at: when,
+                ..Default::default()
+            };
+            ids.push(incident::create(&db, v, input).await.unwrap().incident.id);
+        }
+        let out = create(
+            &db,
+            v,
+            NewServiceRecord {
+                service_date: date("2026-11-01"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            open_ids(&out),
+            vec![(ids[2], vec![]), (ids[1], vec![]), (ids[0], vec![])]
+        );
+        let json = serde_json::to_value(&out).unwrap();
+        assert_eq!(json["open_incidents"][0]["occurred_at"], "2026");
+        assert_eq!(json["open_incidents"][1]["occurred_at"], "2026-11");
+        assert_eq!(
+            json["open_incidents"][2]["occurred_at"],
+            serde_json::Value::Null
+        );
     }
 
     #[tokio::test]
@@ -5070,7 +5118,7 @@ mod corrections {
             NewIncident {
                 category: IncidentCategory::Note,
                 title: "Prefers the dealer on Main".into(),
-                occurred_at: Some(DayOrTime::Day(date("2026-10-01"))),
+                occurred_at: DayOrTime::Day(date("2026-10-01")).into(),
                 ..Default::default()
             },
         )

@@ -15,6 +15,13 @@ one with `incident_id`, keep the incident's title and description to what the sh
 put anything private, such as a claim number or what Steve thinks of the shop, in the incident's
 `notes`, which never print.
 
+Every `log_incident` says when the incident happened in `occurred_at`. Send the day (or the day
+and time) when Steve knows it, a month such as `2025-10` or a year such as `2025` when that is all
+he knows, and `unknown` when he does not know. A problem noticed in this conversation, or a shop's
+advisory on the service just filed, gets that day. Never send today's date for an old problem:
+the date orders the incident and decides which services `open_incidents` offers as its fix.
+`update_incident` takes the same forms, and `unknown` or null there clears a wrong date.
+
 Later, when the fix is done, file it with `record_service` and put the planned work's id in
 `work_item_ids`. The incident then resolves with that service, and you tell Steve that it did.
 

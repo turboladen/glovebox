@@ -706,7 +706,7 @@ mod tests {
     async fn seed_incident(db: &impl ConnectionTrait, vehicle_id: i32) -> i32 {
         incident::ActiveModel {
             vehicle_id: Set(vehicle_id),
-            occurred_at: Set(crate::dates::local_now()),
+            occurred_at: Set(Some(crate::dates::local_now().into())),
             category: Set(IncidentCategory::Noise),
             title: Set("Squeak".into()),
             ..Default::default()

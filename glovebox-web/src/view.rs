@@ -10,6 +10,7 @@ pub use retrospect::{MilestoneLink, RetrospectPageView};
 
 use chrono::NaiveDate;
 use glovebox_shared::{
+    dates::EventDate,
     entities::{
         job_need::Approach,
         need_option::{self, Fitment},
@@ -611,8 +612,19 @@ pub struct RecallRow {
 pub struct IncidentRow {
     pub title: String,
     pub category: String,
-    pub date: String,
+    /// The day, month or year the incident is dated; none when nobody knows.
+    pub date: Option<String>,
     pub job_id: Option<i32>,
+}
+
+/// The date column of a record that may be dated to a month, a year or not at
+/// all: the day of an exact date, the month or year of a coarse one, and none
+/// for an unknown date.
+fn event_date_label(at: Option<EventDate>) -> Option<String> {
+    at.map(|at| match at {
+        EventDate::Exact(at) => date_label(at.day()),
+        coarse => coarse.to_string(),
+    })
 }
 
 /// What is waiting on one vehicle, as its Open work page lists it.
@@ -680,7 +692,7 @@ impl From<&Waiting> for WaitingRows {
                 .map(|i| IncidentRow {
                     title: i.title.clone(),
                     category: vocab_label(i.category),
-                    date: date_label(i.occurred_at.day()),
+                    date: event_date_label(i.occurred_at),
                     job_id: i.job_id,
                 })
                 .collect(),
@@ -1679,7 +1691,9 @@ pub struct ActivityRow {
     pub href: Option<String>,
     pub kind: &'static str,
     pub odometer: Option<String>,
-    pub date: String,
+    /// The record's day, or an incident's month or year; none for an
+    /// incident whose date nobody knows.
+    pub date: Option<String>,
     pub total: Option<String>,
 }
 
@@ -1700,7 +1714,7 @@ impl From<&ActivityItem> for ActivityRow {
             href,
             kind,
             odometer: a.mileage.map(|miles| reminders::judged_at(miles, false)),
-            date: date_label(a.date.day()),
+            date: event_date_label(a.date),
             total: a.total_cost_cents.map(format_cents),
         }
     }

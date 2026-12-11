@@ -704,7 +704,7 @@ async fn delete_service_done_another_way_keeps_the_incident_and_work_done() {
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Squeak", "category": "noise" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Squeak", "category": "noise" }),
         )
         .await;
     let work = t
@@ -760,7 +760,7 @@ async fn delete_service_reopens_the_incident_and_work_it_closed() {
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Squeak", "category": "noise" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Squeak", "category": "noise" }),
         )
         .await;
     let work = t
@@ -1863,7 +1863,7 @@ async fn correct_service_leaves_an_incident_resolved_by_hand_resolved() {
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Leak" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Leak" }),
         )
         .await;
     t.call(
@@ -2039,6 +2039,45 @@ async fn record_service_lists_the_incidents_still_open() {
     assert_eq!(again["open_incidents"].as_array().unwrap().len(), 1);
 }
 
+// An incident whose date nobody knows could precede any visit, and a month
+// that starts by the visit's day could too, so both are offered.
+#[tokio::test]
+async fn record_service_offers_an_undated_incident_and_a_month_it_could_follow() {
+    let t = connect().await;
+    let v = vehicle::create(&t.db, new_vehicle("Daily")).await.unwrap();
+    let mut logged = Vec::new();
+    for (title, occurred_at) in [
+        ("Hum", "unknown"),
+        ("Rattle", "2026-06"),
+        ("Chip", "2026-07"),
+    ] {
+        let incident = t
+            .call(
+                "log_incident",
+                json!({ "vehicle_id": v.id, "title": title, "occurred_at": occurred_at }),
+            )
+            .await;
+        logged.push(incident["id"].clone());
+    }
+    let service = t
+        .call(
+            "record_service",
+            json!({ "vehicle_id": v.id, "service_date": "2026-06-01" }),
+        )
+        .await;
+    let open: Vec<(&serde_json::Value, &serde_json::Value)> = service["open_incidents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (&i["id"], &i["occurred_at"]))
+        .collect();
+    assert_eq!(
+        open,
+        [(&logged[1], &json!("2026-06")), (&logged[0], &json!(null))],
+        "got: {service}"
+    );
+}
+
 #[tokio::test]
 async fn correct_service_names_the_incidents_its_invoice_resolved() {
     let t = connect().await;
@@ -2046,7 +2085,7 @@ async fn correct_service_names_the_incidents_its_invoice_resolved() {
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Leak" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Leak" }),
         )
         .await;
     let job = t
@@ -2141,7 +2180,7 @@ async fn correct_service_ignores_a_jobs_incident_sent_with_the_call_that_takes_t
     let incident = t
         .call(
             "log_incident",
-            json!({ "vehicle_id": v.id, "title": "Leak" }),
+            json!({ "vehicle_id": v.id, "occurred_at": common::today_text(), "title": "Leak" }),
         )
         .await;
     let job = t

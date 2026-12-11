@@ -1,14 +1,58 @@
 //! Domain inputs for incidents and their followups.
 
-use crate::entities::incident::IncidentCategory;
+use crate::{dates::EventDate, entities::incident::IncidentCategory};
+
+/// When a new incident happened, as the caller states it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum When {
+    /// The current local date and time on the server's clock.
+    #[default]
+    Now,
+    /// The owner does not know when it happened; the incident has no date.
+    Unknown,
+    /// A day, a date and time, a month or a year.
+    At(EventDate),
+}
+
+impl When {
+    /// The date stored for the incident: `None` for an unknown date.
+    #[must_use]
+    pub fn resolve(self) -> Option<EventDate> {
+        match self {
+            Self::Now => Some(crate::dates::local_now().into()),
+            Self::Unknown => None,
+            Self::At(at) => Some(at),
+        }
+    }
+}
+
+/// A date as `At`, and none as `Unknown`.
+impl From<Option<EventDate>> for When {
+    fn from(at: Option<EventDate>) -> Self {
+        at.map_or(Self::Unknown, Self::At)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl From<crate::dates::DayOrTime> for When {
+    fn from(at: crate::dates::DayOrTime) -> Self {
+        Self::At(at.into())
+    }
+}
+
+impl From<chrono::NaiveDate> for When {
+    fn from(day: chrono::NaiveDate) -> Self {
+        Self::At(day.into())
+    }
+}
 
 pub struct NewIncident {
     pub category: IncidentCategory,
     pub title: String,
     pub description: Option<String>,
     pub odometer: Option<i32>,
-    /// Defaults to the current local date and time when omitted.
-    pub occurred_at: Option<crate::dates::DayOrTime>,
+    /// When it happened; [`When::Now`] by default.
+    pub occurred_at: When,
     pub obd_codes: Option<String>,
     pub notes: Option<String>,
     pub fault: Option<String>,
@@ -36,7 +80,7 @@ impl Default for NewIncident {
             title: String::new(),
             description: None,
             odometer: None,
-            occurred_at: None,
+            occurred_at: When::Now,
             obd_codes: None,
             notes: None,
             fault: None,
@@ -61,7 +105,8 @@ pub struct UpdateIncident {
     pub title: Option<String>,
     pub description: Option<Option<String>>,
     pub odometer: Option<Option<i32>>,
-    pub occurred_at: Option<crate::dates::DayOrTime>,
+    /// `Some(None)` marks the date unknown.
+    pub occurred_at: Option<Option<EventDate>>,
     pub obd_codes: Option<Option<String>>,
     pub resolved: Option<bool>,
     pub notes: Option<Option<String>>,

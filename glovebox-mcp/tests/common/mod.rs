@@ -287,6 +287,12 @@ pub async fn seed_recall_under(
     .await
 }
 
+/// Today's date on the server's clock as a tool argument takes it, for an
+/// incident noticed in the conversation.
+pub fn today_text() -> String {
+    glovebox_shared::services::today().to_string()
+}
+
 /// The `id` of a tool's payload. Panics when it carries none.
 pub fn id(value: &Value) -> i64 {
     value["id"]

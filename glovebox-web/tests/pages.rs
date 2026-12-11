@@ -6,8 +6,12 @@ use glovebox_shared::{
     db::DatabaseConnection,
     entities::incident::IncidentCategory,
     inputs::{
-        appointment::NewAppointment, incident::NewIncident, mileage::NewMileageEntry,
-        need::NewNeed, todo::NewTodo, work_item::NewWorkItem,
+        appointment::NewAppointment,
+        incident::{NewIncident, When},
+        mileage::NewMileageEntry,
+        need::NewNeed,
+        todo::NewTodo,
+        work_item::NewWorkItem,
     },
     services::{appointment, incident, mileage, model_template, need, todo, waiting, work_item},
     test_support::{VehicleFixture, date},
@@ -311,7 +315,7 @@ async fn open_work_shows_what_is_waiting_before_the_appointments() {
         NewIncident {
             category: IncidentCategory::ShopObservation,
             title: "Seeping valve cover".into(),
-            occurred_at: Some(date("2026-10-02 09:30:00")),
+            occurred_at: When::At(date("2026-10-02 09:30:00")),
             ..Default::default()
         },
     )
@@ -1237,7 +1241,7 @@ async fn print_sheet_prints_the_symptom_of_a_job_filed_from_an_incident() {
         NewIncident {
             title: "Rattle from the driver's side".into(),
             description: Some("Over bumps below 20 mph.".into()),
-            occurred_at: Some((common::today() - chrono::Days::new(11)).into()),
+            occurred_at: (common::today() - chrono::Days::new(11)).into(),
             ..Default::default()
         },
     )
@@ -1811,7 +1815,7 @@ async fn incident_on(
     let input = NewIncident {
         category,
         title: title.into(),
-        occurred_at: Some(date("2026-09-20")),
+        occurred_at: When::At(date("2026-09-20")),
         ..Default::default()
     };
     let created = incident::create(db, vehicle, input).await.unwrap();
@@ -1820,6 +1824,42 @@ async fn incident_on(
 
 fn service_path(v: i32, id: i32) -> String {
     format!("/vehicles/{v}/services/{id}")
+}
+
+// Open work and History print an incident's month or year as stored, and
+// gray words for a date nobody knows.
+#[tokio::test]
+async fn an_incident_row_prints_a_coarse_date_as_stored_and_an_unknown_one_in_words() {
+    let db = db().await;
+    let v = VehicleFixture::new().name("Golf").insert_id(&db).await;
+    for (title, occurred_at) in [
+        ("Seat squeak", When::At(date("2025-10"))),
+        ("Door rattle", When::At(date("2024"))),
+        ("Whistle", When::Unknown),
+    ] {
+        let input = NewIncident {
+            category: IncidentCategory::Noise,
+            title: title.into(),
+            occurred_at,
+            ..Default::default()
+        };
+        incident::create(&db, v, input).await.unwrap();
+    }
+    for path in [format!("/vehicles/{v}"), format!("/vehicles/{v}/history")] {
+        let (status, body) = page(app(db.clone(), "test"), get(&path)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        for cell in [
+            r#"<span class="vh">Date </span>2025-10</span>"#,
+            r#"<span class="vh">Date </span>2024</span>"#,
+            r#"<span class="vh">Date </span><span class="empty">Date unknown</span></span>"#,
+        ] {
+            assert!(body.contains(cell), "{path} must print {cell}:\n{body}");
+        }
+        let squeak = body.find("Seat squeak").unwrap();
+        let rattle = body.find("Door rattle").unwrap();
+        let whistle = body.find("Whistle").unwrap();
+        assert!(squeak < rattle && rattle < whistle, "{path}");
+    }
 }
 
 #[tokio::test]
@@ -2196,7 +2236,7 @@ async fn vehicle_fixture(db: &DatabaseConnection) -> (i32, i32, i32) {
     let squeal = NewIncident {
         category: IncidentCategory::Noise,
         title: "Squeal".into(),
-        occurred_at: Some(days_before_today(20).into()),
+        occurred_at: days_before_today(20).into(),
         ..Default::default()
     };
     incident::create(db, golf, squeal).await.unwrap();

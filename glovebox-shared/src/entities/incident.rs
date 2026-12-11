@@ -29,7 +29,9 @@ pub struct Model {
     pub title: String,
     pub description: Option<String>,
     pub odometer: Option<i32>,
-    pub occurred_at: crate::dates::DayOrTime,
+    /// When the incident happened, as exactly as the owner knows it. `None`
+    /// means the date is unknown.
+    pub occurred_at: Option<crate::dates::EventDate>,
     pub obd_codes: Option<String>,
     pub resolved: bool,
     pub notes: Option<String>,

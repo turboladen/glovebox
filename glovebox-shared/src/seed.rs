@@ -5,6 +5,7 @@ use sea_orm::*;
 use serde::Serialize;
 
 use crate::{
+    dates::EventDate,
     entities::{
         self,
         incident::IncidentCategory,
@@ -22,7 +23,7 @@ use crate::{
     error::{DomainError, DomainResult},
     inputs::{
         appointment::{NewAppointment, StatusChange, UpdateAppointment},
-        incident::NewIncident,
+        incident::{NewIncident, When},
         mileage::NewMileageEntry,
         need::{NewNeed, NewOption, OrderDetails, ReturnInput, UpdateOption},
         part::{
@@ -556,7 +557,7 @@ async fn shop_service(
             category: IncidentCategory::Leak,
             title: "Coolant smell after a long drive".into(),
             description: Some("Sweet smell from the engine bay, no puddle under the car.".into()),
-            occurred_at: Some(at.days_ago(175).into()),
+            occurred_at: at.days_ago(175).into(),
             ..Default::default()
         },
     )
@@ -602,9 +603,11 @@ async fn shop_service(
     Ok(())
 }
 
-// Two open incidents and a note. The clunk has a job on the appointment, so
+// Four open incidents and a note. The clunk has a job on the appointment, so
 // the work sheet prints it as the reported symptom, and the rock chip has no
-// job, so the Open work page lists it.
+// job, so the Open work page lists it. The seat squeak is dated only to a
+// month and the whistle has no date, so the page prints both kinds of date.
+// They come last, so the other incidents keep their ids.
 async fn incidents(db: &(impl ConnectionTrait + TransactionTrait), at: &Visit) -> DomainResult<()> {
     let v = at.vehicle;
     let clunk = incident::create(
@@ -616,7 +619,7 @@ async fn incidents(db: &(impl ConnectionTrait + TransactionTrait), at: &Visit) -
             description: Some(
                 "Loudest over speed bumps taken slowly with the wheel turned.".into(),
             ),
-            occurred_at: Some(at.days_ago(9).into()),
+            occurred_at: at.days_ago(9).into(),
             ..Default::default()
         },
     )
@@ -647,7 +650,26 @@ async fn incidents(db: &(impl ConnectionTrait + TransactionTrait), at: &Visit) -
             NewIncident {
                 category,
                 title: title.into(),
-                occurred_at: Some(at.days_ago(age).into()),
+                occurred_at: at.days_ago(age).into(),
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
+    for (title, occurred_at) in [
+        (
+            "Driver's seat squeaks on cold mornings",
+            When::At(EventDate::month_of(at.days_ago(120))),
+        ),
+        ("Faint whistle at highway speed", When::Unknown),
+    ] {
+        incident::create(
+            db,
+            v,
+            NewIncident {
+                category: IncidentCategory::Noise,
+                title: title.into(),
+                occurred_at,
                 ..Default::default()
             },
         )
@@ -1443,7 +1465,7 @@ async fn wagon_loose_ends(
             category: IncidentCategory::Noise,
             title: "Rattle from the wagon's cargo cover".into(),
             description: Some("The wagon's cargo cover buzzes over rough pavement.".into()),
-            occurred_at: Some(at.days_ago(25).into()),
+            occurred_at: at.days_ago(25).into(),
             ..Default::default()
         },
     )
@@ -1755,7 +1777,21 @@ mod tests {
         );
         assert_eq!(waiting.recalls[0].searched_model.as_deref(), Some("Golf"));
         let incidents: Vec<&str> = waiting.incidents.iter().map(|i| i.title.as_str()).collect();
-        assert_eq!(incidents, ["Rock chip in the windshield"]);
+        assert_eq!(
+            incidents,
+            [
+                "Rock chip in the windshield",
+                "Driver's seat squeaks on cold mornings",
+                "Faint whistle at highway speed"
+            ]
+        );
+        let dates: Vec<Option<String>> = waiting
+            .incidents
+            .iter()
+            .map(|i| i.occurred_at.map(|at| at.to_string()))
+            .collect();
+        assert_eq!(dates[1].as_ref().map(String::len), Some(7));
+        assert_eq!(dates[2], None);
         assert_eq!(waiting.incidents_booked, 1);
         let jobs: Vec<&str> = waiting.jobs.iter().map(|j| j.title.as_str()).collect();
         assert_eq!(jobs, ["Air filter", "Washer pump"]);
@@ -1916,7 +1952,7 @@ mod tests {
             .await
             .unwrap()
             .expect("the shop's service");
-        assert!(fixed.occurred_at.day() <= shop_service.service_date);
+        assert!(fixed.occurred_at.unwrap().first_day() <= shop_service.service_date);
     }
 
     // The same day gives the same dates, whatever the real clock says.
@@ -1966,7 +2002,7 @@ mod tests {
         // to-do. The second car has no note and no recall.
         assert_eq!(summary.services, 2 + 1);
         assert_eq!(summary.readings, 6 + 5);
-        assert_eq!(summary.incidents, 3 + 1);
+        assert_eq!(summary.incidents, 5 + 1);
         assert_eq!(summary.notes, 1);
         assert_eq!(summary.recalls, 1);
         assert_eq!(summary.todos, 4 + 1);

@@ -89,7 +89,7 @@ async fn add_incident(db: &DatabaseConnection, v: i32) -> i32 {
         vehicle_id: Set(v),
         category: Set(IncidentCategory::Noise),
         title: Set("Squeak from the front".into()),
-        occurred_at: Set(date("2026-11-01")),
+        occurred_at: Set(Some(date("2026-11-01"))),
         ..Default::default()
     }
     .insert(db)

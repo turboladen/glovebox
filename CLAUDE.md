@@ -168,8 +168,8 @@ tab). `whats_coming` lists each open appointment.
 `seed::demo` fills an empty database with made-up data for two cars. The first, `Demo GTI`,
 exercises every need stage and every
 section of the pages: a purchase date and a year of odometer readings (so reminders are a mix and
-the mileage is an estimate), a shop invoice with a covered line, open and resolved incidents, a
-note, an open recall, a year of brake and tire wear readings, a hand-closed appointment with a
+the mileage is an estimate), a shop invoice with a covered line, open and resolved incidents
+(one dated to a month and one with no date), a note, an open recall, a year of brake and tire wear readings, a hand-closed appointment with a
 done job, a cancelled one and a replaced battery. The second, `Demo Alltrack`, has a VIN, a
 plate, odometer readings, a service at the same shop with a fitted part, an open appointment whose
 job has two needs, a planned job, a to-do and an open incident on no appointment, and two front
@@ -256,7 +256,9 @@ both dates are set or both NULL and that a date or the renewal flag sits only on
 item, and `m20261204_000001_checklist_search`, which adds the FTS5 indexes `fts_job_needs`,
 `fts_need_options`, `fts_appointments` and `fts_todos` and fills them from the stored rows, and
 `m20261204_000002_deleted_records`, which adds `deleted_records` (a kept delete's vehicle, kind,
-record id and rows as JSON, cascading with the vehicle). They run on startup.
+record id and rows as JSON, cascading with the vehicle), and
+`m20261210_000001_incident_date_unknown`, which drops NOT NULL from `incidents.occurred_at` by
+editing the stored table definition. They run on startup.
 
 **Test harness** (`test_support.rs`): `test_db()` is an in-memory SQLite database with migrations
 applied. It is compiled under `#[cfg(any(test, feature = "test-support"))]`; `glovebox-mcp` uses it
@@ -393,8 +395,10 @@ until the records cover 1,000 miles (`costs::MIN_MILES_FOR_COST_PER_1000`).
 `detail: "full"` (`part::list_detail_on`, `part::PartDetail`); `PartFilter` also takes
 `installed_service_id` and `order_ref` (the `same_order_parts` comparison), both applied in SQL
 (`docs/adr/0040-a-list-of-parts-answers-with-a-short-row.md`).
-Incidents are ordered and cut in memory by `DayOrTime::or_end_of_day`, because the stored text of
-a bare day sorts below every time on that day. Their filters are `inputs` structs
+Incidents are ordered and cut in memory by `dates::newest_first_key` (a date counts as the end
+of its day, month or year, and an unknown date comes last), because the stored text of a bare day
+sorts below every time on that day, a month's below its days and NULL below every date; the
+activity feed loads them the same way. Their filters are `inputs` structs
 (`ServiceFilter`, `PartFilter`, `IncidentFilter`); `ServiceFilter::work_kind` keeps a service with
 any line of that kind, and a `shop_id` that names no shop is `NotFound`. `cost_summary` takes an
 inclusive `from` and `to` (`costs::summary_in` with a `costs::CostRange`; `from` after `to` is
@@ -479,7 +483,8 @@ cancelling takes them off, and un-ticking a to-do reopens a hand-closed appointm
 to-do off a cancelled one (`appointment::settle_reopened_todo`). Naming an appointment in `record_service` installs and completes nothing; the
 result's `unfitted_needs` lists the linked parts the invoice did not install. The `record_service` reply, and a
 `correct_service` reply that changes `work_item_ids` or `resolved_incident_ids`, lists in `open_incidents` the
-unresolved incidents the service could have fixed (dated no later than it, not noticed during it,
+unresolved incidents the service could have fixed (with no date or a date whose first day is no
+later than its last day, not noticed during it,
 not brought by one of its jobs, each with the planned jobs filed from it), so the client asks
 whether the work fixed one. The key is absent when the call did not look. `need_id` is accepted
 on the inline parts of `record_service` only, and `get_checklist` takes at most one of
@@ -928,10 +933,13 @@ role per control style, and `YYYY-MM-DD` dates.
   text points at the ADR and never at one of them.
 - **Currency**: Stored as integer cents (`i32`). Tool inputs and outputs are cents. Use integer
   division for formatting, not `as f64 / 100.0`.
-- **Dates**: a calendar date is `chrono::NaiveDate` and an event time (`incidents.occurred_at`,
-  `incident_followups.occurred_at`, `mileage_log.recorded_at`) is `dates::DayOrTime`, a day or a
-  local date and time. Both are stored as SQLite TEXT (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`). Text
-  the owner types is read only by `dates::parse_date` and `dates::parse_day_or_time`, which the
+- **Dates**: a calendar date is `chrono::NaiveDate` and an event time
+  (`incident_followups.occurred_at`, `mileage_log.recorded_at`) is `dates::DayOrTime`, a day or a
+  local date and time. Both are stored as SQLite TEXT (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`).
+  `incidents.occurred_at` is an `Option<dates::EventDate>`: a `DayOrTime`, a month (`YYYY-MM`) or
+  a year (`YYYY`), and NULL when nobody knows; `log_incident` requires the date or `unknown`
+  (`docs/adr/0041-an-incidents-date-can-be-coarse-or-unknown.md`). Text the owner types is read
+  only by `dates::parse_date`, `dates::parse_day_or_time` and `dates::parse_event_date`, which the
   MCP `into_domain` conversions and the web forms call, so shared inputs and services never see a
   date as a string. A bookkeeping stamp (`created_at`,
   `updated_at`, `archived_at`, `generated_at`) is `DateTime<Utc>`, stored as RFC 3339 with whole
@@ -960,7 +968,7 @@ role per control style, and `YYYY-MM-DD` dates.
   `schedule::LinkMode` and `search::SearchScope`. A
   filter on a column never takes one of these.
   `docs/adr/0004-typed-vocabularies.md` records why.
-- **Migrations**: new migrations go after `m20261204_000002_deleted_records`; the
+- **Migrations**: new migrations go after `m20261210_000001_incident_date_unknown`; the
   `new-migration` skill has the templates. Use `Expr::cust()` for expressions inside builder queries; raw
   `execute_unprepared` only where no builder form exists (FTS5 DDL, cross-table copies). A delete
   by a correlated subquery has one: `Query::delete().cond_where(Expr::exists(subquery))`, as
