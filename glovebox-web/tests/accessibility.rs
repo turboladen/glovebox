@@ -384,6 +384,33 @@ async fn every_page_of_a_car_carries_one_strip_that_marks_at_most_one_tab() {
     assert!(checked > 26, "only {checked} pages of a car were checked");
 }
 
+// The browser title of every page under a vehicle opens with that car's
+// name, so the browser tabs of two cars read differently.
+#[tokio::test]
+async fn every_page_of_a_car_names_the_car_first_in_its_title() {
+    let pages = demo_pages().await;
+    let mut checked = 0;
+    for (path, body) in &pages {
+        let name = match vehicle_of(path) {
+            Some(1) => "Demo GTI",
+            Some(2) => "Demo Alltrack",
+            Some(other) => panic!("{path}: the demo has no vehicle {other}"),
+            None => continue,
+        };
+        let title = body
+            .split_once("<title>")
+            .and_then(|(_, rest)| rest.split_once("</title>"))
+            .unwrap_or_else(|| panic!("{path} has no title: {body}"))
+            .0;
+        assert!(
+            title.starts_with(&format!("{name}: ")) && title.ends_with(" - Glovebox"),
+            "{path} is titled {title}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 26, "only {checked} pages of a car were checked");
+}
+
 // Every link and every form on a page of one car leads to a page of that
 // car or to a page of no car. The site header is the one place that links
 // the other cars, so the check reads the page without it.

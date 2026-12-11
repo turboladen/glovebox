@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ v.title }} - Glovebox{% endblock %}
+{% block title %}{{ v.vehicle.name }}: {{ v.title }} - Glovebox{% endblock %}
 {% block content %}
 <section class="appt page" aria-labelledby="service-title">
   {% if let Some(shop) = v.shop %}<p><span class="l">Shop</span> <a href="{{ shop.href }}">{{ shop.name }}</a></p>{% endif %}

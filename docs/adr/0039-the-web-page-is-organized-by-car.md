@@ -41,9 +41,11 @@ header that names the car and links the tabs, with the current one marked `aria-
 and trim, the VIN, the plate, the last logged odometer reading with its day and the estimate for
 today, each only when the car has it. The purchase, the color, the warranty and the sale head the
 History tab. Each tab's `<h1>` and its browser title name the car and the tab
-(`GTI: Open work`), and the name in the strip is no heading. Only a tab's own page marks a
-current tab: a job, appointment, service, milestone or printed page shows the strip with none
-marked. The strip is left off paper with the site header.
+(`GTI: Open work`), and the name in the strip is no heading. Every other page of a car puts
+the car's name first in its browser title in the same form (`GTI: Brakes`, `GTI: Work sheet`),
+so the browser tabs of two cars read differently. Only a tab's own page marks a current tab: a
+job, appointment, service, milestone or printed page shows the strip with none marked. The
+strip is left off paper with the site header.
 
 **An archived car has three tabs.** Nothing is judged for a sold car, and a car with open work
 cannot be archived, so its strip links only History, Parts and Costs, and the addresses of its
@@ -86,7 +88,8 @@ is at `…/appointments/{id}/print`. Its content and print rules are those of AD
 
 **A page of one car links to no other car's records.** Outside the site header, a page under
 `/vehicles/{a}/` holds no link to a path under `/vehicles/{b}/`. A test follows every link of
-the two-car demo and fails on such a link.
+the two-car demo and fails on such a link. A shop's page belongs to no car: it lists the work of
+every car, and each car's name on it links to that car's Open work tab.
 
 ## Alternatives considered
 

@@ -1537,6 +1537,88 @@ async fn a_shop_page_shows_its_work_across_vehicles_and_what_it_cost() {
     assert!(body.contains("pill pill--plain\">Cancelled"), "{body}");
 }
 
+// A shop's page lists the work of every car, so each car's name on it links
+// to that car's Open work tab.
+#[tokio::test]
+async fn a_shop_page_links_each_cars_name_to_the_cars_page() {
+    let db = db().await;
+    let (smith, golf, _) = shop_fixture(&db).await;
+    let alltrack = glovebox_shared::services::vehicle::list(&db, false)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|v| v.name == "Alltrack")
+        .expect("the fixture's Alltrack")
+        .id;
+
+    let (_, body) = page(app(db, "test"), get(&format!("/shops/{smith}"))).await;
+
+    // The Golf has two services and one appointment at the shop, and the
+    // Alltrack one of each.
+    for (id, name, rows) in [(golf, "Golf", 3), (alltrack, "Alltrack", 2)] {
+        let cell = format!(
+            r#"<span data-l="Vehicle"><span class="vh">Vehicle </span><a href="/vehicles/{id}">{name}</a></span>"#
+        );
+        assert_eq!(body.matches(&cell).count(), rows, "{name}: {body}");
+    }
+    assert_eq!(body.matches(r#"<span data-l="Vehicle">"#).count(), 5);
+}
+
+// The browser title of a page of a car names the car first, as a tab's title
+// does, so the browser tabs of two cars read differently. A job, an
+// appointment and a service take the rest of the title from their heading,
+// and the work sheet and the printable history name themselves.
+#[tokio::test]
+async fn the_title_of_a_page_of_a_car_names_the_car_first() {
+    let db = db().await;
+    let (_, golf, service, brakes, _) = service_fixture(&db).await;
+    let planned = appointment::create(
+        &db,
+        golf,
+        NewAppointment {
+            purpose: "Winter tires".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let mut titles = Vec::new();
+    for (path, heading_id) in [
+        (service_path(golf, service), "service-title"),
+        (format!("/vehicles/{golf}/jobs/{brakes}"), "job-title"),
+        (
+            format!("/vehicles/{golf}/appointments/{planned}"),
+            "appt-title",
+        ),
+    ] {
+        let (status, body) = page(app(db.clone(), "test"), get(&path)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let heading = between(&body, &format!(r#"<h1 id="{heading_id}">"#), "</h1>")
+            .unwrap_or_else(|| panic!("{path} has no heading: {body}"));
+        let title = between(&body, "<title>", "</title>").expect("the page's title");
+        assert_eq!(title, format!("Golf: {heading} - Glovebox"), "{path}");
+        titles.push(title.to_owned());
+    }
+    assert_eq!(titles[0], "Golf: Brakes &#38; glass - Glovebox");
+    assert_eq!(titles[2], "Golf: Winter tires - Glovebox");
+    for (path, name) in [
+        (
+            format!("/vehicles/{golf}/appointments/{planned}/print"),
+            "Work sheet",
+        ),
+        (history_print_path(golf), "Service history"),
+    ] {
+        let (status, body) = page(app(db.clone(), "test"), get(&path)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(
+            between(&body, "<title>", "</title>"),
+            Some(format!("Golf: {name} - Glovebox").as_str()),
+            "{path}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_missing_shop_is_the_not_found_page() {
     let (status, _) = page(app(db().await, "test"), get("/shops/999")).await;
@@ -3997,6 +4079,7 @@ async fn a_passed_milestones_page_reads_each_item_back() {
     );
     let vehicle_link = format!(r#"<a href="/vehicles/{v}">Golf</a>"#);
     for detail in [
+        "<title>Golf: 60k service - Glovebox</title>",
         r#"<h1 id="milestone-title">60k service</h1>"#,
         vehicle_link.as_str(),
         "<span class=\"l\">Mark</span>60,000 mi",

@@ -87,6 +87,12 @@ impl Chrome {
             .and_then(|car| car.heading.as_deref())
             .unwrap_or_default()
     }
+
+    // The name of the car the page belongs to, which opens the browser title
+    // of a page that holds no name of its own. A page of no car has none.
+    fn car_name(&self) -> &str {
+        self.car.as_ref().map_or("", |car| &car.name)
+    }
 }
 
 /// Why a page was not built.
