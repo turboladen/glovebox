@@ -103,6 +103,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, t
 # Read an implementer's commit message before pushing its branch: the comment rules apply to it, and a message says what the
 # code does, never what it did before
 # After a whole stack is squash-merged, `git diff --quiet origin/main <top-branch>` proves `main` holds the tree that was reviewed
+# `gh run watch` on `main` after a stack merge can outlast the 600 s foreground limit: start it in the background
+# To check what a Desktop session wrote today, the owner runs `just backup` (the daily copy predates the day's writes);
+# read the new file with `sqlite3 "file:<backup>?mode=ro&immutable=1"`, which needs no scratch copy and writes nothing
+# To assess a Desktop reply the owner pastes, recompute each sum and day count it states before reading the records
 ```
 
 ## Environment
@@ -769,7 +773,7 @@ become opaque JSON-RPC internal errors with the detail kept in tracing.
 
 **Tests** (`glovebox-mcp/tests/`): `common/mod.rs` is the harness (an in-process client over an
 in-memory duplex stream and an in-memory database). One file per handler area (`vehicles`,
-`services`, `parts`, `incidents`, `planning`, `checklist`, `schedule`, `recalls`, `reads`, `shops`, `wear`, `undo`), plus
+`services`, `parts`, `incidents`, `planning`, `checklist`, `schedule`, `recalls`, `reads`, `shops`, `wear`, `undo`, `orders`), plus
 `stdio.rs` (the binary's stdout) and `rehearsal.rs` (a new owner's whole first session through
 tool calls only). Add coverage for a new tool to its area's file.
 
@@ -1161,6 +1165,9 @@ role per control style, and `YYYY-MM-DD` dates.
   `git worktree add --detach <scratch>/main-tree origin/main`, then
   `CARGO_TARGET_DIR=<scratch>/main-target cargo build --release -p glovebox-mcp` there, and
   `git worktree remove --force` after.
+- **A migration on a stacked branch is compared with the build of the branch below it**, not
+  `main`'s, so the diff shows only its own tables and columns. Probe each new CHECK on the
+  scratch copy with a bad row inside a transaction that is rolled back.
 - **When a read starts deriving a value from existing rows**, query a backup copy for the rows
   the new derivation counts that the stored data did not (a completed job with an incident and
   no `resolved` link), and state in the ADR how those records read after the upgrade.
@@ -1258,7 +1265,7 @@ bd close <id>         # Complete work
   commit: make the `bd` writes, then run `bd dolt push`. The Dolt database is the record, and
   `bd init` rebuilds it from `refs/dolt/data` on the GitHub remote.
 - That remote is public, so a bead names a record by its id and never carries a VIN, a claim
-  number, an order number or a file path.
+  number, an order number or a file path. A commit message and a PR body follow the same rule.
 
 ## Session Completion
 
