@@ -133,22 +133,16 @@
   .tabs a { display: inline-flex; align-items: center; min-height: 2.25rem; border-bottom: 3px solid transparent; text-decoration: none; }
   .tabs a { color: var(--chrome-dim); }
   .tabs a[aria-current="page"] { border-bottom-color: var(--on-chrome); color: var(--on-chrome); font-weight: 600; }
-  /* The Garage page: one panel per car. A count is a link to the list it
-     counts, a gray label over its number, and each count sits in the same
-     column on every card. Only the label is underlined, so the line does not
-     cross the number's box. */
-  .card > :is(.counts, .lone) { border-top: 1px solid var(--rule); }
-  .counts { display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; padding: 0.5rem var(--pad) 0.625rem; }
-  .counts li, .counts a { display: grid; justify-items: start; align-content: start; }
-  .counts a { text-decoration: none; }
-  .counts a .l { text-decoration: underline; text-underline-offset: 0.2em; }
-  .counts .n { font-size: var(--s-head); }
+  /* The Garage page: one table per kind of thing, each over every car. A
+     count is a link to the list it counts. */
+  .card > .cols { border-top: 0; }
+  .row--cars .key a { font-size: var(--s-head); }
+  .row--cars .key .l { display: block; }
+  .row--cars { align-items: start; }
+  .row--counts .note { display: block; }
   .card .summary { margin-top: 0; }
   /* A pointer target is at least 24 by 24 CSS pixels. */
   .card :is(h2, .row, .lone) a { display: inline-flex; align-items: center; min-width: 1.5rem; min-height: 1.5rem; }
-  @media (width > 76rem) {
-    .counts { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  }
   .banner .page > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 0.75rem; padding: 0.5rem var(--pad); background: var(--panel); border: 1px solid var(--rule); box-shadow: inset 4px 0 0 var(--ink); }
 
   /* Appointment summary: labeled values, like the head of a ledger page. */
@@ -349,7 +343,12 @@
   /* Open appointment rows: the appointments list of a car's Open work page. */
   .cols--home, .row--home { grid-template-columns: minmax(0, 1fr) 8rem 8rem minmax(0, 14rem) 4rem 7rem 7rem; }
   /* Card rows: a car's open appointments on the Garage page. */
-  .cols--card, .row--card { grid-template-columns: minmax(0, 1fr) 8rem 8rem minmax(0, 14rem) 7rem; }
+  .cols--card, .row--card { grid-template-columns: minmax(0, 1fr) 10rem 8rem 8rem minmax(0, 14rem) 7rem; }
+  /* Garage rows: the cars, the maintenance due and the counts by car. */
+  .cols--cars, .row--cars { grid-template-columns: minmax(0, 1.4fr) 14rem minmax(0, 1.2fr) minmax(0, 1fr); }
+  .cols--due, .row--due { grid-template-columns: minmax(0, 1fr) 10rem 9rem 14rem 14rem; }
+  .cols--counts, .row--counts { grid-template-columns: minmax(0, 1fr) repeat(5, 8rem); }
+  .cols--cars, .cols--due, .cols--counts { border-top: 0; border-bottom: 1px solid var(--rule); }
   /* Waiting rows: the four lists of what is not yet on an appointment share one set of columns. */
   .cols--wait, .row--wait { grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 13rem) minmax(0, 15rem) 8rem 7rem; }
   .cols--wait > .at-key, .row--wait > .at-key { grid-column: 1 / 3; }
@@ -391,7 +390,7 @@
     /* The header line is hidden, so the list draws the line above its first
        appointment. */
     .card > .needs { border-top: 1px solid var(--rule); }
-    .row--home, .row--card, .row--wait, .row--shops, .row--visits, .row--appts, .row--parts { grid-template-columns: 7rem minmax(0, 1fr); }
+    .row--cars, .row--due, .row--counts, .row--home, .row--card, .row--wait, .row--shops, .row--visits, .row--appts, .row--parts { grid-template-columns: 7rem minmax(0, 1fr); }
     .num { text-align: left; }
     .opt .pick { justify-self: start; }
     .row--jobs { grid-template-columns: 7rem minmax(0, 1fr); }

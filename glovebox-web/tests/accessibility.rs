@@ -69,9 +69,10 @@ async fn every_fragment_a_link_names_is_an_id_on_its_page() {
             into_tabs += usize::from(path == "/");
         }
     }
-    // Each demo car's card links seven counts, its milestone and its
-    // forecast.
-    assert_eq!(into_tabs, 18, "the Garage page's links into the tabs");
+    // The Garage page links each demo car's five counts, its milestone and
+    // its forecast, and each of the six maintenance items the two cars have
+    // due.
+    assert_eq!(into_tabs, 20, "the Garage page's links into the tabs");
     assert!(checked > into_tabs, "only {checked} fragments were checked");
 }
 

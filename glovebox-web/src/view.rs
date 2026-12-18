@@ -2068,9 +2068,19 @@ pub struct CarCard {
     pub description: Option<String>,
     /// The odometer reading the car's lists are judged at.
     pub judged_at: String,
-    /// The counts in the card's order. The wear count is left out for a car
-    /// whose wear outlook has no series.
+    /// The maintenance that is overdue or due soon, as the car's Open work
+    /// page lists it.
+    pub due: Vec<DueRow>,
+    /// Says how many due items are left out, when any are.
+    pub due_note: Option<String>,
+    /// The maintenance list of the car's Open work page.
+    pub due_href: String,
+    /// What is on no appointment, in the order of the table's columns: jobs,
+    /// recalls, incidents and to-dos.
     pub counts: Vec<CountLink>,
+    /// The wear series that are overdue or due soon. None for a car whose
+    /// wear outlook has no series.
+    pub wear: Option<CountLink>,
     pub appointments: Vec<HomeAppointmentRow>,
     /// None for a car whose Coming up page shows no milestone.
     pub milestone: Option<MilestoneView>,
@@ -2090,40 +2100,27 @@ impl CarCard {
         let w = &open.waiting;
         let open_work = |list: &str| format!("{}#{list}", crate::pages::vehicle_path(vid));
         let coming_up = |panel: &str| format!("{}#{panel}", crate::pages::coming_up_path(vid));
-        // The note of the maintenance list sits with the second of the two
-        // counts that add up to its rows.
-        let mut counts = vec![
-            CountLink::new(
-                "Maintenance overdue",
-                w.overdue_count(),
-                open_work("maintenance"),
-            ),
-            CountLink::new(
-                "Maintenance due soon",
-                w.due_soon_count(),
-                open_work("maintenance"),
-            )
-            .noted(booked_note(w.maintenance_booked)),
-            CountLink::new("Jobs not scheduled", w.jobs.len(), open_work("jobs")),
-            CountLink::new("Open recalls", w.recalls.len(), open_work("recalls"))
+        let counts = vec![
+            CountLink::new("Jobs", w.jobs.len(), open_work("jobs")),
+            CountLink::new("Recalls", w.recalls.len(), open_work("recalls"))
                 .noted(booked_note(w.recalls_booked)),
-            CountLink::new("Open incidents", w.incidents.len(), open_work("incidents"))
+            CountLink::new("Incidents", w.incidents.len(), open_work("incidents"))
                 .noted(booked_note(w.incidents_booked)),
             CountLink::new("To-dos", open.todos.len(), open_work("todos")),
         ];
-        if !coming.wear.is_empty() {
-            counts.push(CountLink::new(
-                "Wear due",
-                wear::due_count(&coming.wear),
-                coming_up("wear"),
-            ));
-        }
+        let wear = (!coming.wear.is_empty())
+            .then(|| CountLink::new("Wear due", wear::due_count(&coming.wear), coming_up("wear")));
+        let waiting = WaitingRows::from(w);
         Self {
             id: vid,
             car: VehicleLink::new(vid, &home.vehicle.name),
             description: vehicle_svc::description(&home.vehicle),
             judged_at: reminders::judged_at(w.estimated_mileage, w.mileage_is_estimate),
+            due: waiting.due,
+            due_note: waiting.due_note,
+            due_href: open_work("maintenance"),
             counts,
+            wear,
             appointments: open.appointments.iter().map(Into::into).collect(),
             milestone: coming.milestone.as_ref().map(|m| MilestoneView::of(vid, m)),
             milestone_href: coming_up("milestone"),

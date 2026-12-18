@@ -1,6 +1,6 @@
 # ADR-0039: The web page is organized by car, under a dashboard
 
-- **Status:** Accepted
+- **Status:** Accepted; ADR 0056 replaces the Garage page's card per car with four tables
 - **Date:** 2026-12-10
 
 ## Context
