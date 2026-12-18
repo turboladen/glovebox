@@ -9,7 +9,7 @@
 </section>
 {% if !cards.is_empty() %}
 <section class="section page" aria-labelledby="cars-title">
-  <h2 id="cars-title">Cars <span class="n tally">{{ cards.len() }}</span></h2>
+  <h2 id="cars-title">{% include "icons/cars.html" %}Cars <span class="n tally">{{ cards.len() }}</span></h2>
   <div class="sheet card">
     <div class="cols cols--cars" aria-hidden="true"><span>Car</span><span>Judged at</span><span>Next service</span><span class="num">Forecast</span></div>
     <ul class="needs">
@@ -26,7 +26,7 @@
 </section>
 
 <section class="section page" aria-labelledby="appointments-title">
-  <h2 id="appointments-title">Appointments</h2>
+  <h2 id="appointments-title">{% include "icons/appointments.html" %}Appointments</h2>
   <div class="sheet card">
     <div class="cols cols--card" aria-hidden="true"><span>Appointment</span><span>Car</span><span>Status</span><span>Date</span><span>Shop</span><span class="num">Needs open</span></div>
     <ul class="needs">
@@ -50,7 +50,7 @@
 </section>
 
 <section class="section page" aria-labelledby="due-title">
-  <h2 id="due-title">Maintenance due</h2>
+  <h2 id="due-title">{% include "icons/due.html" %}Maintenance due</h2>
   <div class="sheet card">
     <div class="cols cols--due" aria-hidden="true"><span>Item</span><span>Car</span><span>Status</span><span>Due at</span><span>How far</span></div>
     <ul class="needs">
@@ -76,7 +76,7 @@
 </section>
 
 <section class="section page" aria-labelledby="waiting-title">
-  <h2 id="waiting-title">Not on an appointment</h2>
+  <h2 id="waiting-title">{% include "icons/waiting.html" %}Not on an appointment</h2>
   <div class="sheet card">
     <div class="cols cols--counts" aria-hidden="true"><span>Car</span><span class="num">Jobs</span><span class="num">Recalls</span><span class="num">Incidents</span><span class="num">To-dos</span><span class="num">Wear due</span></div>
     <ul class="needs">
