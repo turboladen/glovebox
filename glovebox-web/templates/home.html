@@ -9,7 +9,7 @@
 </section>
 {% if !cards.is_empty() %}
 <section class="section page" aria-labelledby="cars-title">
-  <h2 id="cars-title">Cars <span class="n tally">{{ cards.len() }}</span></h2>
+  <h2 id="cars-title">{% include "icons/cars.html" %}Cars <span class="n tally">{{ cards.len() }}</span></h2>
   <div class="sheet card">
     <div class="cols cols--cars" aria-hidden="true"><span>Car</span><span>Judged at</span><span>Next service</span><span class="num">Forecast</span></div>
     <ul class="needs">
@@ -26,18 +26,18 @@
 </section>
 
 <section class="section page" aria-labelledby="appointments-title">
-  <h2 id="appointments-title">Appointments</h2>
+  <h2 id="appointments-title">{% include "icons/appointments.html" %}Appointments</h2>
   <div class="sheet card">
     <div class="cols cols--card" aria-hidden="true"><span>Appointment</span><span>Car</span><span>Status</span><span>Date</span><span>Shop</span><span class="num">Needs open</span></div>
     <ul class="needs">
       {% for c in cards %}
       {% if c.appointments.is_empty() %}
-      <li class="row row--card" data-car="{{ c.id }}"><span class="empty">No open appointments.</span><span data-l="Car"><span class="vh">Car </span>{{ c.car.name }}</span></li>
+      <li class="row row--card" data-car="{{ c.id }}"><span class="empty">No open appointments.</span>{% include "car_cell.html" %}</li>
       {% endif %}
       {% for a in c.appointments %}
       <li class="row row--card" data-car="{{ c.id }}">
         <span class="key"><a href="/vehicles/{{ c.id }}/appointments/{{ a.id }}">{{ a.purpose }}</a></span>
-        <span data-l="Car"><span class="vh">Car </span>{{ c.car.name }}</span>
+        {% include "car_cell.html" %}
         <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ a.status.kind }}">{{ a.status.text }}</span></span>
         <span data-l="Date"><span class="vh">Date </span>{% if a.dated %}{{ a.when }}{% else %}<span class="empty cap">{{ a.when }}</span>{% endif %}</span>
         <span data-l="Shop">{% if let Some(shop) = a.shop %}<span class="vh">Shop </span><a href="{{ shop.href }}">{{ shop.name }}</a>{% endif %}</span>
@@ -50,25 +50,25 @@
 </section>
 
 <section class="section page" aria-labelledby="due-title">
-  <h2 id="due-title">Maintenance due</h2>
+  <h2 id="due-title">{% include "icons/due.html" %}Maintenance due</h2>
   <div class="sheet card">
     <div class="cols cols--due" aria-hidden="true"><span>Item</span><span>Car</span><span>Status</span><span>Due at</span><span>How far</span></div>
     <ul class="needs">
       {% for c in cards %}
       {% if c.due.is_empty() %}
-      <li class="row row--due" data-car="{{ c.id }}"><span class="empty">No maintenance is due.</span><span data-l="Car"><span class="vh">Car </span>{{ c.car.name }}</span></li>
+      <li class="row row--due" data-car="{{ c.id }}"><span class="empty">No maintenance is due.</span>{% include "car_cell.html" %}</li>
       {% endif %}
       {% for m in c.due %}
       <li class="row row--due" data-car="{{ c.id }}">
         <span class="key"><a href="{{ c.due_href }}">{{ m.name }}</a></span>
-        <span data-l="Car"><span class="vh">Car </span>{{ c.car.name }}</span>
+        {% include "car_cell.html" %}
         <span data-l="Status"><span class="vh">Status </span><span class="pill pill--{{ m.status.kind }}">{{ m.status.text }}</span></span>
         <span data-l="Due at"><span class="vh">Due at </span>{{ m.due_at }}</span>
         <span data-l="How far"><span class="vh">How far </span>{{ m.how_far }}</span>
       </li>
       {% endfor %}
       {% if let Some(note) = c.due_note %}
-      <li class="row row--due" data-car="{{ c.id }}"><span class="l">{{ note }}</span><span data-l="Car"><span class="vh">Car </span>{{ c.car.name }}</span></li>
+      <li class="row row--due" data-car="{{ c.id }}"><span class="l">{{ note }}</span>{% include "car_cell.html" %}</li>
       {% endif %}
       {% endfor %}
     </ul>
@@ -76,7 +76,7 @@
 </section>
 
 <section class="section page" aria-labelledby="waiting-title">
-  <h2 id="waiting-title">Not on an appointment</h2>
+  <h2 id="waiting-title">{% include "icons/waiting.html" %}Not on an appointment</h2>
   <div class="sheet card">
     <div class="cols cols--counts" aria-hidden="true"><span>Car</span><span class="num">Jobs</span><span class="num">Recalls</span><span class="num">Incidents</span><span class="num">To-dos</span><span class="num">Wear due</span></div>
     <ul class="needs">
@@ -86,9 +86,6 @@
         {% for n in c.counts %}
         <span class="num" data-l="{{ n.label }}"><span class="vh">{{ n.label }} </span><a href="{{ n.href }}"><span class="n{% if n.n > 0 %} n--todo{% endif %}">{{ n.n }}</span></a>{% if let Some(note) = n.note %} <span class="l note">{{ note }}</span>{% endif %}</span>
         {% endfor %}
-        {% if let Some(n) = c.wear %}
-        <span class="num" data-l="{{ n.label }}"><span class="vh">{{ n.label }} </span><a href="{{ n.href }}"><span class="n{% if n.n > 0 %} n--todo{% endif %}">{{ n.n }}</span></a></span>
-        {% endif %}
       </li>
       {% endfor %}
     </ul>

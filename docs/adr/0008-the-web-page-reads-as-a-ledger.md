@@ -1,7 +1,7 @@
 # ADR-0008: The web page reads as a ledger
 
 - **Status:** Accepted; ADR 0054 replaces its rules for the typeface, the colors, a pill's tint and
-  the header
+  the header, and ADR 0056 replaces the Garage page's card per car with four tables
 - **Date:** 2026-11-16
 
 ## Context

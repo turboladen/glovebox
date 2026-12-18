@@ -792,7 +792,7 @@ A page is a view of the shared library, and a future page follows the same rules
 - **No script.** Every action is an HTML form post followed by a redirect back to the page, and a
   failed write renders the page again with the domain error beside the row. That page is served
   at the form's address, so every link on a page names the page's own path. The content security
-  policy allows no scripts and no external resources (the page's font files are all it
+  policy allows no scripts and no external resources (the page's font files and its icon are all it
   loads, from this server), so a script would not run.
 - **Every count and sentence about the records comes from a tested shared function** (stage,
   step sentences, open counts, option notes, warnings, errors). `src/view.rs` picks labels and
@@ -961,7 +961,9 @@ A page is a view of the shared library, and a future page follows the same rules
   job linked to its page with its status, its count of needs and its open needs. Parts holds a
   panel per stage that has a need, in the order a part moves (`view::StagePanel`: To decide, To
   order, Arriving, Ready for the shop, Fitted, from `Checklist::next_steps`, with the done group
-  split by `NeedCard::installed`), under a Check panel when the checklist has warnings. A stage's
+  split by each need's stage and its job's status, so a need of a done job whose part is not on
+  the car sits in a last panel, On finished jobs), under a Check panel when the checklist has
+  warnings. A stage's
   row is `need_row.html` with `NeedCard::staged` filled: it names the job where a job's ledger
   shows the stage (the stage cell stays in the markup for a screen reader), shows its memo only
   while open, opens with the step's sentence, and ends with a link that opens the row at the
@@ -998,14 +1000,15 @@ A page is a view of the shared library, and a future page follows the same rules
   stretches across the value column unless the narrow rule gives it `justify-self: start`.
 
 The look lives in one inline stylesheet in `templates/base.html`, with the two typefaces served by
-`src/assets.rs` (one route, `/assets/{name}`, over the `FONTS` table).
+`src/assets.rs` beside the site's icon (one route, `/assets/{name}`, over the `ASSETS` table).
 `docs/adr/0008-the-web-page-reads-as-a-ledger.md` states the layout rules: panels on a tinted
 ground, one sticky header line per job, gray labels and dark values, five pill kinds each with a
 mark (`view::PillKind`), boxed outlines on form fields only, one role per control style, and
 `YYYY-MM-DD` dates. `docs/adr/0054-the-web-page-wears-a-navy-header-and-two-typefaces.md` states
 the colors and type: a navy header over a powder blue ground, orange only on what waits on the
-owner with navy text on it, a pill as a mark and a word with no tint, Barlow for names and
-sentences, and JetBrains Mono for a need's row and a part number.
+owner with navy text on it, a pill as a mark and a word in an outlined capsule, Barlow for names
+and sentences, JetBrains Mono for a need's row and a part number, and inline SVG icons from
+`templates/icons/` that a screen reader skips.
 
 ## Conventions
 

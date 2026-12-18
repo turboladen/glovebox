@@ -152,7 +152,7 @@ pub fn router(state: AppState) -> Router {
             "/vehicles/{vid}/todos/{id}/restore",
             post(actions::post_todo_restore),
         )
-        .route("/assets/{name}", get(assets::font))
+        .route("/assets/{name}", get(assets::file))
         .fallback(pages::not_found)
         .layer(middleware::from_fn(guard::same_origin_only))
         .layer(middleware::map_response(guard::content_security_policy))

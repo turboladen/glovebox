@@ -268,7 +268,9 @@ async fn appointment_page_shows_next_steps_then_jobs() {
     let decide = group(&body, "decide");
     assert!(decide.contains(">Front pads</span>"), "{decide}");
     assert!(
-        decide.contains(r#"<span data-l="Job"><span class="vh">Job </span>Brakes</span>"#),
+        decide.contains(
+            r#"<span class="job-cell" data-l="Job"><span class="vh">Job </span>Brakes</span>"#
+        ),
         "{decide}"
     );
     assert!(decide.contains("who supplies it is not decided") || decide.contains("no part chosen"));
@@ -417,6 +419,36 @@ async fn supplier_and_approach_are_saved_and_cleared() {
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(body.contains("Not saved"), "{body}");
+    assert!(body.contains("Must be one of: self, shop"), "{body}");
+}
+
+// A dropped job's need is in no stage, so a failed write to it shows its
+// message at the top of the appointment's page.
+#[tokio::test]
+async fn a_failed_write_to_a_need_of_a_dropped_job_shows_its_error_at_the_top() {
+    let w = World::new().await;
+    test_support::set_job_status(
+        &w.db,
+        w.vehicle,
+        w.job,
+        glovebox_shared::entities::work_item::JobStatus::Dropped,
+    )
+    .await;
+    let back = w.page_path();
+
+    let (status, _, body) = w
+        .post(
+            &w.need_path("supplier"),
+            &[("supplied_by", "robot"), ("approach", ""), ("back", &back)],
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        !body.contains(&format!(r#"id="need-{}""#, w.need)),
+        "{body}"
+    );
+    assert!(body.contains("<b>Not saved.</b>"), "{body}");
     assert!(body.contains("Must be one of: self, shop"), "{body}");
 }
 
@@ -1019,6 +1051,12 @@ async fn an_open_need_of_a_done_job_says_the_job_is_done_in_its_row() {
         "{row}"
     );
     assert!(!row.contains(r#"class="span empty""#), "{row}");
+    // Its part does not wait for the shop, so the page lists it under the
+    // finished jobs.
+    let marker = format!(r#"id="need-{}""#, w.need);
+    assert!(group(&body, "finished").contains(&marker), "{body}");
+    assert_eq!(group(&body, "ready"), "", "{body}");
+    assert_eq!(group(&body, "fitted"), "", "{body}");
 }
 
 #[tokio::test]
@@ -2791,6 +2829,40 @@ async fn a_to_order_row_links_to_its_order_form_and_opens_it() {
         order.contains(r#"<details class="drawer" open>"#),
         "{order}"
     );
+}
+
+// A need with a part chosen and no supplier ends its row with a link to the
+// supplier form, and the row it opens shows that form without a second click.
+#[tokio::test]
+async fn a_row_that_lacks_a_supplier_links_to_the_supplier_form_and_opens_it() {
+    let w = World::new().await;
+    w.choose_good().await;
+    need::update(
+        &w.db,
+        w.vehicle,
+        w.need,
+        glovebox_shared::inputs::need::UpdateNeed {
+            supplied_by: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let back = w.page_path();
+    let drawer = format!(r#"id="need-{}-supplier" open>"#, w.need);
+
+    let (_, body) = w.get(&back).await;
+    let decide = group(&body, "decide");
+    let link = format!(
+        r#"<a class="btn go" href="{back}?open=need-{id}#need-{id}-supplier">Set the supplier</a>"#,
+        id = w.need
+    );
+    assert!(decide.contains(&link), "{decide}");
+    assert!(!decide.contains(&drawer), "{decide}");
+
+    let (_, opened) = w.get(&format!("{back}?open=need-{}", w.need)).await;
+    let decide = group(&opened, "decide");
+    assert!(decide.contains(&drawer), "{decide}");
 }
 
 #[tokio::test]

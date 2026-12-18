@@ -32,10 +32,19 @@ header and the car's line stay together.
 the environment's name are orange. Text on orange is the navy ink, which stands 5:1 against it;
 white on the same orange stands near 3:1 and is not used. No other state is orange.
 
-**A pill is a mark and a word, with no tint.** The five kinds of `PillKind` keep the marks ADR 0008
+**A pill is a mark and a word in an outlined capsule.** The capsule is the one rounded shape on
+the page, so it says that the word is one of a known set of values. Its fill is the same pale
+blue for every kind, and it carries no state. The five kinds of `PillKind` keep the marks ADR 0008
 gave them (a circle, a box, a chevron, a check and a cross), so no two states differ by color
-alone, which the owner's color vision needs. The to-do box is filled with orange and a problem's
-word is red and semibold. A fact that needs nothing is plain text beside a gray circle.
+alone, which the owner's color vision needs. A to-do pill has an orange outline and an orange
+box, and a problem's pill has a red outline and a red, semibold word.
+
+**The site has an icon, and a section's heading may carry one.** The icon is a glovebox door: a
+rounded rectangle with a latch. It sits before the wordmark in orange and is the browser tab's
+icon, served from `/assets/favicon.svg`, for which the content security policy allows
+`img-src 'self'`. The headings of the Garage page's tables and of an appointment's three sections
+each open with a small line drawing in the label gray. Every icon is inline SVG hidden from a
+screen reader, because the word beside it names the thing.
 
 **Two typefaces, each for one shape of content.** Barlow, in regular and semibold, sets names,
 labels, headings and sentences. JetBrains Mono, in the same two weights, sets a need's row in a
@@ -56,6 +65,8 @@ orange on the dark one, and orange on the navy header in both.
   the colors tired the eye.
 - **The mono for every page.** Mocked. It suits an itemized ledger and made the Garage page, which
   is names and sentences, harder to read.
+- **A pill with no outline.** Built first. The owner asked for a shape that marks a value as one
+  of a finite set.
 - **White text on orange.** It is the mockups' look, and its contrast is too low for a count the
   owner must not miss.
 - **A racing-green or a dark timing-screen palette.** Both were mocked beside the Gulf colors, and
@@ -64,8 +75,10 @@ orange on the dark one, and orange on the navy header in both.
 ## Consequences
 
 - IBM Plex Sans and its license leave the binary, and four font files and two licenses join it.
-  One route, `/assets/{name}`, serves every bundled font.
-- A pill no longer carries state in a background, so a row of pills is quieter, and the orange
-  count is the one loud thing in a panel.
+  One route, `/assets/{name}`, serves every bundled file.
+- A pill no longer carries state in its fill, so a row of pills is quieter, and the orange count
+  is the one loud thing in a panel.
+- The policy gains `img-src 'self'`, which lets a page load an image this server serves and no
+  other.
 - The tokens `--ok-bg`, `--wait-bg`, `--bad-bg` and `--plain-bg` are gone, and `--chrome`,
   `--on-chrome`, `--chrome-dim` and `--chrome-rule` color the header.

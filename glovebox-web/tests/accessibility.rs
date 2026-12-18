@@ -220,9 +220,9 @@ async fn a_need_row_is_named_by_its_name_and_stage() {
 #[tokio::test]
 async fn a_need_rows_name_holds_its_name_and_its_stage() {
     let pages = demo_pages().await;
-    let body = pages
-        .values()
-        .find(|body| body.contains(">Rear rotors "))
+    let (_, body) = pages
+        .iter()
+        .find(|(path, body)| path.contains("/jobs/") && body.contains(">Rear rotors "))
         .expect("the page of the brakes job");
     let named = body
         .split("-name\">Rear rotors ")

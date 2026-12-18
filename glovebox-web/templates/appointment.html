@@ -15,7 +15,7 @@
 </section>
 
 <section class="section page" aria-labelledby="jobs-title">
-  <h2 id="jobs-title">Jobs <span class="n tally">{{ jobs.len() }}</span></h2>
+  <h2 id="jobs-title">{% include "icons/jobs.html" %}Jobs <span class="n tally">{{ jobs.len() }}</span></h2>
   {% if jobs.is_empty() %}<p class="empty">No jobs on this appointment yet.</p>{% else %}
   <div class="sheet">
     <div class="cols cols--jobs" aria-hidden="true"><span>Job</span><span>Status</span><span class="num">Parts</span><span class="num">Needs open</span></div>
@@ -34,7 +34,7 @@
 </section>
 
 <section class="section page" aria-labelledby="parts-title">
-  <h2 id="parts-title">Parts <span class="n tally">{{ steps.need_count() }}</span></h2>
+  <h2 id="parts-title">{% include "icons/parts.html" %}Parts <span class="n tally">{{ steps.need_count() }}</span></h2>
   {% if steps.stages.is_empty() %}<p class="empty">No parts on this appointment yet.</p>{% endif %}
 
   {% if !steps.check.is_empty() %}
@@ -64,7 +64,7 @@
 </section>
 
 <section class="section page" aria-labelledby="g-todos">
-  <h2 id="g-todos">To-dos <span class="n tally">{{ steps.todos.len() }}</span></h2>
+  <h2 id="g-todos">{% include "icons/todos.html" %}To-dos <span class="n tally">{{ steps.todos.len() }}</span></h2>
   <section class="sheet" aria-label="Open to-dos">
     <ol>
       {% for t in steps.todos %}{% include "todo_row.html" %}{% endfor %}

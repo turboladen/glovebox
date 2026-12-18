@@ -12,10 +12,11 @@ use axum::{
 };
 
 // `style-src` allows inline styles because the one stylesheet lives in
-// `base.html`, and `font-src` allows the typeface this server serves. The
-// page has no script, and nothing from another origin loads.
-const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action \
-                      'self'; base-uri 'none'; frame-ancestors 'none'";
+// `base.html`, `font-src` allows the typefaces this server serves and
+// `img-src` allows its icon, which a browser shows in the tab. The page has
+// no script, and nothing from another origin loads.
+const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src \
+                      'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 /// Sets the `Content-Security-Policy` header on a response, replacing any
 /// header of that name, so a browser runs no script and loads nothing the

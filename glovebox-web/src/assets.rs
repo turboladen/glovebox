@@ -1,5 +1,5 @@
-//! The two typefaces the pages are set in, compiled into the binary so the server
-//! needs no files beside it.
+//! The files the pages load: the two typefaces they are set in and the site's
+//! icon, compiled into the binary so the server needs no files beside it.
 
 use axum::{
     extract::Path,
@@ -10,39 +10,52 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-// One bundled font file: the name its address ends with, its bytes, and a
-// validator that is a hash of the bytes, worked out when the binary is built,
-// so it changes exactly when the file does.
-struct Font {
+// One bundled file: the name its address ends with, its media type, its
+// bytes, and a validator that is a hash of the bytes, worked out when the
+// binary is built, so it changes exactly when the file does.
+struct Asset {
     name: &'static str,
+    media_type: &'static str,
     bytes: &'static [u8],
     hash: u64,
 }
 
-const fn bundled(name: &'static str, bytes: &'static [u8]) -> Font {
-    Font {
+const fn bundled(name: &'static str, media_type: &'static str, bytes: &'static [u8]) -> Asset {
+    Asset {
         name,
+        media_type,
         bytes,
         hash: fnv(bytes),
     }
 }
 
-const FONTS: [Font; 4] = [
+const WOFF2: &str = "font/woff2";
+
+const ASSETS: [Asset; 5] = [
     bundled(
         "barlow-400.woff2",
+        WOFF2,
         include_bytes!("../assets/Barlow-Regular.woff2"),
     ),
     bundled(
         "barlow-600.woff2",
+        WOFF2,
         include_bytes!("../assets/Barlow-SemiBold.woff2"),
     ),
     bundled(
         "jetbrains-mono-400.woff2",
+        WOFF2,
         include_bytes!("../assets/JetBrainsMono-Regular.woff2"),
     ),
     bundled(
         "jetbrains-mono-600.woff2",
+        WOFF2,
         include_bytes!("../assets/JetBrainsMono-SemiBold.woff2"),
+    ),
+    bundled(
+        "favicon.svg",
+        "image/svg+xml",
+        include_bytes!("../assets/favicon.svg"),
     ),
 ];
 
@@ -58,13 +71,13 @@ const fn fnv(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Serves the bundled font file named `name`, or `304 Not Modified` when the
+/// Serves the bundled file named `name`, or `304 Not Modified` when the
 /// request names its current `ETag`. A name no bundled file has is `404`.
-pub async fn font(Path(name): Path<String>, request: HeaderMap) -> Response {
-    let Some(font) = FONTS.iter().find(|f| f.name == name) else {
+pub async fn file(Path(name): Path<String>, request: HeaderMap) -> Response {
+    let Some(asset) = ASSETS.iter().find(|a| a.name == name) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let etag = format!("\"{:016x}\"", font.hash);
+    let etag = format!("\"{:016x}\"", asset.hash);
     // `If-None-Match` compares weakly, so a tag a cache marked `W/` matches.
     let unchanged = request
         .get(IF_NONE_MATCH)
@@ -75,13 +88,13 @@ pub async fn font(Path(name): Path<String>, request: HeaderMap) -> Response {
                 .any(|t| t == "*" || t.strip_prefix("W/").unwrap_or(t) == etag)
         });
     let headers = [
-        (CONTENT_TYPE, "font/woff2"),
+        (CONTENT_TYPE, asset.media_type),
         (CACHE_CONTROL, "public, max-age=604800"),
         (ETAG, etag.as_str()),
     ];
     if unchanged {
         (StatusCode::NOT_MODIFIED, headers).into_response()
     } else {
-        (headers, font.bytes).into_response()
+        (headers, asset.bytes).into_response()
     }
 }

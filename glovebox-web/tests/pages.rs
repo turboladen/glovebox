@@ -31,8 +31,8 @@ fn priced_line(description: &str, work_kind: WorkKind, cost: i32) -> NewLineItem
     }
 }
 
-const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action \
-                   'self'; base-uri 'none'; frame-ancestors 'none'";
+const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src \
+                   'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 #[tokio::test]
 #[expect(
@@ -712,6 +712,33 @@ async fn font_files_are_served_as_woff2() {
             "{path}"
         );
         assert!(body.starts_with(b"wOF2"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_sites_icon_is_served_as_svg_and_every_page_names_it() {
+    let (res, body) = send_bytes(app(db().await, "live"), get("/assets/favicon.svg")).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "image/svg+xml");
+    assert!(body.starts_with(b"<svg "), "{body:?}");
+    let (res, _) = send_bytes(app(db().await, "live"), get("/assets/nothing.svg")).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let (_, home) = page(app(db().await, "live"), get("/")).await;
+    assert!(
+        home.contains(r#"<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">"#),
+        "{home}"
+    );
+}
+
+// A request that names a font's tag gets 304 and no body, and a tag a cache
+// marked weak still matches.
+#[tokio::test]
+async fn a_font_request_that_names_its_tag_gets_304() {
+    for path in [
+        "/assets/barlow-400.woff2",
+        "/assets/jetbrains-mono-600.woff2",
+    ] {
+        let (res, _) = send_bytes(app(db().await, "live"), get(path)).await;
 
         // A request that names the font's tag gets 304 and no body.
         let etag = res.headers()["etag"].to_str().unwrap().to_owned();
