@@ -697,7 +697,12 @@ async fn cross_site_fetch_metadata_post_is_403() {
 
 #[tokio::test]
 async fn font_files_are_served_as_woff2() {
-    for path in ["/assets/plex-sans-400.woff2", "/assets/plex-sans-600.woff2"] {
+    for path in [
+        "/assets/barlow-400.woff2",
+        "/assets/barlow-600.woff2",
+        "/assets/jetbrains-mono-400.woff2",
+        "/assets/jetbrains-mono-600.woff2",
+    ] {
         let (res, body) = send_bytes(app(db().await, "live"), get(path)).await;
         assert_eq!(res.status(), StatusCode::OK, "{path}");
         assert_eq!(res.headers()["content-type"], "font/woff2", "{path}");
@@ -731,14 +736,15 @@ async fn font_files_are_served_as_woff2() {
 #[tokio::test]
 async fn every_page_loads_the_bundled_typeface_and_labels_the_database() {
     let (_, body) = page(app(db().await, "live"), get("/")).await;
-    assert!(
-        body.contains(r#"url("/assets/plex-sans-400.woff2")"#),
-        "{body}"
-    );
-    assert!(
-        body.contains(r#"url("/assets/plex-sans-600.woff2")"#),
-        "{body}"
-    );
+    for file in [
+        "barlow-400",
+        "barlow-600",
+        "jetbrains-mono-400",
+        "jetbrains-mono-600",
+    ] {
+        let rule = format!(r#"url("/assets/{file}.woff2")"#);
+        assert!(body.contains(&rule), "missing {rule}");
+    }
     assert!(
         body.contains(r#"<span class="l">Database </span><span class="pill pill--env""#),
         "{body}"
