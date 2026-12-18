@@ -268,7 +268,9 @@ async fn appointment_page_shows_next_steps_then_jobs() {
     let decide = group(&body, "decide");
     assert!(decide.contains(">Front pads</span>"), "{decide}");
     assert!(
-        decide.contains(r#"<span data-l="Job"><span class="vh">Job </span>Brakes</span>"#),
+        decide.contains(
+            r#"<span class="job-cell" data-l="Job"><span class="vh">Job </span>Brakes</span>"#
+        ),
         "{decide}"
     );
     assert!(decide.contains("who supplies it is not decided") || decide.contains("no part chosen"));
@@ -1019,6 +1021,12 @@ async fn an_open_need_of_a_done_job_says_the_job_is_done_in_its_row() {
         "{row}"
     );
     assert!(!row.contains(r#"class="span empty""#), "{row}");
+    // Its part does not wait for the shop, so the page lists it under the
+    // finished jobs.
+    let marker = format!(r#"id="need-{}""#, w.need);
+    assert!(group(&body, "finished").contains(&marker), "{body}");
+    assert_eq!(group(&body, "ready"), "", "{body}");
+    assert_eq!(group(&body, "fitted"), "", "{body}");
 }
 
 #[tokio::test]

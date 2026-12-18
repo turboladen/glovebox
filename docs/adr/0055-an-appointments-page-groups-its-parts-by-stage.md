@@ -27,9 +27,11 @@ needs it has and how many are open. The job's own page keeps the ledger of its n
 **Parts is one panel per stage, in the order a part moves.** The stages are To decide, To order,
 Arriving, Ready for the shop and Fitted, each under a navy strip with its count, and a stage with
 no need is left out. The count of a stage that waits on the owner is orange. The stages come from
-the checklist's next steps, which a tested shared function builds; the page splits the done group
-into the needs whose part is on the car and the rest. The checklist's warnings keep their Check
-panel, above the stages.
+the checklist's next steps, which a tested shared function builds. The page splits the done group
+by each need's stage and its job's status: a part on the car is Fitted, a need of a planned job is
+Ready for the shop, and a need of a finished job whose part is not on the car (the shop supplied
+it, or it was never fitted) sits in a last panel, On finished jobs. The checklist's warnings keep
+their Check panel, above the stages.
 
 **A need appears once, as one line.** Its row names its job in the column where a job's ledger
 shows the stage, because the panel's heading already states the stage. The stage stays in the

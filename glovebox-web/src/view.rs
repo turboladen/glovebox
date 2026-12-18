@@ -2,7 +2,7 @@
 //! services return. A template only prints these; every decision about what
 //! to show is made here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod retrospect;
 
@@ -245,11 +245,9 @@ pub struct NeedCard {
     pub undecided: bool,
     pub stage_kind: &'static str,
     pub stage_text: &'static str,
-    /// True when the need's part is on the car.
-    pub installed: bool,
-    /// What the row adds on a page that groups needs by stage. A job's own
-    /// ledger leaves every field of it empty.
-    pub staged: Staged,
+    /// What the row adds on a page that groups needs by stage. None on a
+    /// job's own ledger.
+    pub staged: Option<Staged>,
     /// What a row with no chosen option and no linked part shows in place of
     /// the part: the sentence the need's row under Next steps shows, then the
     /// options note when the need has options.
@@ -304,6 +302,13 @@ impl NeedCard {
 
     pub fn approach_text(&self) -> &str {
         self.approach_kind.as_deref().unwrap_or(NOT_DECIDED)
+    }
+
+    /// True when the order form shows open: its write failed, or the row was
+    /// opened from a stage's link, which on a need to order is the order link.
+    pub fn order_open(&self) -> bool {
+        self.error_in("order").is_some()
+            || (self.open && self.staged.as_ref().is_some_and(|s| s.go().is_some()))
     }
 
     /// The message of a failure of `form`, when that is the form that failed.
@@ -398,20 +403,40 @@ impl TodoForm {
 }
 
 /// What a need's row adds on a page that groups needs by stage.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Staged {
     /// The job's title, which the row prints where a job's own ledger
     /// prints the stage.
-    pub job_title: Option<String>,
-    /// The row's next action: a link that opens the row at the form the
-    /// action needs.
-    pub go: Option<Go>,
+    pub job_title: String,
     /// The sentence that says where the need stands. The opened row prints
     /// it.
-    pub step: Option<String>,
+    pub step: String,
+    pub next: Next,
+}
+
+impl Staged {
+    /// The link at the end of the row, when the need's next action is a form
+    /// on the page.
+    pub fn go(&self) -> Option<&Go> {
+        match &self.next {
+            Next::Go(go) => Some(go),
+            Next::AskForOptions | Next::Nothing => None,
+        }
+    }
+
     /// True for a need to decide that has no researched option, whose row
     /// says how to get one.
-    pub lacks_options: bool,
+    pub fn asks_for_options(&self) -> bool {
+        matches!(self.next, Next::AskForOptions)
+    }
+}
+
+/// What the owner does next about a need, as its row in a stage ends.
+#[derive(Clone)]
+pub enum Next {
+    Go(Go),
+    AskForOptions,
+    Nothing,
 }
 
 /// The link at the end of a need's row that opens the row at a form.
@@ -665,6 +690,21 @@ pub struct WaitingRows {
     pub incidents_note: Option<String>,
 }
 
+// The maintenance that is overdue or due soon, as a row each.
+fn due_rows(w: &Waiting) -> Vec<DueRow> {
+    w.maintenance
+        .iter()
+        .map(|m| DueRow {
+            name: m.name.clone(),
+            status: Tag::of(m.status),
+            due_at: reminders::due_at(m.due_at_miles, m.due_at_date),
+            how_far: m.how_far.clone(),
+            last_done: m.last_done.map(date_label),
+            job_id: m.job_id,
+        })
+        .collect()
+}
+
 impl From<&Waiting> for WaitingRows {
     fn from(w: &Waiting) -> Self {
         Self {
@@ -672,18 +712,7 @@ impl From<&Waiting> for WaitingRows {
             due_note: booked_note(w.maintenance_booked),
             recalls_note: booked_note(w.recalls_booked),
             incidents_note: booked_note(w.incidents_booked),
-            due: w
-                .maintenance
-                .iter()
-                .map(|m| DueRow {
-                    name: m.name.clone(),
-                    status: Tag::of(m.status),
-                    due_at: reminders::due_at(m.due_at_miles, m.due_at_date),
-                    how_far: m.how_far.clone(),
-                    last_done: m.last_done.map(date_label),
-                    job_id: m.job_id,
-                })
-                .collect(),
+            due: due_rows(w),
             jobs: w
                 .jobs
                 .iter()
@@ -926,8 +955,7 @@ pub fn need_card(view: &NeedView, job_status: JobStatus, ctx: &CardContext<'_>) 
         undecided,
         stage_kind,
         stage_text: stage_text(stage),
-        installed: stage == Stage::Installed,
-        staged: Staged::default(),
+        staged: None,
         open: failure.is_some() || ctx.open == Some(need.id),
         none_checked: !options.iter().any(|o| o.checked),
         // A shop-supplied need holds a reason with no chosen option, so it
@@ -1036,6 +1064,47 @@ pub fn job_card(job: &JobView, ctx: &CardContext<'_>) -> JobCard {
     }
 }
 
+// The link that opens `need`'s row at the form named by the fragment suffix
+// `form`. It names the page's own path, because a failed write shows the
+// page at the form's address, where a bare `?open=` would lead.
+fn go_to(need: &NeedCard, back: &str, form: &str, label: &'static str) -> Next {
+    Next::Go(Go {
+        href: format!("{back}?open=need-{id}#need-{id}{form}", id = need.id),
+        label,
+    })
+}
+
+fn next_to_decide(need: &NeedCard, back: &str) -> Next {
+    if need.chosen.is_some() {
+        go_to(need, back, "-supplier", "Set the supplier")
+    } else if need.options.is_empty() {
+        Next::AskForOptions
+    } else {
+        go_to(need, back, "-decide", "Choose a part")
+    }
+}
+
+// The cards of `rows` as a stage prints them, each with its job, its step
+// sentence and the action `next` gives it.
+fn staged_cards<'a>(
+    rows: impl IntoIterator<Item = &'a StepRow>,
+    cards: &HashMap<i32, &NeedCard>,
+    back: &str,
+    next: fn(&NeedCard, &str) -> Next,
+) -> Vec<NeedCard> {
+    rows.into_iter()
+        .filter_map(|row| {
+            let mut need = (*cards.get(&row.need_id)?).clone();
+            need.staged = Some(Staged {
+                job_title: row.job_title.clone(),
+                step: row.detail.clone(),
+                next: next(&need, back),
+            });
+            Some(need)
+        })
+        .collect()
+}
+
 /// Splits a checklist into the groups the appointment page prints.
 pub fn steps(list: &Checklist, jobs: &[JobCard], ctx: &CardContext<'_>) -> Steps {
     let cards: HashMap<i32, &NeedCard> = jobs
@@ -1043,41 +1112,25 @@ pub fn steps(list: &Checklist, jobs: &[JobCard], ctx: &CardContext<'_>) -> Steps
         .flat_map(|j| &j.needs)
         .map(|n| (n.id, n))
         .collect();
-    // The link names the page's own path, because a failed write shows the
-    // page at the form's address, where a bare `?open=` would lead.
     let back = ctx.back;
-    let card = |row: &StepRow, go: &dyn Fn(&NeedCard) -> Option<Go>| -> Option<NeedCard> {
-        let mut need = (*cards.get(&row.need_id)?).clone();
-        need.staged = Staged {
-            job_title: Some(row.job_title.clone()),
-            step: Some(row.detail.clone()),
-            go: go(&need),
-            lacks_options: false,
-        };
-        Some(need)
+    let steps = &list.next_steps;
+    // The checklist's done group holds three things the page tells apart: a
+    // part on the car, a need of a finished job whose part is not on the car
+    // (the shop supplied it, or it was never fitted), and a part that waits
+    // for the shop.
+    let finished_jobs: HashSet<i32> = list
+        .jobs
+        .iter()
+        .filter(|j| j.job.status == JobStatus::Done)
+        .map(|j| j.job.id)
+        .collect();
+    let done = |keep: fn(&StepRow, bool) -> bool| {
+        let rows = steps
+            .done
+            .iter()
+            .filter(|r| keep(r, finished_jobs.contains(&r.job_id)));
+        staged_cards(rows, &cards, back, |_, _| Next::Nothing)
     };
-    let to = |need: &NeedCard, form: &str, label: &'static str| Go {
-        href: format!("{back}?open=need-{id}#need-{id}{form}", id = need.id),
-        label,
-    };
-    let decide = |need: &NeedCard| {
-        if need.chosen.is_some() {
-            Some(to(need, "-supplier", "Set the supplier"))
-        } else if need.options.is_empty() {
-            None
-        } else {
-            Some(to(need, "-decide", "Choose a part"))
-        }
-    };
-    let order = |need: &NeedCard| Some(to(need, "", "Mark ordered"));
-    let receive = |need: &NeedCard| Some(to(need, "", "Mark received"));
-    let none = |_: &NeedCard| None;
-    let group = |rows: &[StepRow], go: &dyn Fn(&NeedCard) -> Option<Go>| {
-        rows.iter().filter_map(|r| card(r, go)).collect::<Vec<_>>()
-    };
-    let (fitted, ready): (Vec<_>, Vec<_>) = group(&list.next_steps.done, &none)
-        .into_iter()
-        .partition(|n| n.installed);
     let stage = |id, title, waits_on_owner, needs: Vec<NeedCard>| StagePanel {
         id,
         title,
@@ -1089,28 +1142,42 @@ pub fn steps(list: &Checklist, jobs: &[JobCard], ctx: &CardContext<'_>) -> Steps
             "g-decide",
             "To decide",
             true,
-            group(&list.next_steps.decide, &decide)
-                .into_iter()
-                .map(|mut need| {
-                    need.staged.lacks_options = need.staged.go.is_none();
-                    need
-                })
-                .collect(),
+            staged_cards(&steps.decide, &cards, back, next_to_decide),
         ),
         stage(
             "g-order",
             "To order",
             true,
-            group(&list.next_steps.order, &order),
+            staged_cards(&steps.order, &cards, back, |n, b| {
+                go_to(n, b, "", "Mark ordered")
+            }),
         ),
         stage(
             "g-arriving",
             "Arriving",
             false,
-            group(&list.next_steps.arriving, &receive),
+            staged_cards(&steps.arriving, &cards, back, |n, b| {
+                go_to(n, b, "", "Mark received")
+            }),
         ),
-        stage("g-ready", "Ready for the shop", false, ready),
-        stage("g-fitted", "Fitted", false, fitted),
+        stage(
+            "g-ready",
+            "Ready for the shop",
+            false,
+            done(|r, finished| !finished && r.stage != Stage::Installed),
+        ),
+        stage(
+            "g-fitted",
+            "Fitted",
+            false,
+            done(|r, _| r.stage == Stage::Installed),
+        ),
+        stage(
+            "g-finished",
+            "On finished jobs",
+            false,
+            done(|r, finished| finished && r.stage != Stage::Installed),
+        ),
     ]
     .into_iter()
     .filter(|s| !s.needs.is_empty())
@@ -2076,11 +2143,9 @@ pub struct CarCard {
     /// The maintenance list of the car's Open work page.
     pub due_href: String,
     /// What is on no appointment, in the order of the table's columns: jobs,
-    /// recalls, incidents and to-dos.
+    /// recalls, incidents, to-dos and the wear series that are overdue or
+    /// due soon, which a car whose wear outlook has no series leaves out.
     pub counts: Vec<CountLink>,
-    /// The wear series that are overdue or due soon. None for a car whose
-    /// wear outlook has no series.
-    pub wear: Option<CountLink>,
     pub appointments: Vec<HomeAppointmentRow>,
     /// None for a car whose Coming up page shows no milestone.
     pub milestone: Option<MilestoneView>,
@@ -2100,7 +2165,7 @@ impl CarCard {
         let w = &open.waiting;
         let open_work = |list: &str| format!("{}#{list}", crate::pages::vehicle_path(vid));
         let coming_up = |panel: &str| format!("{}#{panel}", crate::pages::coming_up_path(vid));
-        let counts = vec![
+        let mut counts = vec![
             CountLink::new("Jobs", w.jobs.len(), open_work("jobs")),
             CountLink::new("Recalls", w.recalls.len(), open_work("recalls"))
                 .noted(booked_note(w.recalls_booked)),
@@ -2108,19 +2173,22 @@ impl CarCard {
                 .noted(booked_note(w.incidents_booked)),
             CountLink::new("To-dos", open.todos.len(), open_work("todos")),
         ];
-        let wear = (!coming.wear.is_empty())
-            .then(|| CountLink::new("Wear due", wear::due_count(&coming.wear), coming_up("wear")));
-        let waiting = WaitingRows::from(w);
+        if !coming.wear.is_empty() {
+            counts.push(CountLink::new(
+                "Wear due",
+                wear::due_count(&coming.wear),
+                coming_up("wear"),
+            ));
+        }
         Self {
             id: vid,
             car: VehicleLink::new(vid, &home.vehicle.name),
             description: vehicle_svc::description(&home.vehicle),
             judged_at: reminders::judged_at(w.estimated_mileage, w.mileage_is_estimate),
-            due: waiting.due,
-            due_note: waiting.due_note,
+            due: due_rows(w),
+            due_note: booked_note(w.maintenance_booked),
             due_href: open_work("maintenance"),
             counts,
-            wear,
             appointments: open.appointments.iter().map(Into::into).collect(),
             milestone: coming.milestone.as_ref().map(|m| MilestoneView::of(vid, m)),
             milestone_href: coming_up("milestone"),

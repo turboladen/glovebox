@@ -961,7 +961,9 @@ A page is a view of the shared library, and a future page follows the same rules
   job linked to its page with its status, its count of needs and its open needs. Parts holds a
   panel per stage that has a need, in the order a part moves (`view::StagePanel`: To decide, To
   order, Arriving, Ready for the shop, Fitted, from `Checklist::next_steps`, with the done group
-  split by `NeedCard::installed`), under a Check panel when the checklist has warnings. A stage's
+  split by each need's stage and its job's status, so a need of a done job whose part is not on
+  the car sits in a last panel, On finished jobs), under a Check panel when the checklist has
+  warnings. A stage's
   row is `need_row.html` with `NeedCard::staged` filled: it names the job where a job's ledger
   shows the stage (the stage cell stays in the markup for a screen reader), shows its memo only
   while open, opens with the step's sentence, and ends with a link that opens the row at the

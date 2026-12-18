@@ -145,7 +145,6 @@
   .row--cars .key .l { display: block; }
   .row--cars { align-items: start; }
   .row--counts .note { display: block; }
-  .card .summary { margin-top: 0; }
   /* A pointer target is at least 24 by 24 CSS pixels. */
   .card :is(h2, .row, .lone) a { display: inline-flex; align-items: center; min-width: 1.5rem; min-height: 1.5rem; }
   .banner .page > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 0.75rem; padding: 0.5rem var(--pad); background: var(--panel); border: 1px solid var(--rule); box-shadow: inset 4px 0 0 var(--ink); }
@@ -182,7 +181,7 @@
   .pill--env::before { content: none; }
   .empty { color: var(--label); }
   /* Read by a screen reader and not shown. */
-  .vh, .stage .row > [id$="-stage"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
   /* A sheet: one group of steps, or one job. */
   .sheet { background: var(--panel); border: 1px solid var(--rule); margin-bottom: 0.75rem; }
@@ -209,9 +208,8 @@
   .step { display: grid; grid-template-columns: 11rem 10rem minmax(0, 1fr) 10.5rem; column-gap: var(--gap); row-gap: 0.5rem; align-items: baseline; padding: 0.5rem var(--pad); border-top: 1px solid var(--rule); }
   .step .key, .row .key { font-weight: 600; }
   .step > .act { justify-self: end; display: flex; gap: 0.5rem 1rem; align-items: baseline; }
-  .step > .drawer--end:not([open]) { justify-self: end; }
   .step--todo { grid-template-columns: 1.5rem minmax(0, 1fr) auto; align-items: center; }
-  .step > .drawer[open], .step > .more { grid-column: 3 / -1; }
+  .step > .drawer[open] { grid-column: 3 / -1; }
   /* The to-do form opens in the title column. Naming both classes outranks
      the rule above at every width, wherever the two rules sit. */
   .step--todo > .drawer, .step.step--todo > .drawer[open] { grid-column: 2 / -1; }
@@ -253,17 +251,18 @@
   .stage .sheet-head h3 { font-size: var(--s-data); }
   .stage .sheet-head .n { font-size: var(--s-mono); }
   .stage .sheet-head .n:not(.n--todo) { color: var(--chrome-dim); font-weight: 400; }
-  .stage { --cols: 10rem 11rem 7rem 8.5rem minmax(0, 1fr) 5.5rem 5rem 8.5rem 1.25rem; }
+  /* The last two columns hold a row's action link and its toggle. The link
+     sits outside the row, so it is placed by the same two widths. */
+  .stage { --go-w: 8.5rem; --toggle-w: 1.25rem; --cols: 10rem 11rem 7rem 8.5rem minmax(0, 1fr) 5.5rem 5rem var(--go-w) var(--toggle-w); }
   /* A stage holds a few rows, so its head scrolls with them. */
   .stage > .sheet-top { position: static; }
   .stage .needs > li { position: relative; }
   .stage .row .span { grid-column: 3 / 8; }
-  .stage .row > [id$="-stage"] + span { font-family: var(--face); font-size: var(--s-data); }
+  .stage .job-cell { font-family: var(--face); font-size: var(--s-data); }
   .stage .need:not([open]) .memo { display: none; }
-  .go { position: absolute; top: 0.3rem; right: calc(var(--pad) + 1.25rem + var(--gap)); }
+  .go { position: absolute; top: 0.3rem; right: calc(var(--pad) + var(--toggle-w) + var(--gap)); }
   .need[open] + .go { display: none; }
   .cols--jobs, .row--jobs { grid-template-columns: minmax(0, 1fr) 10rem 5rem 7rem; }
-  .cols--jobs { border-top: 0; border-bottom: 1px solid var(--rule); }
   .row--jobs a { display: inline-flex; align-items: center; min-width: 1.5rem; min-height: 1.5rem; }
 
   /* Options sit in the same columns as the row they belong to. */
@@ -354,7 +353,7 @@
   .cols--cars, .row--cars { grid-template-columns: minmax(0, 1.4fr) 14rem minmax(0, 1.2fr) minmax(0, 1fr); }
   .cols--due, .row--due { grid-template-columns: minmax(0, 1fr) 10rem 9rem 14rem 14rem; }
   .cols--counts, .row--counts { grid-template-columns: minmax(0, 1fr) repeat(5, 8rem); }
-  .cols--cars, .cols--due, .cols--counts { border-top: 0; border-bottom: 1px solid var(--rule); }
+  .cols--cars, .cols--due, .cols--counts, .cols--jobs { border-top: 0; border-bottom: 1px solid var(--rule); }
   /* Waiting rows: the four lists of what is not yet on an appointment share one set of columns. */
   .cols--wait, .row--wait { grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 13rem) minmax(0, 15rem) 8rem 7rem; }
   .cols--wait > .at-key, .row--wait > .at-key { grid-column: 1 / 3; }
@@ -396,16 +395,15 @@
     /* The header line is hidden, so the list draws the line above its first
        appointment. */
     .card > .needs { border-top: 1px solid var(--rule); }
-    .row--cars, .row--due, .row--counts, .row--home, .row--card, .row--wait, .row--shops, .row--visits, .row--appts, .row--parts { grid-template-columns: 7rem minmax(0, 1fr); }
+    .row--cars, .row--due, .row--counts, .row--jobs, .row--home, .row--card, .row--wait, .row--shops, .row--visits, .row--appts, .row--parts { grid-template-columns: 7rem minmax(0, 1fr); }
     .num { text-align: left; }
     .opt .pick { justify-self: start; }
-    .row--jobs { grid-template-columns: 7rem minmax(0, 1fr); }
     .go { position: static; margin: 0 var(--pad) 0.5rem; }
     .work { grid-template-columns: minmax(0, 1fr); }
     .step { grid-template-columns: minmax(0, 1fr); }
     .step--todo { grid-template-columns: 1.5rem minmax(0, 1fr); }
-    .step > .act, .step > .drawer--end:not([open]) { justify-self: start; }
-    .step > .drawer[open], .step > .more { grid-column: 1 / -1; }
+    .step > .act { justify-self: start; }
+    .step > .drawer[open] { grid-column: 1 / -1; }
   }
 
   /* The work sheet is plain text a mechanic reads on paper, not a panel of
