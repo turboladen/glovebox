@@ -954,6 +954,17 @@ A page is a view of the shared library, and a future page follows the same rules
   (unlinked on a returned part, since the job page lists only the parts its needs hold), how the install is known (`HowKnown::text`, one sentence, only for a part with a basis), a kit's items and its notes. Its head counts the parts and sums the ones bought outside an invoice
   by `costs::is_spend_beyond_invoices`, the rule the cost summary counts them by. Its rows use the one parts grid (`row--parts`), and a vehicle with no part
   gets a sentence. `docs/adr/0033-the-web-page-shows-past-appointments-and-parts.md` records why.
+- **An appointment's page reads jobs, then parts by stage, then to-dos**
+  (`/vehicles/{vid}/appointments/{id}` from `checklist`, `view::steps`;
+  `docs/adr/0055-an-appointments-page-groups-its-parts-by-stage.md`). Jobs is one table, a row per
+  job linked to its page with its status, its count of needs and its open needs. Parts holds a
+  panel per stage that has a need, in the order a part moves (`view::StagePanel`: To decide, To
+  order, Arriving, Ready for the shop, Fitted, from `Checklist::next_steps`, with the done group
+  split by `NeedCard::installed`), under a Check panel when the checklist has warnings. A stage's
+  row is `need_row.html` with `NeedCard::staged` filled: it names the job where a job's ledger
+  shows the stage (the stage cell stays in the markup for a screen reader), shows its memo only
+  while open, opens with the step's sentence, and ends with a link that opens the row at the
+  form its next action needs (`view::Go`). The job's own page keeps the ledger by job.
 - **A closed or cancelled appointment's page keeps its forms.** No need write looks at the
   appointment, so every need form a stage shows posts and leaves it put away, and un-ticking a
   to-do reopens a hand-closed one by design (`tests/actions.rs` pins both).

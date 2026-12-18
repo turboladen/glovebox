@@ -24,7 +24,7 @@ use serde::Deserialize;
 use crate::{
     AppState, DeletedTodo,
     view::{
-        Banner, BudgetLine, CarCard, CarHistoryView, CarStrip, CardContext, CostRow, Count,
+        Banner, BudgetLine, CarCard, CarHistoryView, CarStrip, CardContext, CostRow,
         DisclosuresPageView, EmptyList, Failure, HistoryPageView, HomeAppointmentRow, JobCard,
         MilestoneView, PartsPageView, RetrospectPageView, ServicePageView, SheetCar, SheetJobCard,
         ShopLink, ShopPageView, ShopRow, Steps, Tab, Tag, Target, TodoCard, TodoForm, UnsettledRow,
@@ -168,9 +168,6 @@ struct AppointmentPage {
     shop: Option<ShopLink>,
     date: Option<String>,
     status: Tag,
-    needs_open: Count,
-    todos_open: Count,
-    job_count: Count,
     steps: Steps,
     /// False for a closed or cancelled appointment, which shows no add form.
     takes_todos: bool,
@@ -678,9 +675,6 @@ async fn appointment_page(
             .planned_date
             .map(glovebox_shared::services::date_label),
         status: Tag::of_phase(summary.phase),
-        needs_open: Count::new(summary.needs_open, "need open", "needs open"),
-        todos_open: Count::new(summary.todos_open, "to-do open", "to-dos open"),
-        job_count: Count::new(summary.jobs, "job", "jobs"),
         steps: grouped,
         takes_todos,
         todo_form: TodoForm::after(vid, Some(id), &back, failure),

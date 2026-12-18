@@ -251,26 +251,24 @@ async fn appointment_page_shows_next_steps_then_jobs() {
         body.contains(r#"<span class="l">Status</span><span class="pill pill--"#),
         "{body}"
     );
-    for label in ["need open", "to-do open", "job"] {
-        assert!(
-            body.contains(&format!(r#"<span class="l cap">{label}</span>"#)),
-            "{label}: {body}"
-        );
-    }
     assert!(
         body.contains(
             r#"<span class="l">Status</span><span class="pill pill--wait">Booked</span>"#
         ),
         "a dated appointment before its day reads booked: {body}"
     );
-    let steps = body.find("Next steps").expect("next steps heading");
-    let jobs = body.find("By job").expect("by-job heading");
-    assert!(steps < jobs, "next steps come before the jobs");
-    // The row splits the need's name from the rest of its summary.
-    let decide = group(&body, "decide");
+    let jobs = body.find(r#"id="jobs-title""#).expect("jobs heading");
+    let parts = body.find(r#"id="parts-title""#).expect("parts heading");
+    let todos = body.find(r#"id="g-todos""#).expect("to-dos heading");
     assert!(
-        decide
-            .contains(r#"<li class="step"><span>Brakes</span><span class="key">Front pads</span>"#),
+        jobs < parts && parts < todos,
+        "jobs, then parts, then to-dos"
+    );
+    // The row names the need and the job it belongs to in separate cells.
+    let decide = group(&body, "decide");
+    assert!(decide.contains(">Front pads</span>"), "{decide}");
+    assert!(
+        decide.contains(r#"<span data-l="Job"><span class="vh">Job </span>Brakes</span>"#),
         "{decide}"
     );
     assert!(decide.contains("who supplies it is not decided") || decide.contains("no part chosen"));
@@ -400,7 +398,7 @@ async fn supplier_and_approach_are_saved_and_cleared() {
     let (_, body) = w.get(&back).await;
     assert!(body.contains("Shop"), "{body}");
     assert!(body.contains("Upgrade"), "{body}");
-    assert!(group(&body, "done").contains("Front pads"), "{body}");
+    assert!(group(&body, "ready").contains("Front pads"), "{body}");
 
     w.post(
         &w.need_path("supplier"),
@@ -681,10 +679,10 @@ async fn ordering_with_bad_money_rerenders_422_and_writes_nothing() {
         assert!(body.contains("TYPED-REF"), "{body}");
         assert!(body.contains(&format!(r#"value="{cost}""#)), "{body}");
         assert!(body.contains(r#"aria-invalid="true""#), "{body}");
-        // The order form is open in its step row, with the error above the fields.
+        // The order form is open in the need's row, with the error above the fields.
         let order = group(&body, "order");
         let form = &order[order
-            .find(r#"<details class="drawer drawer--end" open>"#)
+            .find(r#"<details class="drawer" open>"#)
             .expect("open form")..];
         let error = form
             .find(r#"<p class="error" role="alert">"#)
@@ -718,7 +716,7 @@ async fn received_shows_an_undo_banner_and_undo_restores_arriving() {
     assert!(after.contains("Front pads"), "{after}");
     assert!(after.contains(&w.need_path("received/undo")), "{after}");
     assert!(!group(&after, "arriving").contains("Front pads"), "{after}");
-    assert!(group(&after, "done").contains("Front pads"), "{after}");
+    assert!(group(&after, "ready").contains("Front pads"), "{after}");
 
     let (status, location, _) = w
         .post(&w.need_path("received/undo"), &[("back", &back)])
@@ -882,7 +880,7 @@ async fn a_replaced_part_reads_installed_and_offers_no_return() {
     .unwrap();
 
     let (_, body) = w.get(&w.page_path()).await;
-    assert!(group(&body, "done").contains("Front pads"), "{body}");
+    assert!(group(&body, "fitted").contains("Front pads"), "{body}");
     assert!(need_summary(&body, w.need).contains("Installed"), "{body}");
     assert!(!body.contains(&w.need_path("return")), "{body}");
 }
@@ -2035,10 +2033,7 @@ async fn a_need_name_with_a_colon_renders_whole() {
     let (_, body) = w.get(&w.page_path()).await;
 
     let order = group(&body, "order");
-    assert!(
-        order.contains(r#"<span class="key">Oil: 5W-30</span>"#),
-        "{order}"
-    );
+    assert!(order.contains(">Oil: 5W-30</span>"), "{order}");
     assert!(order.contains("order Any oil"), "{order}");
     let check = group(&body, "check");
     assert!(
@@ -2636,7 +2631,8 @@ async fn a_job_shows_one_header_line_and_each_part_in_its_own_columns() {
     .await
     .unwrap();
 
-    let (_, body) = w.get(&w.page_path()).await;
+    let job = format!("/vehicles/{}/jobs/{}", w.vehicle, w.job);
+    let (_, body) = w.get(&job).await;
 
     assert!(
         body.contains(
@@ -2735,9 +2731,9 @@ async fn an_action_keeps_one_name() {
 
     let (_, body) = w.get(&w.page_path()).await;
 
-    // The need shows the return form in its step row and in its job row,
-    // each with an opener and a submit button.
-    assert_eq!(body.matches(">Return it<").count(), 4, "{body}");
+    // The need's row holds the return form once, with an opener and a
+    // submit button.
+    assert_eq!(body.matches(">Return it<").count(), 2, "{body}");
     assert_eq!(body.matches(">Add a to-do<").count(), 2, "{body}");
     assert!(body.contains("Why are you returning it?"), "{body}");
     for gone in [
@@ -2751,7 +2747,7 @@ async fn an_action_keeps_one_name() {
 }
 
 #[tokio::test]
-async fn a_done_step_row_keeps_its_stage_pill() {
+async fn a_received_need_sits_under_ready_with_its_stage_and_return_form() {
     let w = World::new().await;
     w.choose_good().await;
     w.order_it().await;
@@ -2761,29 +2757,40 @@ async fn a_done_step_row_keeps_its_stage_pill() {
 
     let (_, body) = w.get(&w.page_path()).await;
 
-    let done = group(&body, "done");
+    let ready = group(&body, "ready");
     assert!(
-        done.contains(r#"<span class="pill pill--ok">Received</span>"#),
-        "{done}"
+        ready.contains(r#"<span class="pill pill--ok">Received</span>"#),
+        "{ready}"
     );
-    assert!(done.contains(">Return it<"), "{done}");
+    assert!(ready.contains(">Return it<"), "{ready}");
 }
 
-// An open form in a step row is a block under the sentence, so the drawer
-// must not take the flex layout of the action cell.
+// A row that waits on an order ends with a link that opens the row, and the
+// row it opens shows the order form without a second click.
 #[tokio::test]
-async fn the_order_drawer_in_a_step_row_is_not_an_action_cell() {
+async fn a_to_order_row_links_to_its_order_form_and_opens_it() {
     let w = World::new().await;
     w.choose_good().await;
+    let back = w.page_path();
 
-    let (_, body) = w.get(&w.page_path()).await;
-
+    let (_, body) = w.get(&back).await;
     let order = group(&body, "order");
+    let link = format!(
+        r#"<a class="btn go" href="{back}?open=need-{id}#need-{id}">Mark ordered</a>"#,
+        id = w.need
+    );
+    assert!(order.contains(&link), "{order}");
     assert!(
-        order.contains(r#"<details class="drawer drawer--end">"#),
+        !order.contains(r#"<details class="drawer" open>"#),
         "{order}"
     );
-    assert!(!order.contains(r#"class="drawer act""#), "{order}");
+
+    let (_, opened) = w.get(&format!("{back}?open=need-{}", w.need)).await;
+    let order = group(&opened, "order");
+    assert!(
+        order.contains(r#"<details class="drawer" open>"#),
+        "{order}"
+    );
 }
 
 #[tokio::test]
@@ -3028,7 +3035,7 @@ async fn a_part_in_hand_with_no_known_day_is_marked_received_by_the_second_butto
     assert_eq!(parts[0].part.received_on, None);
     let (_, after) = w.get(&expected).await;
     assert!(after.contains(r#"role="status""#), "{after}");
-    assert!(group(&after, "done").contains("Front pads"), "{after}");
+    assert!(group(&after, "ready").contains("Front pads"), "{after}");
     assert!(!group(&after, "arriving").contains("Front pads"), "{after}");
     assert!(after.contains("received, on a day nobody knows"), "{after}");
 

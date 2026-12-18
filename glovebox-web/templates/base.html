@@ -182,7 +182,7 @@
   .pill--env::before { content: none; }
   .empty { color: var(--label); }
   /* Read by a screen reader and not shown. */
-  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .vh, .stage .row > [id$="-stage"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
   /* A sheet: one group of steps, or one job. */
   .sheet { background: var(--panel); border: 1px solid var(--rule); margin-bottom: 0.75rem; }
@@ -244,6 +244,27 @@
   .need[open] .toggle::after { display: none; }
   .need[open] { background: var(--inset); }
   .need[open] > summary { box-shadow: inset 4px 0 0 var(--ink); }
+
+  /* An appointment's parts: one panel per stage under a navy strip. A row
+     names its job where a job's own ledger names the stage, shows its details
+     only while it is open, and ends with a link to its next action. */
+  .section > h2 .tally { margin-inline-start: 0.4rem; color: var(--label); font-size: var(--s-data); }
+  .stage > .sheet-top > .sheet-head, .stage > .sheet-head { padding-block: 0.3rem; background: var(--chrome); color: var(--on-chrome); }
+  .stage .sheet-head h3 { font-size: var(--s-data); }
+  .stage .sheet-head .n { font-size: var(--s-mono); }
+  .stage .sheet-head .n:not(.n--todo) { color: var(--chrome-dim); font-weight: 400; }
+  .stage { --cols: 10rem 11rem 7rem 8.5rem minmax(0, 1fr) 5.5rem 5rem 8.5rem 1.25rem; }
+  /* A stage holds a few rows, so its head scrolls with them. */
+  .stage > .sheet-top { position: static; }
+  .stage .needs > li { position: relative; }
+  .stage .row .span { grid-column: 3 / 8; }
+  .stage .row > [id$="-stage"] + span { font-family: var(--face); font-size: var(--s-data); }
+  .stage .need:not([open]) .memo { display: none; }
+  .go { position: absolute; top: 0.3rem; right: calc(var(--pad) + 1.25rem + var(--gap)); }
+  .need[open] + .go { display: none; }
+  .cols--jobs, .row--jobs { grid-template-columns: minmax(0, 1fr) 10rem 5rem 7rem; }
+  .cols--jobs { border-top: 0; border-bottom: 1px solid var(--rule); }
+  .row--jobs a { display: inline-flex; align-items: center; min-width: 1.5rem; min-height: 1.5rem; }
 
   /* Options sit in the same columns as the row they belong to. */
   .opt { cursor: pointer; border-top: 1px solid var(--rule); }
@@ -373,6 +394,8 @@
     .row--home, .row--card, .row--wait, .row--shops, .row--visits, .row--appts, .row--parts { grid-template-columns: 7rem minmax(0, 1fr); }
     .num { text-align: left; }
     .opt .pick { justify-self: start; }
+    .row--jobs { grid-template-columns: 7rem minmax(0, 1fr); }
+    .go { position: static; margin: 0 var(--pad) 0.5rem; }
     .work { grid-template-columns: minmax(0, 1fr); }
     .step { grid-template-columns: minmax(0, 1fr); }
     .step--todo { grid-template-columns: 1.5rem minmax(0, 1fr); }
