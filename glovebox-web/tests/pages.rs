@@ -484,7 +484,7 @@ async fn the_garage_lists_an_archived_car_by_name_and_gives_it_no_card() {
 
     assert_eq!(status, StatusCode::OK);
     assert!(card(&body, kept).contains("Golf GTI"), "{body}");
-    assert_eq!(body.matches(r#"aria-labelledby="car-"#).count(), 1);
+    assert_eq!(body.matches(r#" id="car-"#).count(), 1);
     let archived = between(
         &body,
         r#"<h2 id="archived-title">Archived</h2>"#,
@@ -511,7 +511,7 @@ async fn the_garage_lists_an_archived_car_by_name_and_gives_it_no_card() {
     .await
     .unwrap();
     let (_, body) = page(app(db, "live"), get("/")).await;
-    assert_eq!(body.matches(r#"aria-labelledby="car-"#).count(), 0);
+    assert_eq!(body.matches(r#" id="car-"#).count(), 0);
     assert!(
         body.contains(&format!(
             r#"<li><a href="/vehicles/{kept}/history">Golf GTI</a></li>"#
@@ -2816,29 +2816,61 @@ async fn the_site_header_links_every_car_that_is_not_archived() {
     assert!(!expected.contains("Old Jetta"), "{expected}");
 }
 
-// The card of vehicle `v` on the Garage page `body`.
-fn card(body: &str, v: i32) -> &str {
-    let start = format!(r#"<section class="sheet card" aria-labelledby="car-{v}">"#);
-    between(body, &start, "</section>").unwrap_or_else(|| panic!("no card for vehicle {v}: {body}"))
-}
-
-// The counts of a card, one per line as the template writes them.
-fn card_counts(card: &str) -> Vec<&str> {
-    between(card, r#"<ul class="counts">"#, "</ul>")
-        .unwrap_or_else(|| panic!("the card has no counts: {card}"))
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
+// The rows of the kind `kind` (`cars`, `card`, `due` or `counts`) that the
+// Garage page prints for vehicle `v`, joined.
+fn garage_rows(body: &str, v: i32, kind: &str) -> String {
+    let open = format!(r#"<li class="row row--{kind}""#);
+    let car = format!(r#" data-car="{v}">"#);
+    body.split(&open)
+        .skip(1)
+        .filter_map(|rest| {
+            let (head, row) = rest.split_once('>')?;
+            format!("{head}>").ends_with(&car).then(|| {
+                let row = row.split("</li>").next().unwrap_or_default();
+                format!("{open}{head}>{row}</li>")
+            })
+        })
         .collect()
 }
 
-// One count as a card writes it: a link to `href` holding the label and the
-// number, boxed when it is above zero, and the list's note after the link.
+// Everything the Garage page prints for vehicle `v`: its row of each table.
+fn card(body: &str, v: i32) -> String {
+    let rows: String = ["cars", "card", "due", "counts"]
+        .into_iter()
+        .map(|kind| garage_rows(body, v, kind))
+        .collect();
+    assert!(!rows.is_empty(), "no rows for vehicle {v}: {body}");
+    rows
+}
+
+// The car cell an appointment's or a due item's row carries on the Garage
+// page, which the same row on the car's own tab has no need of.
+fn without_car(rows: &str, name: &str) -> String {
+    rows.replace(
+        &format!(r#"<span data-l="Car"><span class="vh">Car </span>{name}</span>"#),
+        "",
+    )
+}
+
+// The counts of a car's row in the last table, one per line as the template
+// writes them.
+fn card_counts(card: &str) -> Vec<&str> {
+    card.lines()
+        .map(str::trim)
+        .filter(|line| {
+            line.starts_with(r#"<span class="num" data-l=""#) && line.contains("<a href=")
+        })
+        .collect()
+}
+
+// One count as the table writes it: a cell under `label` holding a link to
+// `href` around the number, boxed when it is above zero, and the list's note
+// after the link.
 fn count_link(href: &str, label: &str, n: usize, note: Option<&str>) -> String {
     let boxed = if n > 0 { " n--todo" } else { "" };
-    let note = note.map_or_default(|note| format!(r#"<span class="l">{note}</span>"#));
+    let note = note.map_or_default(|note| format!(r#" <span class="l note">{note}</span>"#));
     format!(
-        r#"<li><a href="{href}"><span class="l">{label} </span><span class="n{boxed}">{n}</span></a>{note}</li>"#
+        r#"<span class="num" data-l="{label}"><span class="vh">{label} </span><a href="{href}"><span class="n{boxed}">{n}</span></a>{note}</span>"#
     )
 }
 
@@ -2893,10 +2925,10 @@ async fn demo_garage() -> (String, [(i32, String, String); 2]) {
     (garage, cars.try_into().expect("two demo cars"))
 }
 
-// A count on a card is read here from the car's own tabs: the rows of the
-// list it links to, or for the two maintenance counts and the wear count the
-// rows of that list with their status. A list that leaves items out prints
-// its note on the card too.
+// A count on the Garage page is read here from the car's own tabs: the rows
+// of the list it links to, or for the wear count the rows of that list with
+// their status. The maintenance table holds the rows of the car's own list.
+// A list that leaves items out prints its note on the Garage page too.
 #[tokio::test]
 async fn each_card_counts_what_the_cars_tabs_list() {
     let (garage, tabs) = demo_garage().await;
@@ -2915,23 +2947,16 @@ async fn each_card_counts_what_the_cars_tabs_list() {
         let note = |id: &str| booked_note(list_html(open, id));
         let at = |list: &str| format!("{}#{list}", open_work_path(*v));
         let expected = [
-            count_link(&at("maintenance"), "Maintenance overdue", overdue, None),
-            count_link(
-                &at("maintenance"),
-                "Maintenance due soon",
-                due_soon,
-                note("maintenance").as_deref(),
-            ),
-            count_link(&at("jobs"), "Jobs not scheduled", rows("jobs"), None),
+            count_link(&at("jobs"), "Jobs", rows("jobs"), None),
             count_link(
                 &at("recalls"),
-                "Open recalls",
+                "Recalls",
                 rows("recalls"),
                 note("recalls").as_deref(),
             ),
             count_link(
                 &at("incidents"),
-                "Open incidents",
+                "Incidents",
                 rows("incidents"),
                 note("incidents").as_deref(),
             ),
@@ -2943,7 +2968,19 @@ async fn each_card_counts_what_the_cars_tabs_list() {
                 None,
             ),
         ];
-        assert_eq!(card_counts(card(&garage, *v)), expected, "vehicle {v}");
+        let card = card(&garage, *v);
+        assert_eq!(card_counts(&card), expected, "vehicle {v}");
+        // The maintenance table lists the rows of the car's own list, each
+        // linked to it, and the list's note.
+        let due = garage_rows(&garage, *v, "due");
+        assert_eq!(due_pills(&due), (overdue, due_soon), "{due}");
+        assert_eq!(
+            due.matches(&format!(r#"<a href="{}">"#, at("maintenance")))
+                .count(),
+            overdue + due_soon,
+            "{due}"
+        );
+        assert_eq!(booked_note(&due), note("maintenance"), "{due}");
         numbers.extend([overdue, due_soon, rows("jobs"), rows("recalls")]);
         numbers.extend([rows("incidents"), todos, wear_overdue + wear_due_soon]);
         notes += ["maintenance", "recalls", "incidents"]
@@ -2969,7 +3006,7 @@ async fn each_card_lists_the_cars_appointments_milestone_and_forecast() {
     );
     assert_eq!(garage.matches("<h1>Garage</h1>").count(), 1, "{garage}");
     assert_eq!(garage.matches("<h1").count(), 1, "{garage}");
-    assert_eq!(garage.matches(r#"aria-labelledby="car-"#).count(), 2);
+    assert_eq!(garage.matches(r#" id="car-"#).count(), 2);
     for absent in [
         "<form",
         "No vehicles yet.",
@@ -2984,15 +3021,18 @@ async fn each_card_lists_the_cars_appointments_milestone_and_forecast() {
     ];
     for ((v, open, coming), (name, description)) in tabs.iter().zip(heads) {
         let card = card(&garage, *v);
+        let card = card.as_str();
         let judged = between(list_html(open, "maintenance"), "Judged at ", "</span>")
             .expect("the mileage the maintenance is judged at");
-        assert!(
-            card.contains(&format!(
-                r#"<h2 id="car-{v}"><a href="{}">{name}</a></h2><span>{description}</span><span class="aside l">Judged at {judged}</span>"#,
+        for part in [
+            format!(
+                r#"<span class="key"><a href="{}">{name}</a> <span class="l">{description}</span></span>"#,
                 open_work_path(*v)
-            )),
-            "{card}"
-        );
+            ),
+            format!(r#"<span class="vh">Judged at </span>{judged}</span>"#),
+        ] {
+            assert!(card.contains(&part), "missing {part}: {card}");
+        }
 
         // An appointment's line is its Open work row without the job and
         // to-do counts, which end that row.
@@ -3006,7 +3046,8 @@ async fn each_card_lists_the_cars_appointments_milestone_and_forecast() {
             })
             .collect();
         assert_ne!(listed.len(), 0, "vehicle {v} has an open appointment");
-        assert_eq!(rows_of(card), listed, "vehicle {v}");
+        let appointments = without_car(&garage_rows(&garage, *v, "card"), name);
+        assert_eq!(rows_of(&appointments), listed, "vehicle {v}");
         let links = |html: &str| -> Vec<String> {
             html.split(&format!(r#"<a href="/vehicles/{v}/appointments/"#))
                 .skip(1)
@@ -3029,7 +3070,7 @@ async fn each_card_lists_the_cars_appointments_milestone_and_forecast() {
         let when = between(coming, r#"<span class="aside l">Milestone "#, "</span>").unwrap();
         assert!(
             card.contains(&format!(
-                r#"<div><span class="l">Milestone </span><a href="{}#milestone">{name} {when}</a></div>"#,
+                r#"<span class="vh">Next service </span><a href="{}#milestone">{name} {when}</a>"#,
                 coming_up_path(*v)
             )),
             "{card}"
@@ -3043,7 +3084,7 @@ async fn each_card_lists_the_cars_appointments_milestone_and_forecast() {
         assert!(total.starts_with("At least $"), "{total}");
         assert!(
             card.contains(&format!(
-                r#"<div><span class="l">Next 12 months </span><a class="price" href="{}#forecast">{total}</a></div>"#,
+                r#"<span class="l">Next 12 months </span><a class="price" href="{}#forecast">{total}</a>"#,
                 coming_up_path(*v)
             )),
             "{card}"
@@ -3055,9 +3096,9 @@ async fn each_card_lists_the_cars_appointments_milestone_and_forecast() {
     }
 }
 
-// A car with nothing recorded gets a card of plain zeros: no wear count, one
-// sentence for its appointments, and no milestone or forecast, which its
-// Coming up page leaves out as well.
+// A car with nothing recorded gets plain zeros: no wear count, one sentence
+// for its appointments and one for its maintenance, and no milestone or
+// forecast, which its Coming up page leaves out as well.
 #[tokio::test]
 async fn a_card_of_a_car_with_no_records_prints_zeros_and_one_sentence() {
     let (status, empty) = page(app(db().await, "test"), get("/")).await;
@@ -3073,36 +3114,36 @@ async fn a_card_of_a_car_with_no_records_prints_zeros_and_one_sentence() {
     let (_, coming) = page(app, get(&coming_up_path(v))).await;
 
     let card = card(&garage, v);
+    let card = card.as_str();
     let at = |list: &str| format!("{}#{list}", open_work_path(v));
     assert_eq!(
         card_counts(card),
         [
-            count_link(&at("maintenance"), "Maintenance overdue", 0, None),
-            count_link(&at("maintenance"), "Maintenance due soon", 0, None),
-            count_link(&at("jobs"), "Jobs not scheduled", 0, None),
-            count_link(&at("recalls"), "Open recalls", 0, None),
-            count_link(&at("incidents"), "Open incidents", 0, None),
+            count_link(&at("jobs"), "Jobs", 0, None),
+            count_link(&at("recalls"), "Recalls", 0, None),
+            count_link(&at("incidents"), "Incidents", 0, None),
             count_link(&at("todos"), "To-dos", 0, None),
         ]
     );
-    assert!(
-        card.contains(&format!(
-            r#"<h2 id="car-{v}"><a href="{}">Golf</a></h2><span class="aside l">Judged at about 0 mi (estimated)</span>"#,
+    for part in [
+        format!(
+            r#"<span class="key"><a href="{}">Golf</a></span>"#,
             open_work_path(v)
-        )),
-        "{card}"
-    );
-    assert!(
-        card.contains(r#"<p class="empty lone">No open appointments.</p>"#),
-        "{card}"
-    );
+        ),
+        r#"<span class="vh">Judged at </span>about 0 mi (estimated)</span>"#.to_owned(),
+        r#"<span class="empty">No open appointments.</span>"#.to_owned(),
+        r#"<span class="empty">No maintenance is due.</span>"#.to_owned(),
+    ] {
+        assert!(card.contains(&part), "missing {part}: {card}");
+    }
     for absent in [
         "n--todo",
         "Wear due",
         "Milestone",
         "Next 12 months",
         "coming-up",
-        "<li class=\"row",
+        "/appointments/",
+        "pill",
     ] {
         assert!(!card.contains(absent), "{absent} is shown: {card}");
     }
@@ -3112,8 +3153,8 @@ async fn a_card_of_a_car_with_no_records_prints_zeros_and_one_sentence() {
     }
 }
 
-// A list whose every item is on an appointment counts zero and keeps its
-// note, and the appointment that holds them is on the card. A forecast with
+// A list whose every item is on an appointment has no row and keeps its
+// note, and the appointment that holds them is in the appointments table. A forecast with
 // every item priced prints no "At least".
 #[tokio::test]
 async fn a_card_keeps_the_note_of_a_list_that_leaves_every_item_out() {
@@ -3154,18 +3195,18 @@ async fn a_card_keeps_the_note_of_a_list_that_leaves_every_item_out() {
     let (_, garage) = page(app(db, "test"), get("/")).await;
 
     let card_of_gti = card(&garage, v);
+    let card_of_gti = card_of_gti.as_str();
     let note = format!("plus {} on an appointment", due.len());
-    let counts = card_counts(card_of_gti);
-    let maintenance = format!("{}#maintenance", open_work_path(v));
-    assert_eq!(
-        counts[..2],
-        [
-            count_link(&maintenance, "Maintenance overdue", 0, None),
-            count_link(&maintenance, "Maintenance due soon", 0, Some(&note)),
-        ]
+    let listed = garage_rows(&garage, v, "due");
+    assert_eq!(due_pills(&listed), (0, 0), "{listed}");
+    assert!(
+        listed.contains(r#"<span class="empty">No maintenance is due.</span>"#),
+        "{listed}"
     );
+    assert_eq!(booked_note(&listed), Some(note), "{listed}");
+    let name = between(card_of_gti, r#"<span class="vh">Car </span>"#, "</span>").unwrap();
     assert_eq!(
-        rows_of(card_of_gti),
+        rows_of(&without_car(&garage_rows(&garage, v, "card"), name)),
         ["Everything due Planning not booked 0"]
     );
     assert!(
@@ -3180,14 +3221,10 @@ async fn a_card_keeps_the_note_of_a_list_that_leaves_every_item_out() {
     );
 
     let card_of_golf = card(&garage, exact);
+    let card_of_golf = card_of_golf.as_str();
     assert_eq!(
-        card_counts(card_of_golf)[2],
-        count_link(
-            &format!("{}#jobs", open_work_path(exact)),
-            "Jobs not scheduled",
-            1,
-            None
-        )
+        card_counts(card_of_golf)[0],
+        count_link(&format!("{}#jobs", open_work_path(exact)), "Jobs", 1, None)
     );
     assert!(
         card_of_golf.contains(&format!(
