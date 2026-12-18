@@ -792,7 +792,7 @@ A page is a view of the shared library, and a future page follows the same rules
 - **No script.** Every action is an HTML form post followed by a redirect back to the page, and a
   failed write renders the page again with the domain error beside the row. That page is served
   at the form's address, so every link on a page names the page's own path. The content security
-  policy allows no scripts and no external resources (the page's typeface is the one file it
+  policy allows no scripts and no external resources (the page's font files are all it
   loads, from this server), so a script would not run.
 - **Every count and sentence about the records comes from a tested shared function** (stage,
   step sentences, open counts, option notes, warnings, errors). `src/view.rs` picks labels and
@@ -985,11 +985,15 @@ A page is a view of the shared library, and a future page follows the same rules
 - **Below 76rem a `[data-l]` cell is a subgrid**, so a boxed child (a pill, an `n--todo` count)
   stretches across the value column unless the narrow rule gives it `justify-self: start`.
 
-The look lives in one inline stylesheet in `templates/base.html`, with the typeface served by
-`src/assets.rs`, and `docs/adr/0008-the-web-page-reads-as-a-ledger.md` states every visual rule:
-panels on a tinted ground, one sticky header line per job, gray labels and dark values, five pill
-kinds each with a tint and a mark (`view::PillKind`), boxed outlines on form fields only, one
-role per control style, and `YYYY-MM-DD` dates.
+The look lives in one inline stylesheet in `templates/base.html`, with the two typefaces served by
+`src/assets.rs` (one route, `/assets/{name}`, over the `FONTS` table).
+`docs/adr/0008-the-web-page-reads-as-a-ledger.md` states the layout rules: panels on a tinted
+ground, one sticky header line per job, gray labels and dark values, five pill kinds each with a
+mark (`view::PillKind`), boxed outlines on form fields only, one role per control style, and
+`YYYY-MM-DD` dates. `docs/adr/0054-the-web-page-wears-a-navy-header-and-two-typefaces.md` states
+the colors and type: a navy header over a powder blue ground, orange only on what waits on the
+owner with navy text on it, a pill as a mark and a word with no tint, Barlow for names and
+sentences, and JetBrains Mono for a need's row and a part number.
 
 ## Conventions
 

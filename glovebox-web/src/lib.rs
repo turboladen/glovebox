@@ -152,8 +152,7 @@ pub fn router(state: AppState) -> Router {
             "/vehicles/{vid}/todos/{id}/restore",
             post(actions::post_todo_restore),
         )
-        .route("/assets/plex-sans-400.woff2", get(assets::regular))
-        .route("/assets/plex-sans-600.woff2", get(assets::semibold))
+        .route("/assets/{name}", get(assets::font))
         .fallback(pages::not_found)
         .layer(middleware::from_fn(guard::same_origin_only))
         .layer(middleware::map_response(guard::content_security_policy))
