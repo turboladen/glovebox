@@ -245,6 +245,11 @@ pub struct NeedCard {
     pub undecided: bool,
     pub stage_kind: &'static str,
     pub stage_text: &'static str,
+    /// True when the need's part is on the car.
+    pub installed: bool,
+    /// What the row adds on a page that groups needs by stage. A job's own
+    /// ledger leaves every field of it empty.
+    pub staged: Staged,
     /// What a row with no chosen option and no linked part shows in place of
     /// the part: the sentence the need's row under Next steps shows, then the
     /// options note when the need has options.
@@ -392,23 +397,28 @@ impl TodoForm {
     }
 }
 
-/// One need in a next-steps group.
-pub struct StepCard {
-    pub need: NeedCard,
-    /// The group the row sits in: `decide`, `order`, `arriving` or `done`.
-    group: &'static str,
-    /// The summary without the need's name.
-    pub detail: String,
-    pub job_title: String,
-    /// The link target of a "decide" row's button, and its label.
-    pub decide_href: Option<String>,
-    pub decide_label: &'static str,
+/// What a need's row adds on a page that groups needs by stage.
+#[derive(Clone, Default)]
+pub struct Staged {
+    /// The job's title, which the row prints where a job's own ledger
+    /// prints the stage.
+    pub job_title: Option<String>,
+    /// The row's next action: a link that opens the row at the form the
+    /// action needs.
+    pub go: Option<Go>,
+    /// The sentence that says where the need stands. The opened row prints
+    /// it.
+    pub step: Option<String>,
+    /// True for a need to decide that has no researched option, whose row
+    /// says how to get one.
+    pub lacks_options: bool,
 }
 
-impl StepCard {
-    pub fn is(&self, group: &str) -> bool {
-        self.group == group
-    }
+/// The link at the end of a need's row that opens the row at a form.
+#[derive(Clone)]
+pub struct Go {
+    pub href: String,
+    pub label: &'static str,
 }
 
 /// One checklist warning with the need and job it belongs to.
@@ -432,20 +442,30 @@ pub struct JobCard {
     pub completed_by: Option<ServiceLink>,
 }
 
-/// The grouped rows of an appointment's next steps.
+/// One stage of an appointment's parts: its heading and the needs in it.
+pub struct StagePanel {
+    /// The fragment the panel's heading carries, such as `g-decide`.
+    pub id: &'static str,
+    pub title: &'static str,
+    /// True for a stage that waits on the owner, whose count is boxed.
+    pub waits_on_owner: bool,
+    pub needs: Vec<NeedCard>,
+}
+
+/// An appointment's needs grouped by stage, in the order a part moves, and
+/// its to-dos.
 pub struct Steps {
     pub check: Vec<CheckRow>,
-    pub decide: Vec<StepCard>,
-    pub order: Vec<StepCard>,
-    pub arriving: Vec<StepCard>,
-    pub done: Vec<StepCard>,
+    /// The stages that hold a need. An empty stage is left out.
+    pub stages: Vec<StagePanel>,
     pub todos: Vec<TodoCard>,
     pub done_todos: Vec<TodoCard>,
 }
 
 impl Steps {
-    pub fn done_count(&self) -> usize {
-        self.done.len() + self.done_todos.len()
+    /// How many needs the stages hold between them.
+    pub fn need_count(&self) -> usize {
+        self.stages.iter().map(|s| s.needs.len()).sum()
     }
 }
 
@@ -835,6 +855,16 @@ fn split_notes(view: &NeedView) -> (Vec<String>, Vec<String>) {
         .partition(|n| n == checklist::NO_DECISION_NOTE)
 }
 
+// Every option of the need in id order, the chosen one included, with the
+// selected one checked.
+fn option_cards(view: &NeedView, selected: Option<i32>) -> Vec<OptionCard> {
+    let mut all: Vec<&need_option::Model> = view.chosen.iter().chain(&view.other_options).collect();
+    all.sort_by_key(|o| o.id);
+    all.into_iter()
+        .map(|o| OptionCard::new(o, Some(o.id) == selected))
+        .collect()
+}
+
 /// Builds the card of one need. `failure` applies when it names this need.
 pub fn need_card(view: &NeedView, job_status: JobStatus, ctx: &CardContext<'_>) -> NeedCard {
     let need = &view.need;
@@ -847,12 +877,7 @@ pub fn need_card(view: &NeedView, job_status: JobStatus, ctx: &CardContext<'_>) 
         Some(text) => text.parse().ok(),
         None => need.chosen_option_id,
     };
-    let mut all: Vec<&need_option::Model> = view.chosen.iter().chain(&view.other_options).collect();
-    all.sort_by_key(|o| o.id);
-    let options: Vec<OptionCard> = all
-        .into_iter()
-        .map(|o| OptionCard::new(o, Some(o.id) == selected))
-        .collect();
+    let options = option_cards(view, selected);
     let chosen = view.chosen.as_ref().map(|o| OptionCard::new(o, true));
 
     let stage = view.stage;
@@ -901,6 +926,8 @@ pub fn need_card(view: &NeedView, job_status: JobStatus, ctx: &CardContext<'_>) 
         undecided,
         stage_kind,
         stage_text: stage_text(stage),
+        installed: stage == Stage::Installed,
+        staged: Staged::default(),
         open: failure.is_some() || ctx.open == Some(need.id),
         none_checked: !options.iter().any(|o| o.checked),
         // A shop-supplied need holds a reason with no chosen option, so it
@@ -1016,39 +1043,78 @@ pub fn steps(list: &Checklist, jobs: &[JobCard], ctx: &CardContext<'_>) -> Steps
         .flat_map(|j| &j.needs)
         .map(|n| (n.id, n))
         .collect();
-    let step = |group: &'static str, row: &StepRow| -> Option<StepCard> {
-        let need = (*cards.get(&row.need_id)?).clone();
-        let id = row.need_id;
-        // The link names the page's own path, because a failed write shows
-        // the page at the form's address, where a bare `?open=` would lead.
-        let back = ctx.back;
-        let (decide_href, decide_label) = if need.chosen.is_some() {
-            (
-                Some(format!("{back}?open=need-{id}#need-{id}-supplier")),
-                "Set the supplier",
-            )
-        } else if need.options.is_empty() {
-            (None, "")
-        } else {
-            (
-                Some(format!("{back}?open=need-{id}#need-{id}-decide")),
-                "Choose a part",
-            )
+    // The link names the page's own path, because a failed write shows the
+    // page at the form's address, where a bare `?open=` would lead.
+    let back = ctx.back;
+    let card = |row: &StepRow, go: &dyn Fn(&NeedCard) -> Option<Go>| -> Option<NeedCard> {
+        let mut need = (*cards.get(&row.need_id)?).clone();
+        need.staged = Staged {
+            job_title: Some(row.job_title.clone()),
+            step: Some(row.detail.clone()),
+            go: go(&need),
+            lacks_options: false,
         };
-        Some(StepCard {
-            group,
-            detail: row.detail.clone(),
-            job_title: row.job_title.clone(),
-            decide_href,
-            decide_label,
-            need,
-        })
+        Some(need)
     };
-    let group = |name: &'static str, rows: &[StepRow]| {
-        rows.iter()
-            .filter_map(|r| step(name, r))
-            .collect::<Vec<_>>()
+    let to = |need: &NeedCard, form: &str, label: &'static str| Go {
+        href: format!("{back}?open=need-{id}#need-{id}{form}", id = need.id),
+        label,
     };
+    let decide = |need: &NeedCard| {
+        if need.chosen.is_some() {
+            Some(to(need, "-supplier", "Set the supplier"))
+        } else if need.options.is_empty() {
+            None
+        } else {
+            Some(to(need, "-decide", "Choose a part"))
+        }
+    };
+    let order = |need: &NeedCard| Some(to(need, "", "Mark ordered"));
+    let receive = |need: &NeedCard| Some(to(need, "", "Mark received"));
+    let none = |_: &NeedCard| None;
+    let group = |rows: &[StepRow], go: &dyn Fn(&NeedCard) -> Option<Go>| {
+        rows.iter().filter_map(|r| card(r, go)).collect::<Vec<_>>()
+    };
+    let (fitted, ready): (Vec<_>, Vec<_>) = group(&list.next_steps.done, &none)
+        .into_iter()
+        .partition(|n| n.installed);
+    let stage = |id, title, waits_on_owner, needs: Vec<NeedCard>| StagePanel {
+        id,
+        title,
+        waits_on_owner,
+        needs,
+    };
+    let stages = [
+        stage(
+            "g-decide",
+            "To decide",
+            true,
+            group(&list.next_steps.decide, &decide)
+                .into_iter()
+                .map(|mut need| {
+                    need.staged.lacks_options = need.staged.go.is_none();
+                    need
+                })
+                .collect(),
+        ),
+        stage(
+            "g-order",
+            "To order",
+            true,
+            group(&list.next_steps.order, &order),
+        ),
+        stage(
+            "g-arriving",
+            "Arriving",
+            false,
+            group(&list.next_steps.arriving, &receive),
+        ),
+        stage("g-ready", "Ready for the shop", false, ready),
+        stage("g-fitted", "Fitted", false, fitted),
+    ]
+    .into_iter()
+    .filter(|s| !s.needs.is_empty())
+    .collect();
 
     // A missing decision is a fact about the record that the need's own row
     // states, so the group keeps to what could go wrong at the shop.
@@ -1067,10 +1133,7 @@ pub fn steps(list: &Checklist, jobs: &[JobCard], ctx: &CardContext<'_>) -> Steps
     let todo_card = |t: &todo::Model| TodoCard::of(ctx.vid, ctx.back, t);
     Steps {
         check,
-        decide: group("decide", &list.next_steps.decide),
-        order: group("order", &list.next_steps.order),
-        arriving: group("arriving", &list.next_steps.arriving),
-        done: group("done", &list.next_steps.done),
+        stages,
         todos: list.next_steps.todos.iter().map(todo_card).collect(),
         done_todos: list
             .todos
