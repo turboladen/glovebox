@@ -650,7 +650,12 @@ async fn appointment_page(
     let takes_todos = summary.accepts_work();
 
     let top_error = top_error(failure, |target| match target {
-        Target::Need(need_id) => jobs.iter().any(|j| j.needs.iter().any(|n| n.id == need_id)),
+        // The page prints a need only in a stage, and no stage holds a need
+        // of a dropped job.
+        Target::Need(need_id) => grouped
+            .stages
+            .iter()
+            .any(|s| s.needs.iter().any(|n| n.id == need_id)),
         Target::TodoAdd => takes_todos,
         Target::Todo => false,
     });

@@ -422,6 +422,36 @@ async fn supplier_and_approach_are_saved_and_cleared() {
     assert!(body.contains("Must be one of: self, shop"), "{body}");
 }
 
+// A dropped job's need is in no stage, so a failed write to it shows its
+// message at the top of the appointment's page.
+#[tokio::test]
+async fn a_failed_write_to_a_need_of_a_dropped_job_shows_its_error_at_the_top() {
+    let w = World::new().await;
+    test_support::set_job_status(
+        &w.db,
+        w.vehicle,
+        w.job,
+        glovebox_shared::entities::work_item::JobStatus::Dropped,
+    )
+    .await;
+    let back = w.page_path();
+
+    let (status, _, body) = w
+        .post(
+            &w.need_path("supplier"),
+            &[("supplied_by", "robot"), ("approach", ""), ("back", &back)],
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        !body.contains(&format!(r#"id="need-{}""#, w.need)),
+        "{body}"
+    );
+    assert!(body.contains("<b>Not saved.</b>"), "{body}");
+    assert!(body.contains("Must be one of: self, shop"), "{body}");
+}
+
 #[tokio::test]
 async fn choosing_an_option_moves_the_need_from_decide_to_order() {
     let w = World::new().await;
