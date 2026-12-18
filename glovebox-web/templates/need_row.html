@@ -78,7 +78,7 @@
     <div class="work">
       <span class="l">Actions</span>
       <div class="links">
-        <details class="drawer" id="need-{{ n.id }}-supplier"{% if n.error_in("supplier").is_some() %} open{% endif %}>
+        <details class="drawer" id="need-{{ n.id }}-supplier"{% if n.supplier_open() %} open{% endif %}>
           <summary>Supplier and approach</summary>
           <form class="formbox" method="post" action="/vehicles/{{ n.vid }}/needs/{{ n.id }}/supplier">
             {% if let Some(e) = n.error_in("supplier") %}<p class="error" role="alert"><b>Not saved.</b> {{ e }}</p>{% endif %}

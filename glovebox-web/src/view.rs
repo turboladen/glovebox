@@ -311,6 +311,18 @@ impl NeedCard {
             || (self.open && self.staged.as_ref().is_some_and(|s| s.go().is_some()))
     }
 
+    /// True when the supplier form shows open: its write failed, or the row
+    /// was opened from a stage's link that names it.
+    pub fn supplier_open(&self) -> bool {
+        self.error_in("supplier").is_some()
+            || (self.open
+                && self
+                    .staged
+                    .as_ref()
+                    .and_then(Staged::go)
+                    .is_some_and(|go| go.form == SUPPLIER_FORM))
+    }
+
     /// The message of a failure of `form`, when that is the form that failed.
     pub fn error_in(&self, form: &str) -> Option<&str> {
         self.error
@@ -444,7 +456,13 @@ pub enum Next {
 pub struct Go {
     pub href: String,
     pub label: &'static str,
+    /// What follows the row's id in the id of the form the link leads to,
+    /// and nothing for the row itself.
+    pub form: &'static str,
 }
+
+/// The suffix of the supplier form's id, which a link to it ends with.
+const SUPPLIER_FORM: &str = "-supplier";
 
 /// One checklist warning with the need and job it belongs to.
 pub struct CheckRow {
@@ -1067,16 +1085,17 @@ pub fn job_card(job: &JobView, ctx: &CardContext<'_>) -> JobCard {
 // The link that opens `need`'s row at the form named by the fragment suffix
 // `form`. It names the page's own path, because a failed write shows the
 // page at the form's address, where a bare `?open=` would lead.
-fn go_to(need: &NeedCard, back: &str, form: &str, label: &'static str) -> Next {
+fn go_to(need: &NeedCard, back: &str, form: &'static str, label: &'static str) -> Next {
     Next::Go(Go {
         href: format!("{back}?open=need-{id}#need-{id}{form}", id = need.id),
         label,
+        form,
     })
 }
 
 fn next_to_decide(need: &NeedCard, back: &str) -> Next {
     if need.chosen.is_some() {
-        go_to(need, back, "-supplier", "Set the supplier")
+        go_to(need, back, SUPPLIER_FORM, "Set the supplier")
     } else if need.options.is_empty() {
         Next::AskForOptions
     } else {

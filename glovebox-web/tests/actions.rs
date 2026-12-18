@@ -2831,6 +2831,40 @@ async fn a_to_order_row_links_to_its_order_form_and_opens_it() {
     );
 }
 
+// A need with a part chosen and no supplier ends its row with a link to the
+// supplier form, and the row it opens shows that form without a second click.
+#[tokio::test]
+async fn a_row_that_lacks_a_supplier_links_to_the_supplier_form_and_opens_it() {
+    let w = World::new().await;
+    w.choose_good().await;
+    need::update(
+        &w.db,
+        w.vehicle,
+        w.need,
+        glovebox_shared::inputs::need::UpdateNeed {
+            supplied_by: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let back = w.page_path();
+    let drawer = format!(r#"id="need-{}-supplier" open>"#, w.need);
+
+    let (_, body) = w.get(&back).await;
+    let decide = group(&body, "decide");
+    let link = format!(
+        r#"<a class="btn go" href="{back}?open=need-{id}#need-{id}-supplier">Set the supplier</a>"#,
+        id = w.need
+    );
+    assert!(decide.contains(&link), "{decide}");
+    assert!(!decide.contains(&drawer), "{decide}");
+
+    let (_, opened) = w.get(&format!("{back}?open=need-{}", w.need)).await;
+    let decide = group(&opened, "decide");
+    assert!(decide.contains(&drawer), "{decide}");
+}
+
 #[tokio::test]
 async fn the_option_radios_are_one_named_group() {
     let w = World::new().await;
