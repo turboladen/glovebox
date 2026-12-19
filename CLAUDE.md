@@ -1009,6 +1009,10 @@ the colors and type: a navy header over a powder blue ground, orange only on wha
 owner with navy text on it, a pill as a mark and a word in an outlined capsule, Barlow for names
 and sentences, JetBrains Mono for a need's row and a part number, and inline SVG icons from
 `templates/icons/` that a screen reader skips.
+`docs/adr/0057-every-page-is-headed-tables.md` states how a page is built: a list is a
+`section page` with its heading, icon and count on the ground and one table (`sheet card`) under
+it, a group of rows sits under a navy strip (`sheet stage`), a value from a fixed list is a pill,
+and a part's row and an invoice's line are set in the mono (`itemized`).
 
 ## Conventions
 

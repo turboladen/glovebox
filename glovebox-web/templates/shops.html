@@ -4,9 +4,9 @@
 <section class="appt page">
   <h1>Shops</h1>
 </section>
-<section class="section page">
-  <section class="sheet">
-    <div class="sheet-head"><h2>Directory</h2><span class="n">{{ shops.len() }}</span></div>
+<section class="section page" aria-labelledby="directory-title">
+  <h2 id="directory-title">{% include "icons/shops.html" %}Directory <span class="n tally">{{ shops.len() }}</span></h2>
+  <div class="sheet card">
     {% if shops.is_empty() %}
     <p class="empty lone">No shops yet. Ask Claude to add one.</p>
     {% else %}
@@ -22,6 +22,6 @@
       {% endfor %}
     </ul>
     {% endif %}
-  </section>
+  </div>
 </section>
 {% endblock %}

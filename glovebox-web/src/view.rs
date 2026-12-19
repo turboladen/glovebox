@@ -1728,6 +1728,22 @@ pub struct ServicePageView {
     pub wear: Vec<WearReadingRow>,
 }
 
+impl ServicePageView {
+    /// True when the service recorded anything beside its lines: a job, a
+    /// quote, a part, a schedule item, a recall, an incident or a wear
+    /// reading.
+    pub fn has_work(&self) -> bool {
+        !(self.jobs.is_empty()
+            && self.quotes.is_empty()
+            && self.parts.is_empty()
+            && self.schedule.is_empty()
+            && self.recalls.is_empty()
+            && self.resolved.is_empty()
+            && self.noticed.is_empty()
+            && self.wear.is_empty())
+    }
+}
+
 // Who paid, as a line or the head prints it. The owner reads "You", as in
 // "You paid".
 fn payer_label(payer: Payer) -> String {

@@ -1502,6 +1502,7 @@ fn section_rows(body: &str, heading: &str) -> Vec<String> {
     // A heading ends with its words, or with its count after them.
     let section = [
         format!(">{heading}</h2>"),
+        format!(">{heading}</h3>"),
         format!(r#">{heading} <span class="n tally">"#),
     ]
     .iter()
@@ -1940,7 +1941,6 @@ async fn a_service_page_lists_its_lines_totals_and_linked_work() {
     for detail in [
         r#"<h1 id="service-title">Brakes &#38; glass</h1>"#.to_owned(),
         r#"<nav class="car" aria-label="Golf">"#.to_owned(),
-        format!(r#"<p><span class="l">Shop</span> {shop_link}</p>"#),
         format!(r#"<span class="l">Vehicle</span><a href="/vehicles/{golf}">Golf</a>"#),
         r#"<span class="l">Date</span>2026-10-01 to 2026-10-03"#.to_owned(),
         format!(r#"<span class="l">Shop</span>{shop_link}"#),
@@ -2057,7 +2057,7 @@ async fn a_service_page_shows_its_document_kind_and_estimated_total() {
     let (status, body) = page(app(db, "test"), get(&service_path(golf, inspection))).await;
     assert_eq!(status, StatusCode::OK);
     for detail in [
-        r#"<span class="l">Document</span>Work order"#,
+        r#"<span class="l">Document</span><span class="pill pill--plain">Work order</span>"#,
         r#"<span class="l">Total</span><span class="empty">No total</span>"#,
         r#"<span class="l">Estimated total</span><span class="price">$450.50</span>"#,
     ] {

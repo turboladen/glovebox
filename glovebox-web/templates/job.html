@@ -8,11 +8,24 @@
   <div class="summary">
     <div><span class="l">Vehicle</span><a href="{{ vehicle.href }}">{{ vehicle.name }}</a></div>
     <div><span class="l">Appointment</span>{% if let Some(a) = appointment %}<a href="/vehicles/{{ vid }}/appointments/{{ a.id }}">{{ a.purpose }}</a>{% else %}<span class="empty">Not on an appointment yet</span>{% endif %}</div>
+    <div><span class="l">Status</span><span class="pill pill--{{ j.status_kind }}">{{ j.status_text }}</span></div>
+    <div><span class="l">Needs</span><span><span class="n{% if j.open.n > 0 %} n--todo{% endif %}">{{ j.open.n }}</span> {{ j.open.text }}</span></div>
     {% if let Some(s) = j.completed_by %}<div><span class="l">Completed by</span><a href="{{ s.href }}">Service of {{ s.date }}</a></div>{% endif %}
   </div>
 </section>
-<section class="section page" aria-labelledby="jobs-title">
-  <h2 id="jobs-title">Needs</h2>
-  {% include "job_box.html" %}
+<section class="section page" aria-labelledby="needs-title">
+  <h2 id="needs-title">{% include "icons/parts.html" %}Needs <span class="n tally">{{ j.needs.len() }}</span></h2>
+  <div class="sheet">
+    {% if j.needs.is_empty() %}
+    <p class="empty lone">No needs yet.</p>
+    {% else %}
+    <div class="sheet-top">
+      <div class="cols" aria-hidden="true"><span>Need</span><span>Stage</span><span>Brand</span><span>Part number</span><span>Description</span><span>Seller</span><span class="num">Price</span><span>Fit</span><span></span></div>
+    </div>
+    <ul class="needs">
+      {% for n in j.needs %}{% include "need_row.html" %}{% endfor %}
+    </ul>
+    {% endif %}
+  </div>
 </section>
 {% endblock %}
