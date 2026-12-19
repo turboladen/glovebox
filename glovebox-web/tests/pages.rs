@@ -272,10 +272,10 @@ async fn open_work_judges_what_is_due_by_the_page_clock() {
 fn waiting_block(body: &str) -> String {
     let main = body.split_once("<main>").expect("the page's content").1;
     let (lists, rest) = main
-        .split_once(r#"<section class="sheet" id="todos""#)
+        .split_once(r#"<section class="section page" id="todos""#)
         .expect("the to-do panel");
     let closing = rest
-        .split_once(r#"<section class="sheet" aria-labelledby="nothing-title">"#)
+        .split_once(r#"<section class="section page" aria-labelledby="nothing-title">"#)
         .map_or("", |(_, panel)| panel);
     format!("{lists}{closing}")
 }
@@ -351,7 +351,7 @@ async fn open_work_shows_what_is_waiting_before_the_appointments() {
     assert_eq!(status, StatusCode::OK);
     let block = waiting_block(&body);
     let at = |id: &str| {
-        let marker = format!(r#"<section class="sheet" id="{id}""#);
+        let marker = format!(r#"<section class="section page" id="{id}""#);
         body.find(&marker)
             .unwrap_or_else(|| panic!("no panel with the id {id}: {body}"))
     };
@@ -432,22 +432,23 @@ async fn open_work_says_so_when_nothing_is_waiting() {
     // An empty list is a sentence in the one closing panel, under the id a
     // link to the list names, and it is no panel of its own.
     for entry in [
-        r#"<div id="maintenance"><span class="l">Maintenance due</span>No maintenance is due.<span class="l">Judged at about 0 mi (estimated)</span></div>"#,
-        r#"<div id="jobs"><span class="l">Jobs not scheduled</span>No jobs waiting for an appointment.</div>"#,
-        r#"<div id="recalls"><span class="l">Open recalls</span>No open recalls.</div>"#,
-        r#"<div id="incidents"><span class="l">Open incidents</span>No open incidents.</div>"#,
-        r#"<div id="appointments"><span class="l">Appointments</span>No open appointments.</div>"#,
+        r#"<li class="row row--figures" id="maintenance"><span class="key">Maintenance due</span><span class="span2">No maintenance is due. <span class="l">Judged at about 0 mi (estimated)</span></span></li>"#,
+        r#"<li class="row row--figures" id="jobs"><span class="key">Jobs not scheduled</span><span class="span2">No jobs waiting for an appointment.</span></li>"#,
+        r#"<li class="row row--figures" id="recalls"><span class="key">Open recalls</span><span class="span2">No open recalls.</span></li>"#,
+        r#"<li class="row row--figures" id="incidents"><span class="key">Open incidents</span><span class="span2">No open incidents.</span></li>"#,
+        r#"<li class="row row--figures" id="appointments"><span class="key">Appointments</span><span class="span2">No open appointments.</span></li>"#,
     ] {
         assert!(block.contains(entry), "{entry}: {block}");
     }
     assert_eq!(
-        body.matches("<section class=\"sheet\"").count(),
+        body.matches("<section class=\"section page\"").count(),
         2,
         "{body}"
     );
     // The to-do panel shows with no to-do, because it holds the add form.
     assert!(
-        body.contains(r#"<section class="sheet" id="todos""#) && body.contains("No open to-dos."),
+        body.contains(r#"<section class="section page" id="todos""#)
+            && body.contains("No open to-dos."),
         "{body}"
     );
     for id in [
@@ -560,7 +561,7 @@ async fn open_work_says_how_many_due_items_are_already_on_an_appointment() {
     let block = waiting_block(&body);
     assert!(
         block.contains(&format!(
-            r#"<div id="maintenance"><span class="l">Maintenance due</span>None waiting for an appointment.<span class="l">plus {} on an appointment</span><span class="l">Judged at 64,000 mi</span></div>"#,
+            r#"<li class="row row--figures" id="maintenance"><span class="key">Maintenance due</span><span class="span2">None waiting for an appointment. <span class="l">plus {} on an appointment</span> <span class="l">Judged at 64,000 mi</span></span></li>"#,
             due.len()
         )),
         "{block}"
@@ -1498,10 +1499,14 @@ fn without_hidden_labels(html: &str) -> String {
 // The rows of the section headed `heading`, each with its tags stripped and
 // its whitespace collapsed.
 fn section_rows(body: &str, heading: &str) -> Vec<String> {
-    let section = body
-        .split(&format!(">{heading}</h2>"))
-        .nth(1)
-        .unwrap_or_else(|| panic!("no {heading} section: {body}"));
+    // A heading ends with its words, or with its count after them.
+    let section = [
+        format!(">{heading}</h2>"),
+        format!(r#">{heading} <span class="n tally">"#),
+    ]
+    .iter()
+    .find_map(|head| body.split(head.as_str()).nth(1))
+    .unwrap_or_else(|| panic!("no {heading} section: {body}"));
     rows_of(section.split("</section>").next().unwrap_or_default())
 }
 
@@ -2904,7 +2909,7 @@ fn count_link(href: &str, label: &str, n: usize, note: Option<&str>) -> String {
 // The panel with the id `id` on a tab's page, or none when the page leaves
 // the panel out.
 fn panel<'a>(body: &'a str, id: &str) -> Option<&'a str> {
-    let start = format!(r#"<section class="sheet" id="{id}""#);
+    let start = format!(r#"<section class="section page" id="{id}""#);
     between(body, &start, "</section>")
 }
 
@@ -2912,8 +2917,18 @@ fn panel<'a>(body: &'a str, id: &str) -> Option<&'a str> {
 // rows, else its sentence in the closing panel.
 fn list_html<'a>(body: &'a str, id: &str) -> &'a str {
     panel(body, id)
-        .or_else(|| between(body, &format!(r#"<div id="{id}">"#), "</div>"))
+        .or_else(|| {
+            let start = format!(r#"<li class="row row--figures" id="{id}">"#);
+            between(body, &start, "</li>")
+        })
         .unwrap_or_else(|| panic!("no {id} list: {body}"))
+}
+
+// The words of the `<h2>` with the id `id`, without its icon and its count.
+fn h2_text<'a>(html: &'a str, id: &str) -> Option<&'a str> {
+    let inner = between(html, &format!(r#"<h2 id="{id}">"#), "</h2>")?;
+    let words = inner.rsplit("</svg>").next().unwrap_or(inner);
+    Some(words.split("<span").next().unwrap_or(words).trim())
 }
 
 // The text between `before` and the next `after` in `html`.
@@ -3093,8 +3108,8 @@ async fn each_card_lists_the_cars_appointments_milestone_and_forecast() {
             "{card}"
         );
 
-        let name = between(coming, r#"<h2 id="coming-milestone">"#, "</h2>").unwrap();
-        let when = between(coming, r#"<span class="aside l">Milestone "#, "</span>").unwrap();
+        let name = h2_text(coming, "coming-milestone").unwrap();
+        let when = between(coming, r#"<span class="l">Milestone "#, "</span>").unwrap();
         assert!(
             card.contains(&format!(
                 r#"<span class="vh">Next service </span><a href="{}#milestone">{name} {when}</a>"#,
@@ -3104,7 +3119,7 @@ async fn each_card_lists_the_cars_appointments_milestone_and_forecast() {
         );
         let total = between(
             coming,
-            r#"<span class="l">Next 12 months</span><span class="price">"#,
+            r#"<span class="key">Next 12 months</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>"#,
             "</span>",
         )
         .unwrap();
@@ -3532,9 +3547,9 @@ async fn the_forecast_panel_covers_twelve_months_and_leaves_out_later_jobs() {
 
     assert_eq!(status, StatusCode::OK);
     for detail in [
-        r#"<h2 id="coming-forecast">12-month forecast</h2>"#,
-        r#"<span class="l">Next 12 months</span><span class="price">$650.00</span>"#,
-        r#"<span class="l">Dated later</span>1 planned job is dated after the next 12 months"#,
+        "12-month forecast</h2>",
+        r#"<span class="key">Next 12 months</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>$650.00</span>"#,
+        r#"<span class="key">Dated later</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>1 planned job is dated after the next 12 months"#,
     ] {
         assert!(body.contains(detail), "missing {detail}: {body}");
     }
@@ -3548,8 +3563,8 @@ async fn the_forecast_panel_covers_twelve_months_and_leaves_out_later_jobs() {
     // A car whose only forecast content is a later job still shows the panel.
     let (_, later_only) = page(app, get(&coming_up_path(only_later))).await;
     for detail in [
-        r#"<span class="price">$0.00</span>"#,
-        r#"<span class="l">Dated later</span>1 planned job is dated after the next 12 months"#,
+        r#"<span class="vh">Amount </span>$0.00</span>"#,
+        r#"<span class="key">Dated later</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>1 planned job is dated after the next 12 months"#,
     ] {
         assert!(
             later_only.contains(detail),
@@ -3583,11 +3598,11 @@ async fn coming_up_shows_a_cars_forecast_and_history_its_services() {
 
     assert_eq!(status, StatusCode::OK);
     for detail in [
-        r#"<h2 id="coming-forecast">12-month forecast</h2>"#,
-        r#"<span class="l">Next 12 months</span><span class="price">At least $650.00</span>"#,
-        r#"<span class="l">Scheduled maintenance</span><span class="price">$0.00</span>"#,
-        r#"<span class="l">Planned work</span><span class="price">$650.00</span>"#,
-        r#"<span class="l">Not in the total</span>1 item has no estimate"#,
+        "12-month forecast</h2>",
+        r#"<span class="key">Next 12 months</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>At least $650.00</span>"#,
+        r#"<span class="key">Scheduled maintenance</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>$0.00</span>"#,
+        r#"<span class="key">Planned work</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>$650.00</span>"#,
+        r#"<span class="key">Not in the total</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>1 item has no estimate"#,
     ] {
         assert!(body.contains(detail), "missing {detail}: {body}");
     }
@@ -3616,7 +3631,7 @@ async fn coming_up_prints_an_exact_budget_when_every_item_has_an_estimate() {
 
     assert!(
         body.contains(
-            r#"<span class="l">Next 12 months</span><span class="price">$1,234.56</span>"#
+            r#"<span class="key">Next 12 months</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>$1,234.56</span>"#
         ),
         "{body}"
     );
@@ -3688,7 +3703,7 @@ async fn coming_up_names_the_next_milestone_and_what_was_done_recently() {
     assert_eq!(status, StatusCode::OK);
     let done_on = format!("60,500 mi on {}", day_label(10));
     for detail in [
-        r#"<h2 id="coming-milestone">70k service</h2>"#,
+        "</svg>70k service",
         "Milestone at 70,000 mi",
         r#"<span class="key">Wheel alignment</span>"#,
         r#"<span class="pill pill--plain">By the mark</span>"#,
@@ -3819,7 +3834,7 @@ async fn coming_up_shows_each_wear_series_with_its_projection_or_its_note() {
     assert_eq!(status, StatusCode::OK);
     let latest = format!("5 mm on {}", day_label(10));
     for detail in [
-        r#"<h2 id="coming-wear">Brake and tire wear</h2>"#,
+        "Brake and tire wear</h2>",
         r#"<span class="key">Front brake pads</span>"#,
         r#"<span class="pill pill--todo">Due soon</span>"#,
         latest.as_str(),
@@ -4492,12 +4507,10 @@ async fn coming_up_links_a_passed_milestone_to_its_page() {
 
     let (_, body) = page(app(db, "test"), get(&coming_up_path(v))).await;
 
-    assert!(
-        body.contains(r#"<h2 id="coming-milestone">60k service</h2>"#),
-        "{body}"
+    assert_eq!(h2_text(&body, "coming-milestone"), Some("60k service"));
+    let link = format!(
+        r#"<a class="aside" href="/vehicles/{v}/milestones/60000">What was done at this mark</a></div>"#
     );
-    let link =
-        format!(r#"<a href="/vehicles/{v}/milestones/60000">What was done at this mark</a></div>"#);
     assert!(body.contains(&link), "{body}");
 }
 

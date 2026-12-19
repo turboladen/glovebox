@@ -83,12 +83,12 @@
      from the letter O; prices share the ledger's columns and match it. */
   .pn, .price { font-feature-settings: "zero"; }
   /* A need's row is an itemized line of a parts ledger, so it is set in the
-     mono, as is a part number anywhere. A sentence inside the row is prose
-     and stays in the sans. */
-  .pn, time, .need .row { font-family: var(--mono); font-size: var(--s-mono); }
-  .need .row .pn { font-size: inherit; }
-  .need .row :is(.memo, .span) { font-family: var(--face); font-size: var(--s-data); }
-  .need .row .memo .pn { font-size: var(--s-mono); }
+     mono, as are a part's row, an invoice's line and a part number anywhere.
+     A sentence inside the row is prose and stays in the sans. */
+  .pn, time, :is(.need, .itemized) .row { font-family: var(--mono); font-size: var(--s-mono); }
+  :is(.need, .itemized) .row .pn { font-size: inherit; }
+  :is(.need, .itemized) .row :is(.memo, .span) { font-family: var(--face); font-size: var(--s-data); }
+  :is(.need, .itemized) .row .memo .pn { font-size: var(--s-mono); }
   h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
   h1, h2, h3, b { font-weight: 600; }
   ul, ol { list-style: none; }
@@ -156,7 +156,12 @@
   .summary > div { display: grid; }
 
   .section { padding-block: 1.25rem 0.5rem; }
-  .section > h2 { font-size: var(--s-head); margin-bottom: 0.625rem; }
+  .section > h2, .head { margin-bottom: 0.625rem; }
+  .section h2 { font-size: var(--s-head); }
+  /* A heading with a note beside it: what its list leaves out, or the
+     mileage its rows are judged at. */
+  .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }
+  .head .aside { margin-inline-start: auto; }
 
   /* A pill is a value from a fixed list: a mark and a word in an outlined
      capsule, the one shape on the page that says "one of a known set".
@@ -246,7 +251,7 @@
   /* An appointment's parts: one panel per stage under a navy strip. A row
      names its job where a job's own ledger names the stage, shows its details
      only while it is open, and ends with a link to its next action. */
-  .section > h2 .tally { margin-inline-start: 0.4rem; color: var(--label); font-size: var(--s-data); }
+  .section h2 .tally { margin-inline-start: 0.4rem; color: var(--label); font-size: var(--s-data); }
   .stage > .sheet-top > .sheet-head, .stage > .sheet-head { padding-block: 0.3rem; background: var(--chrome); color: var(--on-chrome); }
   .stage .sheet-head h3 { font-size: var(--s-data); }
   .stage .sheet-head .n { font-size: var(--s-mono); }
@@ -353,7 +358,9 @@
   .cols--cars, .row--cars { grid-template-columns: minmax(0, 1.4fr) 14rem minmax(0, 1.2fr) minmax(0, 1fr); }
   .cols--due, .row--due { grid-template-columns: minmax(0, 1fr) 10rem 9rem 14rem 14rem; }
   .cols--counts, .row--counts { grid-template-columns: minmax(0, 1fr) repeat(5, 8rem); }
-  .cols--cars, .cols--due, .cols--counts, .cols--jobs { border-top: 0; border-bottom: 1px solid var(--rule); }
+  /* Figure rows: a forecast's and a cost summary's amounts under one column. */
+  .cols--figures, .row--figures { grid-template-columns: minmax(0, 16rem) minmax(0, 1fr) 10rem; }
+  .cols--cars, .cols--due, .cols--counts, .cols--jobs, .cols--figures { border-top: 0; border-bottom: 1px solid var(--rule); }
   /* Waiting rows: the four lists of what is not yet on an appointment share one set of columns. */
   .cols--wait, .row--wait { grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 13rem) minmax(0, 15rem) 8rem 7rem; }
   .cols--wait > .at-key, .row--wait > .at-key { grid-column: 1 / 3; }
@@ -395,7 +402,7 @@
     /* The header line is hidden, so the list draws the line above its first
        appointment. */
     .card > .needs { border-top: 1px solid var(--rule); }
-    .row--cars, .row--due, .row--counts, .row--jobs, .row--home, .row--card, .row--wait, .row--shops, .row--visits, .row--appts, .row--parts { grid-template-columns: 7rem minmax(0, 1fr); }
+    .row--cars, .row--due, .row--counts, .row--jobs, .row--figures, .row--home, .row--card, .row--wait, .row--shops, .row--visits, .row--appts, .row--parts { grid-template-columns: 7rem minmax(0, 1fr); }
     .num { text-align: left; }
     .opt .pick { justify-self: start; }
     .go { position: static; margin: 0 var(--pad) 0.5rem; }

@@ -7,10 +7,10 @@
   <p class="empty">No milestone, wear outlook or forecast for this vehicle yet.</p>
   {% endif %}
 </section>
-<section class="section page">
-  {% if let Some(m) = milestone %}
-  <section class="sheet" id="milestone" aria-labelledby="coming-milestone">
-    <div class="sheet-head"><h2 id="coming-milestone">{{ m.name }}</h2>{% if m.due > 0 %}<span class="n">{{ m.due }}</span>{% endif %}<span class="aside l">Milestone {{ m.when }}</span>{% if let Some(href) = m.href %}<a href="{{ href }}">What was done at this mark</a>{% endif %}</div>
+{% if let Some(m) = milestone %}
+<section class="section page" id="milestone" aria-labelledby="coming-milestone">
+  <div class="head"><h2 id="coming-milestone">{% include "icons/milestones.html" %}{{ m.name }}{% if m.due > 0 %} <span class="n tally">{{ m.due }}</span>{% endif %}</h2><span class="l">Milestone {{ m.when }}</span>{% if let Some(href) = m.href %}<a class="aside" href="{{ href }}">What was done at this mark</a>{% endif %}</div>
+  <div class="sheet card">
     <div class="cols cols--wait" aria-hidden="true"><span>Item</span><span>Status</span><span>Due at</span><span>Package</span><span class="at-date">Last done</span></div>
     <ul class="needs">
       {% for r in m.rows %}
@@ -23,12 +23,14 @@
       </li>
       {% endfor %}
     </ul>
-  </section>
-  {% endif %}
+  </div>
+</section>
+{% endif %}
 
-  {% if !wear.is_empty() %}
-  <section class="sheet" id="wear" aria-labelledby="coming-wear">
-    <div class="sheet-head"><h2 id="coming-wear">Brake and tire wear</h2></div>
+{% if !wear.is_empty() %}
+<section class="section page" id="wear" aria-labelledby="coming-wear">
+  <h2 id="coming-wear">{% include "icons/wear.html" %}Brake and tire wear</h2>
+  <div class="sheet card">
     <div class="cols cols--wait" aria-hidden="true"><span>Series</span><span>Status</span><span>Latest reading</span><span>Limit</span><span>How far</span><span>Due on</span></div>
     <ul class="needs">
       {% for w in wear %}
@@ -43,20 +45,23 @@
       </li>
       {% endfor %}
     </ul>
-  </section>
-  {% endif %}
-
-  {% if let Some(b) = budget %}
-  <section class="sheet" id="forecast" aria-labelledby="coming-forecast">
-    <div class="sheet-head"><h2 id="coming-forecast">{{ b.heading }}</h2></div>
-    <div class="summary lone">
-      <div><span class="l">{{ b.period }}</span><span class="price">{% if b.floor %}At least {% endif %}{{ b.total }}</span></div>
-      <div><span class="l">Scheduled maintenance</span><span class="price">{{ b.maintenance }}</span></div>
-      <div><span class="l">Planned work</span><span class="price">{{ b.planned }}</span></div>
-      {% if let Some(n) = b.unpriced %}<div><span class="l">Not in the total</span>{{ n }}</div>{% endif %}
-      {% if let Some(n) = b.later %}<div><span class="l">Dated later</span>{{ n }}</div>{% endif %}
-    </div>
-  </section>
-  {% endif %}
+  </div>
 </section>
+{% endif %}
+
+{% if let Some(b) = budget %}
+<section class="section page" id="forecast" aria-labelledby="coming-forecast">
+  <h2 id="coming-forecast">{% include "icons/forecast.html" %}{{ b.heading }}</h2>
+  <div class="sheet card">
+    <div class="cols cols--figures" aria-hidden="true"><span>Figure</span><span>Covers</span><span class="num">Amount</span></div>
+    <ul class="needs">
+      <li class="row row--figures"><span class="key">{{ b.period }}</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>{% if b.floor %}At least {% endif %}{{ b.total }}</span></li>
+      <li class="row row--figures"><span class="key">Scheduled maintenance</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>{{ b.maintenance }}</span></li>
+      <li class="row row--figures"><span class="key">Planned work</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>{{ b.planned }}</span></li>
+      {% if let Some(n) = b.unpriced %}<li class="row row--figures"><span class="key">Not in the total</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>{{ n }}</span></li>{% endif %}
+      {% if let Some(n) = b.later %}<li class="row row--figures"><span class="key">Dated later</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>{{ n }}</span></li>{% endif %}
+    </ul>
+  </div>
+</section>
+{% endif %}
 {% endblock %}
