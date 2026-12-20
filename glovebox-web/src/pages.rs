@@ -24,8 +24,8 @@ use serde::Deserialize;
 use crate::{
     AppState, DeletedTodo,
     view::{
-        Banner, BudgetLine, CarCard, CarHistoryView, CarStrip, CardContext, CostRow,
-        DisclosuresPageView, EmptyList, Failure, HistoryPageView, HomeAppointmentRow, JobCard,
+        Banner, BudgetLine, CarCard, CarHistoryView, CarStrip, CardContext, DisclosuresPageView,
+        EmptyList, Failure, Figure, FigureRow, HistoryPageView, HomeAppointmentRow, JobCard,
         MilestoneView, PartsPageView, RetrospectPageView, ServicePageView, SheetCar, SheetJobCard,
         ShopLink, ShopPageView, ShopRow, Steps, Tab, Tag, Target, TodoCard, TodoForm, UnsettledRow,
         VehicleLink, WaitingRows, WearRow, cost_rows, empty_lists, job_card, sheet_car,
@@ -974,7 +974,7 @@ pub async fn get_parts(State(state): State<AppState>, Path(vid): Path<i32>) -> R
 struct CostsPage {
     chrome: Chrome,
     /// Empty for a vehicle with no service and no part.
-    costs: Vec<CostRow>,
+    costs: Vec<FigureRow>,
     /// Says that the figures are a floor, when a service has no total.
     without_total: Option<String>,
 }

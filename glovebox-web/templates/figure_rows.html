@@ -1,0 +1,6 @@
+<div class="cols cols--figures" aria-hidden="true"><span>Figure</span><span>Covers</span><span class="num">Amount</span></div>
+<ul class="needs">
+  {% for r in rows %}
+  <li class="row row--figures"><span class="key">{{ r.label }}</span>{% match r.figure %}{% when Figure::Amount { note, amount } %}<span data-l="Covers">{% if let Some(n) = note %}<span class="vh">Covers </span>{{ n }}{% endif %}</span><span class="num price" data-l="Amount"><span class="vh">Amount </span>{{ amount }}</span>{% when Figure::Sentence(s) %}<span class="span2" data-l="Covers"><span class="vh">Covers </span>{{ s }}</span>{% endmatch %}</li>
+  {% endfor %}
+</ul>

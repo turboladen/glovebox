@@ -11,16 +11,7 @@
 <section class="section page" aria-labelledby="costs-summary">
   <h2 id="costs-summary">{% include "icons/forecast.html" %}Cost summary</h2>
   <div class="sheet card">
-    <div class="cols cols--figures" aria-hidden="true"><span>Figure</span><span>Covers</span><span class="num">Amount</span></div>
-    <ul class="needs">
-      {% for c in costs %}
-      <li class="row row--figures">
-        <span class="key">{{ c.label }}</span>
-        <span data-l="Covers">{% if let Some(n) = c.note %}<span class="vh">Covers </span>{{ n }}{% endif %}</span>
-        <span class="num price" data-l="Amount"><span class="vh">Amount </span>{{ c.amount }}</span>
-      </li>
-      {% endfor %}
-    </ul>
+    {% let rows = costs.as_slice() %}{% include "figure_rows.html" %}
     {% if let Some(note) = without_total %}
     <p class="empty lone">{{ note }}</p>
     {% endif %}

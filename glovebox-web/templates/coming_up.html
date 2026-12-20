@@ -53,14 +53,7 @@
 <section class="section page" id="forecast" aria-labelledby="coming-forecast">
   <h2 id="coming-forecast">{% include "icons/forecast.html" %}{{ b.heading }}</h2>
   <div class="sheet card">
-    <div class="cols cols--figures" aria-hidden="true"><span>Figure</span><span>Covers</span><span class="num">Amount</span></div>
-    <ul class="needs">
-      <li class="row row--figures"><span class="key">{{ b.period }}</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>{% if b.floor %}At least {% endif %}{{ b.total }}</span></li>
-      <li class="row row--figures"><span class="key">Scheduled maintenance</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>{{ b.maintenance }}</span></li>
-      <li class="row row--figures"><span class="key">Planned work</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>{{ b.planned }}</span></li>
-      {% if let Some(n) = b.unpriced %}<li class="row row--figures"><span class="key">Not in the total</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>{{ n }}</span></li>{% endif %}
-      {% if let Some(n) = b.later %}<li class="row row--figures"><span class="key">Dated later</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>{{ n }}</span></li>{% endif %}
-    </ul>
+    {% let rows = b.rows.as_slice() %}{% include "figure_rows.html" %}
   </div>
 </section>
 {% endif %}

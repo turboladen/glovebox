@@ -18,7 +18,7 @@
         <span class="key"><a href="{{ c.car.href }}">{{ c.car.name }}</a>{% if let Some(d) = c.description %} <span class="l">{{ d }}</span>{% endif %}</span>
         <span data-l="Judged at"><span class="vh">Judged at </span>{{ c.judged_at }}</span>
         <span data-l="Next service">{% if let Some(m) = c.milestone %}<span class="vh">Next service </span><a href="{{ c.milestone_href }}">{{ m.name }} {{ m.when }}</a>{% endif %}</span>
-        <span class="num" data-l="Forecast">{% if let Some(b) = c.budget %}<span class="vh">Forecast </span><span class="l">{{ b.period }} </span><a class="price" href="{{ c.budget_href }}">{% if b.floor %}At least {% endif %}{{ b.total }}</a>{% endif %}</span>
+        <span class="num" data-l="Forecast">{% if let Some(b) = c.budget %}<span class="vh">Forecast </span><span class="l">{{ b.period }} </span><a class="price" href="{{ c.budget_href }}">{{ b.total }}</a>{% endif %}</span>
       </li>
       {% endfor %}
     </ul>
