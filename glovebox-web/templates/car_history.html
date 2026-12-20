@@ -3,19 +3,16 @@
 {% block content %}
 <section class="appt page">
   <h1>{{ chrome.heading() }}</h1>
-  {% if !v.facts.is_empty() %}
   <div class="summary">
     {% for (label, value) in v.facts %}<div><span class="l">{{ label }}</span>{{ value }}</div>{% endfor %}
+    <div><span class="l">Print</span><span class="links"><a href="{{ v.print_href }}">Printable service history</a> <a href="{{ v.disclosures_href }}">Printable disclosures</a></span></div>
   </div>
-  {% endif %}
-  <p><a href="{{ v.print_href }}">Printable service history</a></p>
-  <p><a href="{{ v.disclosures_href }}">Printable disclosures</a></p>
 </section>
 
-<section class="section page">
-  {% if !v.warranties.is_empty() %}
-  <section class="sheet" aria-labelledby="history-warranties">
-    <div class="sheet-head"><h2 id="history-warranties">Warranties</h2><span class="n">{{ v.warranties.len() }}</span></div>
+{% if !v.warranties.is_empty() %}
+<section class="section page" aria-labelledby="history-warranties">
+  <h2 id="history-warranties">{% include "icons/warranties.html" %}Warranties <span class="n tally">{{ v.warranties.len() }}</span></h2>
+  <div class="sheet card">
     <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Covers</span><span class="at-wide">Ends at</span><span>Reads</span><span class="at-date">Granted by</span></div>
     <ul class="needs">
       {% for w in v.warranties %}
@@ -28,30 +25,34 @@
       </li>
       {% endfor %}
     </ul>
-  </section>
-  {% endif %}
+  </div>
+</section>
+{% endif %}
 
-  {% if !v.activity.is_empty() %}
-  <section class="sheet" aria-labelledby="history-activity">
-    <div class="sheet-head"><h2 id="history-activity">Recent activity</h2><span class="n">{{ v.activity.len() }}</span></div>
+{% if !v.activity.is_empty() %}
+<section class="section page" aria-labelledby="history-activity">
+  <h2 id="history-activity">{% include "icons/activity.html" %}Recent activity <span class="n tally">{{ v.activity.len() }}</span></h2>
+  <div class="sheet card">
     <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Record</span><span class="at-wide">Kind</span><span>Odometer</span><span class="at-date">Date</span><span class="at-job num">Total</span></div>
     <ul class="needs">
       {% for a in v.activity %}
       <li class="row row--wait">
         <span class="key at-key">{% if let Some(s) = a.summary %}{% if let Some(href) = a.href %}<a href="{{ href }}">{{ s }}</a>{% else %}{{ s }}{% endif %}{% else %}<span class="empty">No note</span>{% endif %}</span>
-        <span class="at-wide" data-l="Kind"><span class="vh">Kind </span>{{ a.kind }}</span>
+        <span class="at-wide" data-l="Kind"><span class="vh">Kind </span><span class="pill pill--plain">{{ a.kind }}</span></span>
         <span data-l="Odometer">{% if let Some(o) = a.odometer %}<span class="vh">Odometer </span>{{ o }}{% endif %}</span>
         <span class="at-date" data-l="Date"><span class="vh">Date </span>{% if let Some(d) = a.date %}{{ d }}{% else %}<span class="empty">Date unknown</span>{% endif %}</span>
         <span class="at-job num price" data-l="Total">{% if let Some(t) = a.total %}<span class="vh">Total </span>{{ t }}{% endif %}</span>
       </li>
       {% endfor %}
     </ul>
-  </section>
-  {% endif %}
+  </div>
+</section>
+{% endif %}
 
-  {% if !v.appointments.is_empty() %}
-  <section class="sheet" aria-labelledby="history-appointments">
-    <div class="sheet-head"><h2 id="history-appointments">Appointments</h2><span class="n">{{ v.appointments.len() }}</span></div>
+{% if !v.appointments.is_empty() %}
+<section class="section page" aria-labelledby="history-appointments">
+  <h2 id="history-appointments">{% include "icons/appointments.html" %}Appointments <span class="n tally">{{ v.appointments.len() }}</span></h2>
+  <div class="sheet card">
     <div class="cols cols--appts" aria-hidden="true"><span>Appointment</span><span>Shop</span><span>Date</span><span>Status</span></div>
     <ul class="needs">
       {% for a in v.appointments %}
@@ -63,23 +64,27 @@
       </li>
       {% endfor %}
     </ul>
-  </section>
-  {% endif %}
+  </div>
+</section>
+{% endif %}
 
-  {% if !v.milestones.is_empty() %}
-  <section class="sheet" aria-labelledby="history-milestones">
-    <div class="sheet-head"><h2 id="history-milestones">Milestones</h2></div>
-    <ul class="needs">
+{% if !v.milestones.is_empty() %}
+<section class="section page" aria-labelledby="history-milestones">
+  <h2 id="history-milestones">{% include "icons/milestones.html" %}Milestones</h2>
+  <div class="sheet card">
+    <ul class="links lone">
       {% for m in v.milestones %}
-      <li class="row row--wait"><span class="key at-key"><a href="{{ m.href }}">{{ m.name }}</a></span></li>
+      <li><a href="{{ m.href }}">{{ m.name }}</a></li>
       {% endfor %}
     </ul>
-  </section>
-  {% endif %}
+  </div>
+</section>
+{% endif %}
 
-  {% if !v.wear.is_empty() %}
-  <section class="sheet" aria-labelledby="history-wear">
-    <div class="sheet-head"><h2 id="history-wear">Wear readings</h2><span class="n">{{ v.wear.len() }}</span></div>
+{% if !v.wear.is_empty() %}
+<section class="section page" aria-labelledby="history-wear">
+  <h2 id="history-wear">{% include "icons/wear.html" %}Wear readings <span class="n tally">{{ v.wear.len() }}</span></h2>
+  <div class="sheet card">
     <div class="cols cols--wait" aria-hidden="true"><span>Part</span><span>Reading</span><span>Shop's limit</span><span>Service</span><span>Odometer</span><span>Date</span></div>
     <ul class="needs">
       {% for w in v.wear %}
@@ -94,12 +99,14 @@
       </li>
       {% endfor %}
     </ul>
-  </section>
-  {% endif %}
+  </div>
+</section>
+{% endif %}
 
-  {% if !v.interval_changes.is_empty() %}
-  <section class="sheet" aria-labelledby="history-schedule-changes">
-    <div class="sheet-head"><h2 id="history-schedule-changes">Schedule changes</h2><span class="n">{{ v.interval_changes.len() }}</span></div>
+{% if !v.interval_changes.is_empty() %}
+<section class="section page" aria-labelledby="history-schedule-changes">
+  <h2 id="history-schedule-changes">{% include "icons/schedule.html" %}Schedule changes <span class="n tally">{{ v.interval_changes.len() }}</span></h2>
+  <div class="sheet card">
     <div class="cols cols--wait" aria-hidden="true"><span class="at-key">Item</span><span class="at-wide">Was</span><span>Now</span><span class="at-date">Changed</span></div>
     <ul class="needs">
       {% for c in v.interval_changes %}
@@ -112,7 +119,7 @@
       </li>
       {% endfor %}
     </ul>
-  </section>
-  {% endif %}
+  </div>
 </section>
+{% endif %}
 {% endblock %}

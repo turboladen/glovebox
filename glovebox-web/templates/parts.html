@@ -16,17 +16,17 @@
 {% if !v.groups.is_empty() %}
 <section class="section page">
   {% for g in v.groups %}
-  <section class="sheet" aria-labelledby="{{ g.id }}">
+  <section class="sheet stage" aria-labelledby="{{ g.id }}">
     <div class="sheet-head"><h2 id="{{ g.id }}">{{ g.heading }}</h2><span class="n">{{ g.parts.len() }}</span></div>
     <div class="cols cols--parts" aria-hidden="true"><span>Part</span><span>Part number</span><span>Seller</span><span>Dates</span><span>Warranty</span><span class="num">Cost</span></div>
-    <ul class="needs">
+    <ul class="needs itemized">
       {% for p in g.parts %}
       <li class="row row--parts">
         <span class="key">{{ p.name }}</span>
         <span data-l="Part number">{% if let Some(l) = p.label %}<span class="vh">Part number </span><span class="pn">{{ l }}</span>{% endif %}</span>
         <span data-l="Seller">{% if let Some(s) = p.seller %}<span class="vh">Seller </span>{{ s }}{% endif %}</span>
         <span data-l="Dates">{% if !p.dates.is_empty() %}<span class="vh">Dates </span><span class="dates">{% for d in p.dates %}<span><span class="l">{{ d.label }} </span>{% if let Some(href) = d.href %}<a href="{{ href }}">{{ d.text }}</a>{% else %}{{ d.text }}{% endif %}</span>{% endfor %}</span>{% endif %}</span>
-        <span data-l="Warranty">{% if let Some(w) = p.warranty %}<span class="vh">Warranty </span>{{ w }}{% endif %}</span>
+        <span class="prose" data-l="Warranty">{% if let Some(w) = p.warranty %}<span class="vh">Warranty </span>{{ w }}{% endif %}</span>
         <span class="num price" data-l="Cost">{% if let Some(c) = p.cost %}<span class="vh">Cost </span>{{ c }}{% endif %}</span>
         {% if p.has_memo() %}
         <span class="memo">

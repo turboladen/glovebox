@@ -87,7 +87,7 @@
      A sentence inside the row is prose and stays in the sans. */
   .pn, time, :is(.need, .itemized) .row { font-family: var(--mono); font-size: var(--s-mono); }
   :is(.need, .itemized) .row .pn { font-size: inherit; }
-  :is(.need, .itemized) .row :is(.memo, .span) { font-family: var(--face); font-size: var(--s-data); }
+  :is(.need, .itemized) .row :is(.memo, .span, .prose) { font-family: var(--face); font-size: var(--s-data); }
   :is(.need, .itemized) .row .memo .pn { font-size: var(--s-mono); }
   h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
   h1, h2, h3, b { font-weight: 600; }
@@ -253,12 +253,15 @@
      only while it is open, and ends with a link to its next action. */
   .section h2 .tally { margin-inline-start: 0.4rem; color: var(--label); font-size: var(--s-data); }
   .stage > .sheet-top > .sheet-head, .stage > .sheet-head { padding-block: 0.3rem; background: var(--chrome); color: var(--on-chrome); }
-  .stage .sheet-head h3 { font-size: var(--s-data); }
+  .stage .sheet-head :is(h2, h3) { font-size: var(--s-data); }
   .stage .sheet-head .n { font-size: var(--s-mono); }
   .stage .sheet-head .n:not(.n--todo) { color: var(--chrome-dim); font-weight: 400; }
   /* The last two columns hold a row's action link and its toggle. The link
      sits outside the row, so it is placed by the same two widths. */
   .stage { --go-w: 8.5rem; --toggle-w: 1.25rem; --cols: 10rem 11rem 7rem 8.5rem minmax(0, 1fr) 5.5rem 5rem var(--go-w) var(--toggle-w); }
+  /* A strip sits over a group of any rows: the stages of an appointment's
+     parts, the statuses of a car's parts, the lists of a service's work. */
+  .stage > .cols { border-top: 0; border-bottom: 1px solid var(--rule); }
   /* A stage holds a few rows, so its head scrolls with them. */
   .stage > .sheet-top { position: static; }
   .stage .needs > li { position: relative; }
