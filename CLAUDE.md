@@ -47,11 +47,15 @@ just audit                # RustSec advisories for the locked dependencies; .car
 just backup               # Copy the current environment's database to data/backups/ now (glovebox backup)
 just reset-env test       # Delete the named non-live environment's database files (glovebox reset --env test)
 just seed test            # Fill the named non-live environment with made-up demo data (glovebox seed --env test)
+                          # it refuses an environment that already holds a vehicle: `just reset-env <name>` first
 just web                  # Serve the live page on 127.0.0.1:4827 and open it; `just web test` serves data/glovebox-test.db on 4828
                           # live, or any environment with `GLOVEBOX_DB_PATH` set, is refused off `main`, because the page migrates the database it opens
 # Visual checks: `just seed <name>` then `just web <name>`; Playwright screenshots must go under .playwright-mcp/ (git-ignored), not the scratchpad
 # For an agent's check, serve without opening a tab: `GLOVEBOX_ENV=test cargo run --quiet --release -p glovebox-web` in the background,
 # and stop it with `kill $(lsof -tiTCP:4828 -sTCP:LISTEN)`
+# "Address already in use" from `just web <name>` is an earlier server: `lsof -nP -iTCP:4828 -sTCP:LISTEN` names it
+# To preview beside the owner's `just web test`, seed another environment and serve it with `GLOVEBOX_WEB_PORT=4829`
+# The templates and the stylesheet are compiled in: rebuild and restart the server to see a change to either
 # A size or alignment bug is settled by measuring (`getBoundingClientRect` through `browser_evaluate`) at 1200 and 1500 wide
 # The content security policy blocks `fetch` inside `browser_evaluate`: navigate to each page and measure it there
 # To see how a page reads with the owner's own records (the demo seed's two cars are made up), copy the newest backup to the scratchpad, serve it with
@@ -103,6 +107,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, t
 # Read an implementer's commit message before pushing its branch: the comment rules apply to it, and a message says what the
 # code does, never what it did before
 # After a whole stack is squash-merged, `git diff --quiet origin/main <top-branch>` proves `main` holds the tree that was reviewed
+# When that diff is not empty, read `git diff --stat`: a dependency bump merged meanwhile changes only `Cargo.lock`
 # `gh run watch` on `main` after a stack merge can outlast the 600 s foreground limit: start it in the background
 # To check what a Desktop session wrote today, the owner runs `just backup` (the daily copy predates the day's writes);
 # read the new file with `sqlite3 "file:<backup>?mode=ro&immutable=1"`, which needs no scratch copy and writes nothing
@@ -811,6 +816,10 @@ A page is a view of the shared library, and a future page follows the same rules
   the template or `view.rs` writes it.
   Need-row and linked-part tests live in `tests/actions.rs`; its `need_summary` helper reads only
   the row's `<summary>`, so markup a test checks there must sit inside it.
+  A page test reads a heading with `h2_text`, a list's rows with `section_rows` and a forecast
+  row with `figure_row` or `figure_note` (`tests/pages.rs`), and does not paste the markup.
+  A template that matches on a view enum needs the enum imported in `src/pages.rs`, where the
+  template is derived.
 - **The pages are organized by car** (`docs/adr/0039-the-web-page-is-organized-by-car.md`). The
   site header links Garage, each car that is not archived (`vehicle::list`, read once per page
   by `pages::Chrome`) and Shops. Every page under `/vehicles/{vid}/` shows the car's strip under
@@ -1287,6 +1296,9 @@ bd close <id>         # Complete work
 - Git ignores `.beads/issues.jsonl` (the top-level `.gitignore`), so a bead change makes no
   commit: make the `bd` writes, then run `bd dolt push`. The Dolt database is the record, and
   `bd init` rebuilds it from `refs/dolt/data` on the GitHub remote.
+- "database schema is at vN; this bd requires vM" means a newer `bd` was installed: copy
+  `.beads/embeddeddolt` aside, run `bd migrate schema`, then `bd dolt push`. The upgrade is
+  one-way for every clone, so ask the owner before the push.
 - That remote is public, so a bead names a record by its id and never carries a VIN, a claim
   number, an order number or a file path. A commit message and a PR body follow the same rule.
 
