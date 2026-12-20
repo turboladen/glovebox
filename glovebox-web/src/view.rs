@@ -1863,12 +1863,39 @@ impl VehicleLink {
     }
 }
 
-/// One figure of a vehicle's cost summary.
-pub struct CostRow {
-    pub label: &'static str,
-    /// What the figure counts or covers.
-    pub note: Option<String>,
-    pub amount: String,
+/// One row of a table of figures: a cost summary's or a forecast's.
+pub struct FigureRow {
+    pub label: String,
+    pub figure: Figure,
+}
+
+/// What a row of a table of figures prints beside its label.
+pub enum Figure {
+    /// An amount, with what it counts or covers when the row says so.
+    Amount {
+        note: Option<String>,
+        amount: String,
+    },
+    /// A sentence in place of an amount.
+    Sentence(String),
+}
+
+impl FigureRow {
+    /// A row that prints an amount.
+    fn amount(label: &str, note: Option<String>, amount: String) -> Self {
+        Self {
+            label: label.to_owned(),
+            figure: Figure::Amount { note, amount },
+        }
+    }
+
+    /// A row that prints a sentence in place of an amount.
+    fn sentence(label: &str, sentence: String) -> Self {
+        Self {
+            label: label.to_owned(),
+            figure: Figure::Sentence(sentence),
+        }
+    }
 }
 
 /// One recent record on a car's History page.
@@ -1915,17 +1942,13 @@ pub struct BudgetLine {
     pub heading: String,
     /// The label of the total, such as `Next 12 months`.
     pub period: String,
+    /// The total, written as a floor (`At least $650.00`) when it leaves out
+    /// an item with no estimate.
     pub total: String,
-    /// True when the total leaves out an item with no estimate, so the page
-    /// prints it as a floor.
-    pub floor: bool,
-    /// Says how many items have no estimate, when any do.
-    pub unpriced: Option<String>,
-    /// Says how many planned jobs the total leaves out because they are dated
-    /// after the horizon, when any are. It does not make the total a floor.
-    pub later: Option<String>,
-    pub maintenance: String,
-    pub planned: String,
+    /// The total, its two parts, then a sentence for the items with no
+    /// estimate and one for the planned jobs dated after the horizon, each
+    /// when there are any. A job dated later does not make the total a floor.
+    pub rows: Vec<FigureRow>,
 }
 
 impl BudgetLine {
@@ -1935,15 +1958,32 @@ impl BudgetLine {
         (!b.is_empty()).then(|| {
             let unpriced = b.unestimated_note();
             let months = b.horizon_months;
+            let period = format!("Next {}", months_label(months));
+            let total = format_cents(b.total_cents);
+            let total = if unpriced.is_some() {
+                format!("At least {total}")
+            } else {
+                total
+            };
+            let mut rows = vec![
+                FigureRow::amount(&period, None, total.clone()),
+                FigureRow::amount(
+                    "Scheduled maintenance",
+                    None,
+                    format_cents(b.projected_maintenance_cents),
+                ),
+                FigureRow::amount("Planned work", None, format_cents(b.planned_work_cents)),
+            ];
+            rows.extend(unpriced.map(|n| FigureRow::sentence("Not in the total", n)));
+            rows.extend(
+                b.after_horizon_note()
+                    .map(|n| FigureRow::sentence("Dated later", n)),
+            );
             Self {
                 heading: format!("{months}-month forecast"),
-                period: format!("Next {}", months_label(months)),
-                total: format_cents(b.total_cents),
-                floor: unpriced.is_some(),
-                unpriced,
-                later: b.after_horizon_note(),
-                maintenance: format_cents(b.projected_maintenance_cents),
-                planned: format_cents(b.planned_work_cents),
+                period,
+                total,
+                rows,
             }
         })
     }
@@ -2412,15 +2452,11 @@ impl CarHistoryView {
 
 /// The figures of a car's Costs page, or none for a vehicle with no service
 /// and no part.
-pub fn cost_rows(c: &CostSummary) -> Vec<CostRow> {
+pub fn cost_rows(c: &CostSummary) -> Vec<FigureRow> {
     if c.service_count == 0 && c.part_count == 0 {
         return Vec::new();
     }
-    let row = |label, note, cents: i64| CostRow {
-        label,
-        note,
-        amount: format_cents(cents),
-    };
+    let row = |label, note, cents: i64| FigureRow::amount(label, note, format_cents(cents));
     let services = Count::new(c.service_count, "service", "services");
     let mut rows = vec![
         row("Total spent", None, c.total_cost_cents),
