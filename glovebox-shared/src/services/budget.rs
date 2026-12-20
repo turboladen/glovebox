@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::{
     error::{DomainError, DomainResult},
+    money::format_cents,
     services::{
         appointment::AppointmentSummary, reminders::RemindersResponse, work_item::PlannedItem,
     },
@@ -146,6 +147,18 @@ impl BudgetForecast {
     #[must_use]
     pub fn unestimated_count(&self) -> usize {
         self.unestimated_item_count + self.unestimated_planned_work_count
+    }
+
+    /// The total in dollars, written as a floor (`At least $650.00`) while an
+    /// item's cost is missing from it.
+    #[must_use]
+    pub fn total_text(&self) -> String {
+        let total = format_cents(self.total_cents);
+        if self.unestimated_count() == 0 {
+            total
+        } else {
+            format!("At least {total}")
+        }
     }
 
     /// Says how many items the total leaves out, such as
@@ -505,6 +518,7 @@ mod tests {
         let priced = forecast(&db, vid).await.unwrap();
         assert!(!priced.is_empty());
         assert_eq!(priced.unestimated_note(), None);
+        assert_eq!(priced.total_text(), "$75.00");
 
         work_item_svc::create(&db, vid, plan("Unpriced", None))
             .await
@@ -514,6 +528,8 @@ mod tests {
             one.unestimated_note().as_deref(),
             Some("1 item has no estimate")
         );
+        // The unpriced job makes the total a floor.
+        assert_eq!(one.total_text(), "At least $75.00");
 
         // An overdue schedule item with no estimate counts beside the job.
         seed_item(&db, vid, "Timing belt check", None, Some(12), None).await;

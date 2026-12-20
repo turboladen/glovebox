@@ -1942,8 +1942,7 @@ pub struct BudgetLine {
     pub heading: String,
     /// The label of the total, such as `Next 12 months`.
     pub period: String,
-    /// The total, written as a floor (`At least $650.00`) when it leaves out
-    /// an item with no estimate.
+    /// The total, as `BudgetForecast::total_text` writes it.
     pub total: String,
     /// The total, its two parts, then a sentence for the items with no
     /// estimate and one for the planned jobs dated after the horizon, each
@@ -1959,12 +1958,7 @@ impl BudgetLine {
             let unpriced = b.unestimated_note();
             let months = b.horizon_months;
             let period = format!("Next {}", months_label(months));
-            let total = format_cents(b.total_cents);
-            let total = if unpriced.is_some() {
-                format!("At least {total}")
-            } else {
-                total
-            };
+            let total = b.total_text();
             let mut rows = vec![
                 FigureRow::amount(&period, None, total.clone()),
                 FigureRow::amount(

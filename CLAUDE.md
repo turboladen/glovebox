@@ -869,7 +869,7 @@ A page is a view of the shared library, and a future page follows the same rules
   with none shows no panel. A wear panel prints one row per series of `wear::outlook` (status,
   latest reading, limit, how far, due day, and the `note` when the series is not judged,
   `WearOutlook::is_judged`), and a car whose outlook has no series shows none. The last panel
-  prints the 12-month forecast (`budget::BudgetForecast`, a floor while `unestimated_note` names
+  prints the 12-month forecast (`budget::BudgetForecast`, whose `total_text` writes a floor while `unestimated_note` names
   unpriced items, with a `Dated later` row from `after_horizon_note`), and a car with nothing to
   forecast (`is_empty`: no cost, nothing unpriced and no job after the horizon) shows none. A car with none of the three
   gets a sentence. Each section carries its `id` (`milestone`, `wear`, `forecast`), which the
