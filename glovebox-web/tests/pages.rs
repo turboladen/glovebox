@@ -1502,6 +1502,7 @@ fn section_rows(body: &str, heading: &str) -> Vec<String> {
     // A heading ends with its words, or with its count after them.
     let section = [
         format!(">{heading}</h2>"),
+        format!(">{heading}</h3>"),
         format!(r#">{heading} <span class="n tally">"#),
     ]
     .iter()
@@ -1940,7 +1941,6 @@ async fn a_service_page_lists_its_lines_totals_and_linked_work() {
     for detail in [
         r#"<h1 id="service-title">Brakes &#38; glass</h1>"#.to_owned(),
         r#"<nav class="car" aria-label="Golf">"#.to_owned(),
-        format!(r#"<p><span class="l">Shop</span> {shop_link}</p>"#),
         format!(r#"<span class="l">Vehicle</span><a href="/vehicles/{golf}">Golf</a>"#),
         r#"<span class="l">Date</span>2026-10-01 to 2026-10-03"#.to_owned(),
         format!(r#"<span class="l">Shop</span>{shop_link}"#),
@@ -2057,7 +2057,7 @@ async fn a_service_page_shows_its_document_kind_and_estimated_total() {
     let (status, body) = page(app(db, "test"), get(&service_path(golf, inspection))).await;
     assert_eq!(status, StatusCode::OK);
     for detail in [
-        r#"<span class="l">Document</span>Work order"#,
+        r#"<span class="l">Document</span><span class="pill pill--plain">Work order</span>"#,
         r#"<span class="l">Total</span><span class="empty">No total</span>"#,
         r#"<span class="l">Estimated total</span><span class="price">$450.50</span>"#,
     ] {
@@ -2931,6 +2931,20 @@ fn h2_text<'a>(html: &'a str, id: &str) -> Option<&'a str> {
     Some(words.split("<span").next().unwrap_or(words).trim())
 }
 
+// A figure's row as the forecast prints it: its label and its amount.
+fn figure_row(label: &str, amount: &str) -> String {
+    format!(
+        r#"<span class="key">{label}</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>{amount}</span>"#
+    )
+}
+
+// The start of a forecast row that holds a sentence and no amount.
+fn figure_note(label: &str, note: &str) -> String {
+    format!(
+        r#"<span class="key">{label}</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>{note}"#
+    )
+}
+
 // The text between `before` and the next `after` in `html`.
 fn between<'a>(html: &'a str, before: &str, after: &str) -> Option<&'a str> {
     Some(html.split_once(before)?.1.split_once(after)?.0)
@@ -3119,7 +3133,9 @@ async fn each_card_lists_the_cars_appointments_milestone_and_forecast() {
         );
         let total = between(
             coming,
-            r#"<span class="key">Next 12 months</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>"#,
+            figure_row("Next 12 months", "")
+                .strip_suffix("</span>")
+                .unwrap(),
             "</span>",
         )
         .unwrap();
@@ -3548,8 +3564,12 @@ async fn the_forecast_panel_covers_twelve_months_and_leaves_out_later_jobs() {
     assert_eq!(status, StatusCode::OK);
     for detail in [
         "12-month forecast</h2>",
-        r#"<span class="key">Next 12 months</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>$650.00</span>"#,
-        r#"<span class="key">Dated later</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>1 planned job is dated after the next 12 months"#,
+        figure_row("Next 12 months", "$650.00").as_str(),
+        figure_note(
+            "Dated later",
+            "1 planned job is dated after the next 12 months",
+        )
+        .as_str(),
     ] {
         assert!(body.contains(detail), "missing {detail}: {body}");
     }
@@ -3564,7 +3584,11 @@ async fn the_forecast_panel_covers_twelve_months_and_leaves_out_later_jobs() {
     let (_, later_only) = page(app, get(&coming_up_path(only_later))).await;
     for detail in [
         r#"<span class="vh">Amount </span>$0.00</span>"#,
-        r#"<span class="key">Dated later</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>1 planned job is dated after the next 12 months"#,
+        figure_note(
+            "Dated later",
+            "1 planned job is dated after the next 12 months",
+        )
+        .as_str(),
     ] {
         assert!(
             later_only.contains(detail),
@@ -3599,10 +3623,10 @@ async fn coming_up_shows_a_cars_forecast_and_history_its_services() {
     assert_eq!(status, StatusCode::OK);
     for detail in [
         "12-month forecast</h2>",
-        r#"<span class="key">Next 12 months</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>At least $650.00</span>"#,
-        r#"<span class="key">Scheduled maintenance</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>$0.00</span>"#,
-        r#"<span class="key">Planned work</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>$650.00</span>"#,
-        r#"<span class="key">Not in the total</span><span class="span2" data-l="Covers"><span class="vh">Covers </span>1 item has no estimate"#,
+        figure_row("Next 12 months", "At least $650.00").as_str(),
+        figure_row("Scheduled maintenance", "$0.00").as_str(),
+        figure_row("Planned work", "$650.00").as_str(),
+        figure_note("Not in the total", "1 item has no estimate").as_str(),
     ] {
         assert!(body.contains(detail), "missing {detail}: {body}");
     }
@@ -3630,9 +3654,7 @@ async fn coming_up_prints_an_exact_budget_when_every_item_has_an_estimate() {
     let (_, body) = page(app(db, "test"), get(&coming_up_path(v))).await;
 
     assert!(
-        body.contains(
-            r#"<span class="key">Next 12 months</span><span data-l="Covers"></span><span class="num price" data-l="Amount"><span class="vh">Amount </span>$1,234.56</span>"#
-        ),
+        body.contains(figure_row("Next 12 months", "$1,234.56").as_str()),
         "{body}"
     );
     for absent in ["At least", "Not in the total"] {
@@ -3702,8 +3724,8 @@ async fn coming_up_names_the_next_milestone_and_what_was_done_recently() {
 
     assert_eq!(status, StatusCode::OK);
     let done_on = format!("60,500 mi on {}", day_label(10));
+    assert_eq!(h2_text(&body, "coming-milestone"), Some("70k service"));
     for detail in [
-        "</svg>70k service",
         "Milestone at 70,000 mi",
         r#"<span class="key">Wheel alignment</span>"#,
         r#"<span class="pill pill--plain">By the mark</span>"#,
@@ -4439,6 +4461,7 @@ async fn a_cars_history_links_each_passed_milestone_newest_first() {
 
     let (_, body) = page(app(db, "test"), get(&car_history_path(v))).await;
 
+    // The heading carries no count.
     assert!(body.contains("Milestones</h2>"), "{body}");
     let link = |mark: i32| {
         format!(
@@ -4452,10 +4475,6 @@ async fn a_cars_history_links_each_passed_milestone_newest_first() {
     }
     assert!(!body.contains("/milestones/80000"), "{body}");
     assert!(!body.contains("/milestones/20000"), "{body}");
-    assert!(
-        body.contains("Milestones</h2>"),
-        "the head shows no count: {body}"
-    );
     assert!(body.find(&link(70_000)) < body.find(&link(60_000)));
 }
 

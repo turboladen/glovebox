@@ -18,9 +18,9 @@
   {% if let Some(n) = d.notes %}<p class="shop-notes"><span class="l">Notes </span>{{ n }}</p>{% endif %}
 </section>
 
-<section class="section page">
-  <section class="sheet" aria-labelledby="shop-services">
-    <div class="sheet-head"><h2 id="shop-services">Services</h2><span class="n">{{ v.services.len() }}</span></div>
+<section class="section page" aria-labelledby="shop-services">
+  <h2 id="shop-services">{% include "icons/lines.html" %}Services <span class="n tally">{{ v.services.len() }}</span></h2>
+  <div class="sheet card">
     {% if v.services.is_empty() %}
     <p class="empty lone">No services at this shop.</p>
     {% else %}
@@ -37,10 +37,12 @@
       {% endfor %}
     </ul>
     {% endif %}
-  </section>
+  </div>
+</section>
 
-  <section class="sheet" aria-labelledby="shop-appointments">
-    <div class="sheet-head"><h2 id="shop-appointments">Appointments</h2><span class="n">{{ v.appointments.len() }}</span></div>
+<section class="section page" aria-labelledby="shop-appointments">
+  <h2 id="shop-appointments">{% include "icons/appointments.html" %}Appointments <span class="n tally">{{ v.appointments.len() }}</span></h2>
+  <div class="sheet card">
     {% if v.appointments.is_empty() %}
     <p class="empty lone">No appointments at this shop.</p>
     {% else %}
@@ -56,6 +58,6 @@
       {% endfor %}
     </ul>
     {% endif %}
-  </section>
+  </div>
 </section>
 {% endblock %}

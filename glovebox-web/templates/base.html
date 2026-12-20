@@ -56,8 +56,8 @@
   }
 
   :root {
-    /* The height of a job's sticky head, which a linked need must clear. */
-    --sheet-top: 5rem;
+    /* The height of a job's sticky column heads, which a linked need must clear. */
+    --sheet-top: 2.5rem;
     --face: "Barlow", "Helvetica Neue", Arial, sans-serif;
     --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
     --s-label: 0.8125rem;
@@ -88,6 +88,8 @@
   .pn, time, :is(.need, .itemized) .row { font-family: var(--mono); font-size: var(--s-mono); }
   :is(.need, .itemized) .row .pn { font-size: inherit; }
   :is(.need, .itemized) .row :is(.memo, .span, .prose) { font-family: var(--face); font-size: var(--s-data); }
+  /* A need with no part chosen says so in a note's size. */
+  .need .row .span.empty { font-size: var(--s-label); }
   :is(.need, .itemized) .row .memo .pn { font-size: var(--s-mono); }
   h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
   h1, h2, h3, b { font-weight: 600; }
@@ -160,8 +162,9 @@
   .section h2 { font-size: var(--s-head); }
   /* A heading with a note beside it: what its list leaves out, or the
      mileage its rows are judged at. */
-  .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }
+  .head { gap: 0.25rem 1rem; }
   .head .aside { margin-inline-start: auto; }
+  .section h2 .tally { margin-inline-start: 0.4rem; color: var(--label); font-size: var(--s-data); }
 
   /* A pill is a value from a fixed list: a mark and a word in an outlined
      capsule, the one shape on the page that says "one of a known set".
@@ -190,18 +193,16 @@
 
   /* A sheet: one group of steps, or one job. */
   .sheet { background: var(--panel); border: 1px solid var(--rule); margin-bottom: 0.75rem; }
-  .sheet-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; padding: 0.625rem var(--pad) 0.5rem; }
+  .sheet-head, .head { display: flex; flex-wrap: wrap; align-items: baseline; }
+  .sheet-head { gap: 0.25rem 0.75rem; padding: 0.625rem var(--pad) 0.5rem; }
   .sheet-head :is(h2, h3) { font-size: var(--s-head); }
-  .sheet-head :is(h2, h3) a { text-decoration: none; }
   /* A count is bold, and sits in an accent box when it waits on the owner. */
   .n { font-weight: 600; }
   .n--todo { padding: 0 0.4rem; background: var(--accent); color: var(--on-accent); }
   .sheet-head .n { font-size: var(--s-head); }
-  .sheet-head .aside { margin-inline-start: auto; }
-  .sheet-head .aside .n { font-size: var(--s-data); }
-  .sheet-head .pill { align-self: center; }
-  /* The job's name and its column heads stay in view while its rows scroll. */
+  /* A job's column heads stay in view while its rows scroll. */
   .sheet-top { position: sticky; top: 0; z-index: 1; background: var(--panel); border-bottom: 1px solid var(--rule); }
+  .sheet-top > .cols:first-child { border-top: 0; }
   .needs > li:first-child { border-top: 0; }
   .need, .need [id] { scroll-margin-top: var(--sheet-top); }
   details.sheet > summary { list-style: none; cursor: pointer; }
@@ -251,7 +252,6 @@
   /* An appointment's parts: one panel per stage under a navy strip. A row
      names its job where a job's own ledger names the stage, shows its details
      only while it is open, and ends with a link to its next action. */
-  .section h2 .tally { margin-inline-start: 0.4rem; color: var(--label); font-size: var(--s-data); }
   .stage > .sheet-top > .sheet-head, .stage > .sheet-head { padding-block: 0.3rem; background: var(--chrome); color: var(--on-chrome); }
   .stage .sheet-head :is(h2, h3) { font-size: var(--s-data); }
   .stage .sheet-head .n { font-size: var(--s-mono); }
@@ -261,7 +261,7 @@
   .stage { --go-w: 8.5rem; --toggle-w: 1.25rem; --cols: 10rem 11rem 7rem 8.5rem minmax(0, 1fr) 5.5rem 5rem var(--go-w) var(--toggle-w); }
   /* A strip sits over a group of any rows: the stages of an appointment's
      parts, the statuses of a car's parts, the lists of a service's work. */
-  .stage > .cols { border-top: 0; border-bottom: 1px solid var(--rule); }
+  .stage > .cols { border-top: 0; }
   /* A stage holds a few rows, so its head scrolls with them. */
   .stage > .sheet-top { position: static; }
   .stage .needs > li { position: relative; }
@@ -363,7 +363,7 @@
   .cols--counts, .row--counts { grid-template-columns: minmax(0, 1fr) repeat(5, 8rem); }
   /* Figure rows: a forecast's and a cost summary's amounts under one column. */
   .cols--figures, .row--figures { grid-template-columns: minmax(0, 16rem) minmax(0, 1fr) 10rem; }
-  .cols--cars, .cols--due, .cols--counts, .cols--jobs, .cols--figures { border-top: 0; border-bottom: 1px solid var(--rule); }
+  .cols--cars, .cols--due, .cols--counts, .cols--jobs { border-top: 0; border-bottom: 1px solid var(--rule); }
   /* Waiting rows: the four lists of what is not yet on an appointment share one set of columns. */
   .cols--wait, .row--wait { grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 13rem) minmax(0, 15rem) 8rem 7rem; }
   .cols--wait > .at-key, .row--wait > .at-key { grid-column: 1 / 3; }
@@ -375,7 +375,7 @@
   .cols--visits, .row--visits { grid-template-columns: 7rem minmax(0, 12rem) minmax(0, 1fr) 7rem 7rem; }
   .cols--appts, .row--appts { grid-template-columns: minmax(0, 1fr) minmax(0, 12rem) 7rem 8rem; }
   /* A ledger of rows that do not open sits under a ruled header line. */
-  .cols--home, .cols--card, .cols--wait, .cols--shops, .cols--visits, .cols--appts { border-bottom: 1px solid var(--rule); }
+  .cols--home, .cols--card, .cols--figures, .cols--wait, .cols--shops, .cols--visits, .cols--appts { border-bottom: 1px solid var(--rule); }
   /* Part rows: a vehicle's parts page, one panel per status. */
   .cols--parts, .row--parts { grid-template-columns: minmax(0, 1fr) minmax(0, 11rem) minmax(0, 8rem) minmax(0, 17rem) minmax(0, 12rem) 6rem; }
   .cols--parts { border-bottom: 1px solid var(--rule); }
@@ -388,7 +388,7 @@
      ledger columns take 62rem, so a narrower window than this leaves the
      Description column too little room to read. */
   @media (max-width: 76rem) {
-    :root { --sheet-top: 3.5rem; }
+    :root { --sheet-top: 0.5rem; }
     .cols { display: none; }
     .row { grid-template-columns: 7rem minmax(0, 1fr) 1.25rem; }
     .row > [data-l] { grid-column: 1 / 3; display: grid; grid-template-columns: subgrid; }

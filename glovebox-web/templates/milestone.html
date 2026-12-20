@@ -16,7 +16,7 @@
 
 <section class="section page">
   {% for g in v.groups %}
-  <section class="sheet" aria-labelledby="{{ g.id }}">
+  <section class="sheet stage" aria-labelledby="{{ g.id }}">
     <div class="sheet-head"><h2 id="{{ g.id }}">{{ g.heading }}</h2><span class="n">{{ g.rows.len() }}</span></div>
     <div class="cols cols--wait" aria-hidden="true"><span>Item</span><span>Interval</span><span>Result</span><span>Service</span><span>From the mark</span><span>Others</span></div>
     <ul class="needs">
