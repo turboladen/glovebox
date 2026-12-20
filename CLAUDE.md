@@ -850,10 +850,10 @@ A page is a view of the shared library, and a future page follows the same rules
   open recalls and the open incidents (`waiting::waiting`), then the open appointments and the
   to-dos on no appointment. Those four lists hold no forms. An item a planned job covers links
   to the job, and an item whose job is on an appointment is left out. Each list carries its
-  `id` (`maintenance`, `jobs`, `recalls`, `incidents`, `appointments`, `todos`), on its panel
-  or, for a list with no row, on its sentence: `view::empty_lists` names the empty lists in one
-  closing panel, a sentence each, with the note of a list whose items are all on an
-  appointment. The to-do panel always shows, because it holds the add form.
+  `id` (`maintenance`, `jobs`, `recalls`, `incidents`, `appointments`, `todos`), on its section
+  or, for a list with no row, on its row of the closing table: `view::empty_lists` names the
+  empty lists there, a sentence each, with the note of a list whose items are all on an
+  appointment. The to-do list always shows, because it holds the add form.
   `docs/adr/0002-home-page-shows-waiting-work.md` records what the lists hold.
 - **Coming up is read-only** (`/vehicles/{vid}/coming-up` from `checklist::coming_up`). The next
   milestone's panel lists the items due by it and the factory items done recently, and a car
@@ -863,7 +863,7 @@ A page is a view of the shared library, and a future page follows the same rules
   prints the 12-month forecast (`budget::BudgetForecast`, a floor while `unestimated_note` names
   unpriced items, with a `Dated later` row from `after_horizon_note`), and a car with nothing to
   forecast (`is_empty`: no cost, nothing unpriced and no job after the horizon) shows none. A car with none of the three
-  gets a sentence. Each panel carries its `id` (`milestone`, `wear`, `forecast`), which the
+  gets a sentence. Each section carries its `id` (`milestone`, `wear`, `forecast`), which the
   Garage page links to. `checklist::home` reads a vehicle's reminders and planned jobs once and
   judges the waiting lists, the milestone and the forecast from them (`waiting::from_parts`,
   `milestone::from_reminders`, `budget::forecast_from`), and its entry for a vehicle holds an
@@ -1010,8 +1010,8 @@ owner with navy text on it, a pill as a mark and a word in an outlined capsule, 
 and sentences, JetBrains Mono for a need's row and a part number, and inline SVG icons from
 `templates/icons/` that a screen reader skips.
 `docs/adr/0057-every-page-is-headed-tables.md` states how a page is built: a list is a
-`section page` with its heading, icon and count on the ground and one table (`sheet card`) under
-it, a group of rows sits under a navy strip (`sheet stage`), a value from a fixed list is a pill,
+`section page` with its heading, icon and count on the ground and one table under it (`sheet card`, or a
+bare `sheet` where the rows open, as a job's needs and the to-dos do), a group of rows sits under a navy strip (`sheet stage`), a value from a fixed list is a pill,
 and a part's row and an invoice's line are set in the mono (`itemized`).
 
 ## Conventions

@@ -15,9 +15,11 @@ its table.
 ## Decision
 
 **A list is a section: a heading on the page's ground and one table under it.** The heading is
-the level below the page's, carries an icon from `templates/icons/` and the count of the list's
-rows, and a note about the list (what it leaves out, the mileage it is judged at) sits beside
-it. A list keeps the `id` other pages link to, now on its section.
+the level below the page's and carries an icon from `templates/icons/`, a list of records
+counts its rows there, and a note about the list (what it leaves out, the mileage it is judged
+at) sits beside it. A table of figures, the wear series and the next milestone carry no count,
+the closing table of Open work's empty lists carries no icon, and History's passed milestones
+are a list of links with no table. The section carries the `id` other pages link to.
 
 **A page that divides one kind of row into groups puts each group under a navy strip.** The
 Parts tab has a strip per status, a passed milestone's page a strip per group of items, and a
