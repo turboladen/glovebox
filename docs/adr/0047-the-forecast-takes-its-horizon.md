@@ -27,7 +27,8 @@ the twelve-month reply plus the new key below.
 **The web page keeps twelve months.** The Garage card's forecast total and the Coming up tab's
 forecast panel pass the default, and neither offers a control, because the page has no form for a
 read. The page builds its month labels from `horizon_months` (`budget::months_label`). The Garage
-card prints the total alone, with "At least" before a floor, and links to the panel. The panel
+card prints the total alone, with "At least" before a floor (`BudgetForecast::total_text`), and
+links to the panel. The panel
 prints `BudgetForecast::after_horizon_note` under the unpriced row, and the tool reply lists each
 job in `planned_after_horizon`, so those two name every job the total leaves out. The total is not
 a floor because of it. A forecast whose only content is a job after the horizon is not empty: the
