@@ -102,3 +102,14 @@ install: (require-main "install" "Install from main.")
         echo "just install: $config does not start $server." >&2
         echo "Set the glovebox server's \"command\" to that path, then quit and reopen Claude Desktop." >&2
     fi
+
+# --- Coverage ---
+
+# Line coverage of the workspace tests, as a summary table (`cargo install cargo-llvm-cov`).
+# Run it locally, about weekly; it stays out of CI to save Actions minutes.
+coverage *args:
+    cargo llvm-cov --workspace --locked --summary-only {{ args }}
+
+# The same coverage as an HTML report in target/llvm-cov/html
+coverage-html:
+    cargo llvm-cov --workspace --locked --html
