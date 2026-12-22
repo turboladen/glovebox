@@ -22,16 +22,5 @@
         "matcher": ""
       }
     ]
-  },
-  "extraKnownMarketplaces": {
-    "turboladen": {
-      "source": {
-        "source": "github",
-        "repo": "turboladen/selfie-packages"
-      }
-    }
-  },
-  "enabledPlugins": {
-    "dev-workflow@turboladen": true
   }
 }

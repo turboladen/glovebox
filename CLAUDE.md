@@ -52,8 +52,6 @@ just web                  # Serve the live page on 127.0.0.1:4827 and open it; `
                           # live, or any environment with `GLOVEBOX_DB_PATH` set, is refused off `main`, because the page migrates the database it opens
 
 just coverage             # Line coverage summary (cargo-llvm-cov); run locally about weekly, never in CI. `just coverage-html` for the report
-# The dev-workflow plugin (turboladen/selfie-packages) runs `just fmt-file` after each edit and `just ci` before `git push`
-# or `gh pr create`, blocking on failure; prefix the command with SKIP_CI_HOOK=1 to bypass it once
 cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lints, tests included (the CI gate; pedantic is set in Cargo.toml)
 
 # To check what a Desktop session wrote today, the owner runs `just backup` (the daily copy predates the day's writes);
